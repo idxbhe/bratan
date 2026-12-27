@@ -38,6 +38,18 @@ pub struct AtlasEntry {
     pub color: bool,
 }
 
+impl AtlasEntry {
+    fn empty(color: bool) -> Self {
+        Self {
+            uv: [0.0; 4],
+            w: 0,
+            h: 0,
+            bearing: (0, 0),
+            color,
+        }
+    }
+}
+
 pub struct GlyphAtlas {
     tex: ID3D11Texture2D,
     srv: ID3D11ShaderResourceView,
@@ -48,6 +60,8 @@ pub struct GlyphAtlas {
     row_h: u32,
     /// Bumped whenever the atlas is cleared; cached quads from an older generation are stale.
     pub generation: u64,
+    frame_reset: bool,
+    reset_allowed: bool,
 }
 
 const PAD: u32 = 1;
@@ -71,7 +85,25 @@ impl GlyphAtlas {
             gpu.device.CreateTexture2D(&desc, None, Some(&mut tex))?;
             gpu.device.CreateShaderResourceView(tex.as_ref().unwrap(), None, Some(&mut srv))?;
         }
-        Ok(GlyphAtlas { tex: tex.unwrap(), srv: srv.unwrap(), size, map: HashMap::new(), x: PAD, y: PAD, row_h: 0, generation: 0 })
+        Ok(GlyphAtlas {
+            tex: tex.unwrap(),
+            srv: srv.unwrap(),
+            size,
+            map: HashMap::new(),
+            x: PAD,
+            y: PAD,
+            row_h: 0,
+            generation: 0,
+            frame_reset: false,
+            reset_allowed: true,
+        })
+    }
+
+    /// Start a frame. After a reset, one retry is allowed to rebuild all UVs. A retry frame keeps
+    /// the current atlas generation stable so a frame with more glyphs than the atlas cannot loop.
+    pub fn begin_frame(&mut self, retry: bool) {
+        self.frame_reset = false;
+        self.reset_allowed = !retry;
     }
 
     pub fn srv(&self) -> &ID3D11ShaderResourceView {
@@ -87,50 +119,71 @@ impl GlyphAtlas {
             return *e;
         }
         // Not cached: the face may be added later, and this key must then rasterize.
-        let Some((face, color)) = fonts.face(key.face) else { return AtlasEntry { uv: [0.0; 4], w: 0, h: 0, bearing: (0, 0), color: false } };
-        let bmp = rasterize(fonts, &face, color, key).unwrap_or_default();
-        let e = self.insert(gpu, &bmp);
+        let Some((face, color)) = fonts.face(key.face) else {
+            return AtlasEntry::empty(false);
+        };
+        let Some(bmp) = rasterize(fonts, &face, color, key) else {
+            return AtlasEntry::empty(false);
+        };
+        let Some(e) = self.insert(gpu, &bmp) else {
+            // The retry may run out of space. A later frame can clear the atlas and try again.
+            return AtlasEntry::empty(bmp.color);
+        };
         self.map.insert(key, e);
         e
     }
 
-    fn insert(&mut self, gpu: &Gpu, b: &Bitmap) -> AtlasEntry {
-        let (w, h) = (b.w.min(self.size - 2 * PAD), b.h.min(self.size - 2 * PAD));
+    fn insert(&mut self, gpu: &Gpu, b: &Bitmap) -> Option<AtlasEntry> {
+        let inner = self.size.saturating_sub(2 * PAD);
+        let (w, h) = (b.w.min(inner), b.h.min(inner));
         if w == 0 || h == 0 {
-            return AtlasEntry { uv: [0.0; 4], w: 0, h: 0, bearing: (0, 0), color: b.color };
+            return Some(AtlasEntry::empty(b.color));
         }
-        if self.x + w + PAD > self.size {
-            self.x = PAD;
-            self.y += self.row_h + PAD;
-            self.row_h = 0;
+        let (mut x, mut y, mut row_h) = (self.x, self.y, self.row_h);
+        if x + w + PAD > self.size {
+            (x, y, row_h) = (PAD, y + row_h + PAD, 0);
         }
-        if self.y + h + PAD > self.size {
+        if y + h + PAD > self.size {
+            if self.frame_reset || !self.reset_allowed {
+                return None;
+            }
             // shortcut: clear instead of growing; a 2048² atlas holds ~10k glyphs at 12pt. Grow if users hit resets.
             self.map.clear();
-            self.x = PAD;
-            self.y = PAD;
-            self.row_h = 0;
+            (x, y, row_h) = (PAD, PAD, 0);
             self.generation += 1;
+            self.frame_reset = true;
         }
-        let (x, y) = (self.x, self.y);
-        let dst = D3D11_BOX { left: x, top: y, front: 0, right: x + w, bottom: y + h, back: 1 };
+        let dst = D3D11_BOX {
+            left: x,
+            top: y,
+            front: 0,
+            right: x + w,
+            bottom: y + h,
+            back: 1,
+        };
         unsafe {
-            gpu.ctx.UpdateSubresource(&self.tex, 0, Some(&dst), b.rgba.as_ptr().cast(), b.w * 4, 0);
+            gpu.ctx
+                .UpdateSubresource(&self.tex, 0, Some(&dst), b.rgba.as_ptr().cast(), b.w * 4, 0);
         }
-        self.x += w + PAD;
-        self.row_h = self.row_h.max(h);
+        self.x = x + w + PAD;
+        self.y = y;
+        self.row_h = row_h.max(h);
         let s = self.size as f32;
-        AtlasEntry {
-            uv: [x as f32 / s, y as f32 / s, (x + w) as f32 / s, (y + h) as f32 / s],
+        Some(AtlasEntry {
+            uv: [
+                x as f32 / s,
+                y as f32 / s,
+                (x + w) as f32 / s,
+                (y + h) as f32 / s,
+            ],
             w: w as u16,
             h: h as u16,
             bearing: (b.left as i16, b.top as i16),
             color: b.color,
-        }
+        })
     }
 }
 
-#[derive(Default)]
 struct Bitmap {
     w: u32,
     h: u32,
@@ -188,8 +241,9 @@ fn rasterize(fonts: &FontStack, face: &IDWriteFontFace, color: bool, key: GlyphK
         drop_run(base);
         return Some(b);
     }
-    let (rect, cov) = coverage(fonts, &base, x)?;
+    let coverage = coverage(fonts, &base, x);
     drop_run(base);
+    let (rect, cov) = coverage?;
     let rgba = cov.iter().flat_map(|&a| [255, 255, 255, a]).collect();
     Some(Bitmap {
         w: (rect.right - rect.left) as u32,

@@ -72,8 +72,58 @@ pub struct Batch {
     pub texture: Option<ID3D11ShaderResourceView>,
 }
 
+/// Ordered draw batches and the untextured quad buffers available for reuse.
+#[derive(Default)]
+pub struct FrameBatches {
+    batches: Vec<Batch>,
+    spare_quads: Vec<Vec<Quad>>,
+}
+
+impl FrameBatches {
+    pub fn take_quads(&mut self) -> Vec<Quad> {
+        self.spare_quads.pop().unwrap_or_default()
+    }
+
+    pub fn flush(&mut self, q: &mut Vec<Quad>) {
+        if !q.is_empty() {
+            let quads = std::mem::replace(q, self.take_quads());
+            self.batches.push(Batch {
+                quads,
+                texture: None,
+            });
+        }
+    }
+
+    pub fn textured(&mut self, quad: Quad, texture: ID3D11ShaderResourceView) {
+        self.batches.push(Batch {
+            quads: vec![quad],
+            texture: Some(texture),
+        });
+    }
+
+    pub fn as_slice(&self) -> &[Batch] {
+        &self.batches
+    }
+
+    /// Call after submitting the frame or discarding it when its atlas UVs are stale.
+    pub fn recycle(&mut self, mut open: Vec<Quad>) {
+        if open.capacity() > 0 {
+            open.clear();
+            self.spare_quads.push(open);
+        }
+        // Return buffers in reverse draw order so the first batch gets its buffer back first.
+        for mut batch in self.batches.drain(..).rev() {
+            if batch.texture.is_none() {
+                batch.quads.clear();
+                self.spare_quads.push(batch.quads);
+            }
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 struct CachedRow {
+    source: Option<wraith_proto::Row>,
     /// (first cell, cell count, color)
     bgs: Vec<(u16, u16, Rgb)>,
     glyphs: Vec<CachedGlyph>,
@@ -400,26 +450,59 @@ impl GridRenderer {
 
     /// Fold a frame into the row cache, re-shaping only the rows it carries.
     pub fn apply(&mut self, frame: &FrameDelta, fonts: &FontStack) {
+        self.apply_owned(frame.clone(), fonts);
+    }
+
+    pub(crate) fn apply_owned(&mut self, frame: FrameDelta, fonts: &FontStack) {
+        let mut previous = Vec::new();
         if frame.full {
+            if self.grid_size() == (frame.cols, frame.rows)
+                && self.fg == frame.colors.fg
+                && self.bg == frame.colors.bg
+                && (frame.colors.palette.is_empty() || self.palette == frame.colors.palette)
+            {
+                previous = std::mem::take(&mut self.rows);
+            }
             self.rows = vec![CachedRow::default(); frame.rows as usize];
             self.cols = frame.cols;
             if !frame.colors.palette.is_empty() {
-                self.palette = frame.colors.palette.clone();
+                self.palette = frame.colors.palette;
+            }
+        } else if self.fg != frame.colors.fg || self.bg != frame.colors.bg {
+            for row in &mut self.rows {
+                row.source = None;
             }
         }
         self.fg = frame.colors.fg;
         self.bg = frame.colors.bg;
         self.cursor_color = frame.colors.cursor;
         self.cursor = Some(frame.cursor);
-        self.images.clone_from(&frame.images);
-        self.search.clone_from(&frame.search);
-        for row in &frame.dirty_rows {
-            let Some(slot) = self.rows.get_mut(row.y as usize) else { continue };
-            let mut cached = CachedRow { wrapped: row.wrapped, ..Default::default() };
+        self.images = frame.images;
+        self.search = frame.search;
+        for row in frame.dirty_rows {
+            let Some(slot) = self.rows.get_mut(row.y as usize) else {
+                continue;
+            };
+            if let Some(old) = previous.get_mut(row.y as usize)
+                && old.source.as_ref() == Some(&row)
+            {
+                *slot = std::mem::take(old);
+                continue;
+            }
+            let text_capacity: usize = row.runs.iter().map(|run| run.text.len()).sum();
+            let mut cached = CachedRow {
+                wrapped: row.wrapped,
+                text: String::with_capacity(text_capacity),
+                ..Default::default()
+            };
             let mut cell: u16 = 0;
             for run in &row.runs {
                 cached.text.push_str(&run.text);
-                let width: u16 = run.text.chars().map(|c| c.width().unwrap_or(0) as u16).sum();
+                let width: u16 = run
+                    .text
+                    .chars()
+                    .map(|c| c.width().unwrap_or(0) as u16)
+                    .sum();
                 let inverse = run.flags.has(StyleFlags::INVERSE);
                 let mut fg = resolve(run.fg, self.fg, &self.palette);
                 let mut bg = resolve(run.bg, self.bg, &self.palette);
@@ -432,11 +515,21 @@ impl GridRenderer {
                 if run.flags.has(StyleFlags::SELECTED) {
                     cached.sels.push((cell, width));
                 }
-                if run.flags.0 & (StyleFlags::UNDERLINE | StyleFlags::DOUBLE_UNDERLINE | StyleFlags::CURLY_UNDERLINE | StyleFlags::STRIKE) != 0 {
+                if run.flags.0
+                    & (StyleFlags::UNDERLINE
+                        | StyleFlags::DOUBLE_UNDERLINE
+                        | StyleFlags::CURLY_UNDERLINE
+                        | StyleFlags::STRIKE)
+                    != 0
+                {
                     cached.decos.push((cell, width, run.flags.0, fg));
                 }
                 if !run.flags.has(StyleFlags::INVISIBLE) && run.text.chars().any(|c| c != ' ') {
-                    let alpha = if run.flags.has(StyleFlags::FAINT) { 0.5 } else { 1.0 };
+                    let alpha = if run.flags.has(StyleFlags::FAINT) {
+                        0.5
+                    } else {
+                        1.0
+                    };
                     // Sprite characters are drawn as rectangles; the font sees a space in their place.
                     let mut text = String::with_capacity(run.text.len());
                     let mut at = cell;
@@ -451,12 +544,19 @@ impl GridRenderer {
                     }
                     if text.chars().any(|c| c != ' ') {
                         for g in fonts.shape(&text, run.flags) {
-                            cached.glyphs.push(CachedGlyph { cell: cell + g.cell, face: g.face, glyph: g.glyph, color: fg, alpha });
+                            cached.glyphs.push(CachedGlyph {
+                                cell: cell + g.cell,
+                                face: g.face,
+                                glyph: g.glyph,
+                                color: fg,
+                                alpha,
+                            });
                         }
                     }
                 }
                 cell += width;
             }
+            cached.source = Some(row);
             *slot = cached;
         }
     }
@@ -507,7 +607,7 @@ impl GridRenderer {
     #[allow(clippy::too_many_arguments, reason = "one draw call's full input; grouping adds a type nobody else uses")]
     pub fn push_layers(
         &mut self,
-        out: &mut Vec<Batch>,
+        out: &mut FrameBatches,
         q: &mut Vec<Quad>,
         store: &ImageStore,
         pane: PaneId,
@@ -526,12 +626,12 @@ impl GridRenderer {
     }
 
     #[allow(clippy::too_many_arguments, reason = "internal helper of push_layers")]
-    fn push_images(&self, out: &mut Vec<Batch>, q: &mut Vec<Quad>, store: &ImageStore, pane: PaneId, origin: (f32, f32), m: &CellMetrics, clip: Rect, alpha: f32, below: bool) {
+    fn push_images(&self, out: &mut FrameBatches, q: &mut Vec<Quad>, store: &ImageStore, pane: PaneId, origin: (f32, f32), m: &CellMetrics, clip: Rect, alpha: f32, below: bool) {
         for p in self.images.iter().filter(|p| (p.z < 0) == below) {
             let Some((srv, size)) = store.get(pane, p.image_id) else { continue };
             let Some(quad) = image_quad(p, *size, origin, m, clip, alpha) else { continue };
-            out.push(Batch { quads: std::mem::take(q), texture: None });
-            out.push(Batch { quads: vec![quad], texture: Some(srv.clone()) });
+            out.flush(q);
+            out.textured(quad, srv.clone());
         }
     }
 

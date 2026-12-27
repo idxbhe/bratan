@@ -71,6 +71,35 @@ fn background_fills_with_frame_bg() {
 }
 
 #[test]
+fn full_frames_refresh_cached_rows_for_palette_and_size_changes() {
+    let mut r = rig();
+    let mut f = frame(
+        true,
+        vec![row(0, vec![run("█", Color::Palette(1), Color::Default, 0)])],
+        None,
+    );
+    f.colors.palette[1] = (255, 0, 0);
+    for _ in 0..2 {
+        r.grid.apply(&f, &r.fonts);
+        r.draw(&opts());
+        assert_eq!(r.cell(0, 0), [255, 0, 0, 255]);
+    }
+
+    f.colors.palette[1] = (0, 255, 0);
+    r.grid.apply(&f, &r.fonts);
+    r.draw(&opts());
+    assert_eq!(r.cell(0, 0), [0, 255, 0, 255]);
+
+    f.cols = 2;
+    f.rows = 1;
+    f.dirty_rows.clear();
+    r.grid.apply(&f, &r.fonts);
+    r.draw(&opts());
+    assert_eq!(r.grid.grid_size(), (2, 1));
+    assert_eq!(r.cell(0, 0), [1, 2, 3, 255]);
+}
+
+#[test]
 fn full_block_fills_cell_with_fg() {
     let mut r = rig();
     r.grid.apply(&frame(true, vec![row(0, vec![run("█", Color::Rgb(200, 0, 0), Color::Default, 0)])], None), &r.fonts);

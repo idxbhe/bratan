@@ -3,8 +3,9 @@
 use wraith_client::atlas::GlyphAtlas;
 use wraith_client::font::{CellMetrics, FontStack};
 use wraith_client::gpu::{Gpu, Offscreen};
-use wraith_client::grid::{Batch, DrawOpts, GridRenderer, Quad};
+use wraith_client::grid::{DrawOpts, FrameBatches, GridRenderer};
 use wraith_client::images::{ImageStore, image_quad};
+use wraith_client::paint::Painter;
 use wraith_proto::model::Rect;
 use wraith_proto::{Color, Colors, CursorShape, CursorState, FrameDelta, ImagePlacement, Row, Scrollbar, StyleFlags, StyleRun};
 
@@ -54,6 +55,7 @@ struct Rig {
     grid: GridRenderer,
     off: Offscreen,
     store: ImageStore,
+    batches: FrameBatches,
 }
 
 fn rig() -> Rig {
@@ -62,7 +64,7 @@ fn rig() -> Rig {
     let atlas = GlyphAtlas::new(&gpu, 1024).unwrap();
     let grid = GridRenderer::new(&gpu).unwrap();
     let off = gpu.offscreen(200, 100).unwrap();
-    Rig { gpu, fonts, atlas, grid, off, store: ImageStore::default() }
+    Rig { gpu, fonts, atlas, grid, off, store: ImageStore::default(), batches: FrameBatches::default() }
 }
 
 fn frame(rows: Vec<Row>, images: Vec<ImagePlacement>) -> FrameDelta {
@@ -89,10 +91,11 @@ impl Rig {
     fn draw(&mut self) {
         let m = self.fonts.metrics();
         let opts = DrawOpts { font: 0, selection: None, selection_color: (0, 0, 0), cursor_blink_on: true, focused: true, opacity: 1.0 };
-        let (mut out, mut q): (Vec<Batch>, Vec<Quad>) = (Vec::new(), Vec::new());
-        self.grid.push_layers(&mut out, &mut q, &self.store, 1, &self.gpu, &mut self.atlas, &self.fonts, (0.0, 0.0), &m, &opts, Rect { x: 0, y: 0, w: 200, h: 100 });
-        out.push(Batch { quads: q, texture: None });
-        self.grid.pipeline().submit(&self.gpu, self.off.rtv(), (200, 100), &self.atlas, &out, [0.0, 0.0, 0.0, 1.0]);
+        let mut q = self.batches.take_quads();
+        self.grid.push_layers(&mut self.batches, &mut q, &self.store, 1, &self.gpu, &mut self.atlas, &self.fonts, (0.0, 0.0), &m, &opts, Rect { x: 0, y: 0, w: 200, h: 100 });
+        self.batches.flush(&mut q);
+        self.grid.pipeline().submit(&self.gpu, self.off.rtv(), (200, 100), &self.atlas, self.batches.as_slice(), [0.0, 0.0, 0.0, 1.0]);
+        self.batches.recycle(q);
     }
     fn cell(&self, x: u32, y: u32) -> [u8; 4] {
         let m = self.fonts.metrics();
@@ -135,6 +138,75 @@ fn image_above_text_covers_glyph() {
     r.grid.apply(&frame(vec![block(Color::Rgb(0, 200, 0))], vec![placement(7, 0, 0, (m.w, m.h), 0)]), &r.fonts);
     r.draw();
     assert_eq!(r.cell(0, 0), [255, 0, 0, 255]);
+}
+
+#[test]
+fn reused_batches_keep_split_panes_images_and_overlay_in_order_after_resize() {
+    let mut r = rig();
+    let m = r.fonts.metrics();
+    let mut right = GridRenderer::new(&r.gpu).unwrap();
+    r.store
+        .upload(&r.gpu, 1, 7, m.w, m.h, &solid(m.w, m.h, [255, 0, 0, 255]))
+        .unwrap();
+    r.grid.apply(
+        &frame(
+            vec![block(Color::Rgb(0, 200, 0))],
+            vec![placement(7, 0, 0, (m.w, m.h), 0)],
+        ),
+        &r.fonts,
+    );
+    right.apply(&frame(vec![block(Color::Rgb(0, 200, 0))], vec![]), &r.fonts);
+    let opts = DrawOpts {
+        font: 0,
+        selection: None,
+        selection_color: (0, 0, 0),
+        cursor_blink_on: true,
+        focused: true,
+        opacity: 1.0,
+    };
+    let mut first_buffer = None;
+    for width in [200, 240, 240] {
+        r.off = r.gpu.offscreen(width, 100).unwrap();
+        let mut q = r.batches.take_quads();
+        assert!(q.is_empty());
+        if let Some(ptr) = first_buffer {
+            assert_eq!(q.as_ptr(), ptr);
+        }
+        let split = width as i32 / 2;
+        for (id, x, grid) in [(1, 0, &mut r.grid), (2, split, &mut right)] {
+            grid.push_layers(
+                &mut r.batches,
+                &mut q,
+                &r.store,
+                id,
+                &r.gpu,
+                &mut r.atlas,
+                &r.fonts,
+                (x as f32, 0.0),
+                &m,
+                &opts,
+                Rect { x, y: 0, w: split, h: 100 },
+            );
+        }
+        Painter { q: &mut q }.rect(Rect { x: 0, y: 0, w: 1, h: 1 }, (0, 0, 255), 1.0);
+        r.batches.flush(&mut q);
+        let batches = r.batches.as_slice();
+        assert!(batches[0].texture.is_none());
+        assert!(batches[1].texture.is_some());
+        first_buffer = Some(batches[0].quads.as_ptr());
+        r.grid.pipeline().submit(
+            &r.gpu,
+            r.off.rtv(),
+            (width, 100),
+            &r.atlas,
+            batches,
+            [0.0, 0.0, 0.0, 1.0],
+        );
+        r.batches.recycle(q);
+        assert_eq!(r.cell(0, 0), [255, 0, 0, 255]);
+        assert_eq!(r.off.read_pixel(&r.gpu, 0, 0), [0, 0, 255, 255]);
+        assert_eq!(r.off.read_pixel(&r.gpu, split as u32 + m.w / 2, m.h / 2), [0, 200, 0, 255]);
+    }
 }
 
 #[test]

@@ -13,16 +13,20 @@ fn rgb(c: RgbColor) -> (u8, u8, u8) {
 /// `scrollbar` and `title` are left for the caller (they live on the Terminal, not the snapshot).
 pub fn build_frame(snap: &Snapshot<'_, '_>, seq: u64, force_full: bool) -> Result<FrameDelta> {
     let full = force_full || matches!(snap.dirty()?, Dirty::Full);
+    let cols = snap.cols()?;
     let mut rows_it = RowIterator::new()?;
     let mut cells_it = CellIterator::new()?;
     let mut dirty_rows = Vec::new();
     let mut text = String::new();
+    let initial_runs = usize::from(cols).min(4);
+    let mut run_capacity = initial_runs;
 
     let mut it = rows_it.update(snap)?;
     let mut y: u16 = 0;
     while let Some(row) = it.next() {
         if full || row.dirty()? {
-            let mut runs: Vec<StyleRun> = Vec::new();
+            let mut runs: Vec<StyleRun> = Vec::with_capacity(run_capacity);
+
             let mut cells = cells_it.update(row)?;
             while let Some(cell) = cells.next() {
                 if matches!(cell.raw_cell()?.wide()?, CellWide::SpacerTail | CellWide::SpacerHead) {
@@ -45,6 +49,8 @@ pub fn build_frame(snap: &Snapshot<'_, '_>, seq: u64, force_full: bool) -> Resul
                     _ => runs.push(StyleRun { fg, bg, flags, hyperlink_id: 0, text: text.clone() }),
                 }
             }
+            // Seed the next dirty row from the observed run count to limit growth on styled output.
+            run_capacity = runs.len().max(initial_runs);
             // shortcut: hyperlink ids not reported yet; needed for OSC 8 (M3).
             dirty_rows.push(Row { y, runs, wrapped: row.raw_row()?.is_wrapped()? });
         }
@@ -58,7 +64,7 @@ pub fn build_frame(snap: &Snapshot<'_, '_>, seq: u64, force_full: bool) -> Resul
     Ok(FrameDelta {
         seq,
         full,
-        cols: snap.cols()?,
+        cols,
         rows: snap.rows()?,
         dirty_rows,
         cursor: CursorState {

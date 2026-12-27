@@ -94,6 +94,45 @@ fn atlas_survives_overflow() {
 }
 
 #[test]
+fn atlas_recovers_glyph_rejected_during_retry() {
+    let gpu = Gpu::new().unwrap();
+    let fonts = stack("Consolas", 96);
+    let mut atlas = GlyphAtlas::new(&gpu, 64).unwrap();
+    let key = |c: char| {
+        let g = fonts.shape(&c.to_string(), StyleFlags(0))[0];
+        GlyphKey {
+            font: 0,
+            face: g.face,
+            glyph: g.glyph,
+            subpx: 0,
+        }
+    };
+    let space = key(' ');
+    assert_eq!(atlas.get(&gpu, &fonts, space).w, 0);
+
+    atlas.begin_frame(true);
+    let missing = ('!'..='~')
+        .map(key)
+        .find(|&k| atlas.get(&gpu, &fonts, k).w == 0)
+        .expect("the retry must run out of room");
+    assert_eq!(atlas.generation, 0);
+
+    let mut fresh = GlyphAtlas::new(&gpu, 64).unwrap();
+    let expected = fresh.get(&gpu, &fonts, missing);
+    assert!(expected.w > 0);
+    atlas.begin_frame(false);
+    assert_eq!(atlas.get(&gpu, &fonts, missing), expected);
+    assert_eq!(atlas.generation, 1);
+
+    for retry in [true, false] {
+        atlas.begin_frame(retry);
+        assert_eq!(atlas.get(&gpu, &fonts, space).w, 0);
+        assert_eq!(atlas.get(&gpu, &fonts, missing), expected);
+        assert_eq!(atlas.generation, 1);
+    }
+}
+
+#[test]
 fn nerd_font_icons_fall_back_from_plain_cascadia() {
     let nerd_installed = FontStack::new(&["CaskaydiaCove NFM".into()], 12.0, 96, &[]).unwrap().has_family("CaskaydiaCove NFM");
     if !nerd_installed {

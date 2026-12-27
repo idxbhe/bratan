@@ -46,7 +46,7 @@ use crate::font::{CellMetrics, FontStack};
 use crate::font_table::{FontKey, FontTable};
 use crate::profiles::appearance;
 use crate::gpu::{Gpu, SwapChain};
-use crate::grid::{Batch, DrawOpts, GridRenderer, Overlay, Pipeline, Quad};
+use crate::grid::{DrawOpts, FrameBatches, GridRenderer, Overlay, Pipeline, Quad};
 use crate::input::{Ime, ImeUpdate, KeyTranslator};
 pub use crate::selection::{SelAction, Selection};
 use crate::selection::{Clip, read_clipboard, set_clipboard};
@@ -288,6 +288,11 @@ const SPINNER: [&str; 4] = ["◐", "◓", "◑", "◒"];
 const SPIN_MS: u128 = 150;
 const WM_NCMOUSELEAVE: u32 = 0x02A2;
 
+enum RenderAttempt {
+    Done,
+    AtlasReset,
+}
+
 pub(crate) struct App {
     pub(crate) win: Window,
     pub(crate) gpu: Gpu,
@@ -300,6 +305,7 @@ pub(crate) struct App {
     pipe: Rc<Pipeline>,
     /// Row caches of the panes drawn so far; a pane's entry appears with its first frame.
     grids: HashMap<PaneId, GridRenderer>,
+    batches: FrameBatches,
     /// Inline image textures, per pane.
     images: ImageStore,
     /// Profile icon textures by file; `None` when the file could not be drawn (the letter tile shows).
@@ -1467,13 +1473,15 @@ impl App {
                 let t = Instant::now();
                 let pipe = self.pipe.clone();
                 let fonts = self.fonts.get(self.view.look(pane).font);
-                self.grids.entry(pane).or_insert_with(|| GridRenderer::with_pipeline(pipe)).apply(&f, fonts);
-                tracing::debug!(seq = f.seq, rows = f.dirty_rows.len(), apply_us = t.elapsed().as_micros() as u64, "frame arrived");
+                let seq = f.seq;
+                let rows = f.dirty_rows.len();
+                self.grids.entry(pane).or_insert_with(|| GridRenderer::with_pipeline(pipe)).apply_owned(f, fonts);
+                tracing::debug!(seq, rows, apply_us = t.elapsed().as_micros() as u64, "frame arrived");
                 crate::reload::note_frame(self);
                 // Ack on apply, not on present: the pane can send the newest state while we wait for
                 // vsync, so what we draw is fresh. One frame in flight still bounds the queue.
-                self.send_pane(pane, PaneCmd::Ready(f.seq));
-                self.last_seq = Some(f.seq);
+                self.send_pane(pane, PaneCmd::Ready(seq));
+                self.last_seq = Some(seq);
                 self.dirty = true;
             }
             PaneEvent::Title(_) | PaneEvent::Bell | PaneEvent::InputWritten { .. } | PaneEvent::Cwd(_) | PaneEvent::Agent(_) | PaneEvent::AgentProcess(_) | PaneEvent::ScrollbackSaved => {}
@@ -1561,9 +1569,10 @@ impl App {
                 self.sc.try_acquire()
             };
         }
-        if self.present_token {
-            self.present_token = false;
-            self.render();
+        if self.present_token && matches!(self.render(false), RenderAttempt::AtlasReset) {
+            // The aborted attempt never called Present. Rebuild the UVs once using the same slot,
+            // even in the modal resize loop or before the first frame is shown.
+            self.render(true);
         }
     }
 
@@ -1712,15 +1721,16 @@ impl App {
         }
     }
 
-    fn render(&mut self) {
+    fn render(&mut self, atlas_retrying: bool) -> RenderAttempt {
         self.dirty = false;
         if self.sc.rtv().is_none() {
             // A resize failed and couldn't go back: nothing to draw on. Keep the present slot (it wasn't
             // used) so drawing resumes when the next resize works.
-            self.present_token = true;
-            return;
+            return RenderAttempt::Done;
         }
         crate::reload::render_start(self);
+        let atlas_generation = self.atlas.generation;
+        self.atlas.begin_frame(atlas_retrying);
         let t0 = Instant::now();
         let m = self.fonts.get(0).metrics();
         let c = &self.config;
@@ -1752,9 +1762,9 @@ impl App {
         let focused_pane = self.view.focused();
         let panes = self.view.visible();
         let split = panes.len() > 1;
-        let mut q: Vec<Quad> = Vec::new();
         // Untextured quads are batched in `q`; image placements split it into more batches.
-        let mut batches: Vec<Batch> = Vec::new();
+        let mut batches = std::mem::take(&mut self.batches);
+        let mut q = batches.take_quads();
         // Pane grids first, then chrome over and around them.
         for &(id, rect) in &panes {
             let exit = self.view.pane_exit(id).map(|code| format!("[process exited {code}] Enter: restart · ctrl+shift+w: close"));
@@ -2322,14 +2332,33 @@ impl App {
             }
         }
         self.motion.end(now);
-        batches.push(Batch { quads: q, texture: None });
-        // shortcut: icons draw above every chrome quad, toasts included; fine while nothing else overlaps the menu.
-        batches.extend(icon_quads.into_iter().map(|(srv, quad)| Batch { quads: vec![quad], texture: Some(srv) }));
-        let Some(rtv) = self.sc.rtv() else { return }; // checked at the top
-        self.pipe.submit(&self.gpu, rtv, self.size_px, &self.atlas, &batches, [0.0; 4]);
-        let _ = self.sc.present();
-        tracing::debug!(seq = ?self.last_seq, total_us = t0.elapsed().as_micros() as u64, "presented");
-        crate::reload::presented(self);
+        batches.flush(&mut q);
+        // Chrome icons follow the untextured chrome batch.
+        for (srv, quad) in icon_quads {
+            batches.textured(quad, srv);
+        }
+        let attempt = if self.atlas.generation != atlas_generation {
+            RenderAttempt::AtlasReset
+        } else {
+            if let Some(rtv) = self.sc.rtv() {
+                self.pipe.submit(
+                    &self.gpu,
+                    rtv,
+                    self.size_px,
+                    &self.atlas,
+                    batches.as_slice(),
+                    [0.0; 4],
+                );
+                self.present_token = false;
+                let _ = self.sc.present();
+                tracing::debug!(seq = ?self.last_seq, total_us = t0.elapsed().as_micros() as u64, "presented");
+                crate::reload::presented(self);
+            }
+            RenderAttempt::Done
+        };
+        batches.recycle(q);
+        self.batches = batches;
+        attempt
     }
 }
 
@@ -2616,6 +2645,7 @@ pub fn run(quick: bool) -> Result<()> {
         missing_fonts: HashSet::new(),
         pipe,
         grids: HashMap::new(),
+        batches: FrameBatches::default(),
         images: ImageStore::default(),
         icons: HashMap::new(),
         link,
