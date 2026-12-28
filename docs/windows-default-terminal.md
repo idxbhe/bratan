@@ -41,7 +41,14 @@ pengaturan penutupan pane tetap berlaku.
    Simpan salinan bertanda tangan sebagai `Bratan.Terminal.msix`. Jangan
    mengubah identitas atau CLSID saat memperbarui. Skrip tidak membuat
    sertifikat atau mengubah daftar sertifikat tepercaya.
-3. Di direktori distribusi yang sudah diekstrak, jalankan
+3. Letakkan `Bratan.Terminal.msix` di sebelah `Bratan-Setup-<versi>-x64.exe`.
+   Setup menampilkan opsi pendaftaran hanya jika Windows memercayai tanda
+   tangan dan paket sesuai dengan sistem. Centang opsi itu untuk mendaftar
+   atau memperbarui paket. Opsi ini tidak dicentang secara otomatis. Setup
+   tanpa MSIX tetap bisa memperbarui aplikasi dan mempertahankan pemilik
+   registrasi. Memilih terminal default tetap dilakukan di Windows.
+
+   Untuk instalasi melalui skrip ZIP, di direktori yang sudah diekstrak jalankan
    `.\install.ps1 -TerminalPackage .\Bratan.Terminal.msix` dengan Windows
    PowerShell sebagai pengguna yang akan menjalankan Bratan. Saat upgrade,
    berikan paket versi baru dengan parameter yang sama. Sebelum menyalin
@@ -50,11 +57,13 @@ pengaturan penutupan pane tetap berlaku.
    versi paket. Installer mencatat lokasi pemilik sebelum mendaftarkan
    paket pertama kali. Jika pendaftaran gagal, installer menghapus catatan
    baru tersebut. Jika upgrade gagal, catatan pemilik lama tetap ada.
-   Windows memeriksa kepercayaan tanda tangan saat memasang paket.
+   Installer memeriksa tanda tangan sebelum menyalin berkas. Windows
+   memeriksanya kembali saat memasang paket.
    Instalasi biasa tanpa parameter itu tidak mengubah registrasi.
    `bratan.exe --register` hanya membuat shortcut notifikasi seperti sebelumnya.
 4. Sebelum menghapus aplikasi pilih terminal lain jika Bratan masih aktif.
-   `uninstall.ps1` menolak menghapus terminal yang masih dipilih. Penghapusan
+   Uninstaller Setup di **Settings → Apps** dan `uninstall.ps1` untuk
+   instalasi skrip menolak menghapus terminal yang masih dipilih. Penghapusan
    hanya melepas paket milik lokasi instalasi tersebut. Jalankan
    `uninstall.ps1 -DryRun` untuk memeriksa pilihan dan melihat paket yang
    akan dilepas. Jika lokasi pemilik paket dan lokasi instalasi berbeda,
@@ -137,7 +146,7 @@ jika fitur sistem atau registrasi paket belum tersedia.
   dideklarasikan. Uji kemampuan aktivasi COM dari versi OpenConsole yang
   dipakai proyek sebelum memilih apakah perlu build host dan proxy tersendiri.
   ZIP saat ini menyertakan `conpty.dll` dan `OpenConsole.exe` untuk membuat
-  ConPTY lokal. ZIP itu belum menyediakan registrasi dan penerima delegasi.
+  ConPTY lokal. Untuk delegasi, gunakan paket identitas terpisah.
 - Untuk Inno Setup, uji [paket identitas bertanda tangan dengan lokasi eksternal](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/grant-identity-to-nonpackaged-apps)
   yang merujuk ke direktori instalasi per pengguna. Buktikan kedua ekstensi
   terdeteksi dan COM dapat diaktifkan pada kedua versi Windows. Siapkan MSIX

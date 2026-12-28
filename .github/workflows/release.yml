@@ -1,5 +1,5 @@
 name: release
-# Push a tag like v0.1.0 (matching Cargo.toml's version) to build the dist zip and publish a GitHub release.
+# A v<workspace version> tag publishes the portable ZIP and the per-user installer.
 on:
   push:
     tags: ['v*']
@@ -25,13 +25,23 @@ jobs:
       - run: ./scripts/check-zig.ps1
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --workspace --no-fail-fast -- --test-threads=1
-      - name: Build dist zip
+      - name: Install Inno Setup 7
+        run: |
+          $file = Join-Path $env:RUNNER_TEMP 'innosetup-7.1.1-x64.exe'
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe' -OutFile $file
+          if ((Get-FileHash $file).Hash -ne '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0') {
+            throw 'Inno Setup 7 download checksum mismatch'
+          }
+          $proc = Start-Process $file -WindowStyle Hidden -Wait -PassThru -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ALLUSERS /DIR="C:\Program Files\Inno Setup 7"'
+          if ($proc.ExitCode) { throw "Inno Setup installation failed ($($proc.ExitCode))" }
+      - name: Build ZIP and installer
         id: dist
         run: |
-          $out = ./scripts/dist.ps1
+          $out = ./scripts/build-installer.ps1 -Profile release
           $out
           "zip=$($out | Where-Object { $_ -like '*.zip' })" >> $env:GITHUB_OUTPUT
+          "setup=$($out | Where-Object { $_ -like '*.exe' })" >> $env:GITHUB_OUTPUT
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:GITHUB_REF_NAME "${{ steps.dist.outputs.zip }}" --title "Bratan $env:GITHUB_REF_NAME" --generate-notes --verify-tag
+        run: gh release create $env:GITHUB_REF_NAME "${{ steps.dist.outputs.zip }}" "${{ steps.dist.outputs.setup }}" --title "Bratan $env:GITHUB_REF_NAME" --generate-notes --verify-tag

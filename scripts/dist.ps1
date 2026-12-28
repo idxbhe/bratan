@@ -1,34 +1,46 @@
-# Build a release and package it as dist\bratan-<version>-x64.zip (per-user install; spec M5).
-#   scripts\dist.ps1            build, then package
-#   scripts\dist.ps1 -NoBuild   package the existing target\release build
-# Prints the zip's SHA256.
-param([switch]$NoBuild)
+# Package a portable ZIP. build-installer.ps1 consumes this exact staging directory.
+param(
+    [switch]$NoBuild,
+    [ValidateSet('debug', 'release')][string]$Profile = 'release',
+    [switch]$PassThru
+)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-Set-Location $root
-
-$version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+$version = (Select-String -LiteralPath "$root\Cargo.toml" -Pattern '^version = "(\d+\.\d+\.\d+)"$').Matches[0].Groups[1].Value
 if (-not $NoBuild) {
-    & (Join-Path $PSScriptRoot 'check-zig.ps1') | Out-Null
-    cargo build --release -p bratan-client -p bratan-cli
-    if ($LASTEXITCODE) { throw "cargo build failed" }
+    Push-Location $root
+    try {
+        & "$PSScriptRoot\check-zig.ps1" | Out-Host
+        $flags = if ($Profile -eq 'release') { '--release' }
+        cargo build --locked @flags -p bratan-client -p bratan-cli
+        if ($LASTEXITCODE) { throw 'cargo build failed' }
+    } finally { Pop-Location }
 }
 
+$bin = "$root\target\$Profile"
+if ((Get-Item -LiteralPath "$bin\bratan.exe").VersionInfo.ProductVersion -ne $version) {
+    throw "Build bratan.exe for version $version before packaging."
+}
+$payload = Import-PowerShellDataFile -LiteralPath "$root\packaging\payload.psd1"
 $name = "bratan-$version-x64"
-$stage = Join-Path $root "dist\$name"
-Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Force $stage | Out-Null
-foreach ($f in 'bratan.exe', 'bratan-cli.exe', 'wr.exe', 'OpenConsole.exe', 'conpty.dll') {
-    Copy-Item (Join-Path 'target\release' $f) $stage
+$out = if ($Profile -eq 'debug') { "$root\dist\debug" } else { "$root\dist" }
+$stage = Join-Path $out $name
+if (Test-Path -LiteralPath $stage) {
+    $existing = Get-Item -LiteralPath $stage
+    if ($existing.FullName -ne $stage -or $existing.LinkType) { throw "Unexpected staging path $stage" }
+    Remove-Item -LiteralPath $stage -Force -Recurse
 }
-Copy-Item -Recurse 'assets\themes' (Join-Path $stage 'themes')
-Copy-Item 'packaging\install.ps1', 'packaging\uninstall.ps1', 'packaging\terminal.ps1', 'packaging\THIRD-PARTY-NOTICES.txt' $stage
-Copy-Item 'vendor\libghostty-rs\LICENSE' (Join-Path $stage 'LICENSE-libghostty-rs.txt')
+New-Item -ItemType Directory -Path $stage -Force | Out-Null
+foreach ($f in $payload.Binaries) { Copy-Item -LiteralPath "$bin\$f" -Destination $stage }
+foreach ($f in $payload.Support) { Copy-Item -LiteralPath "$root\packaging\$f" -Destination $stage }
+foreach ($asset in $payload.Assets.GetEnumerator()) {
+    Copy-Item -LiteralPath (Join-Path $root $asset.Value) -Destination (Join-Path $stage $asset.Key) -Recurse
+}
 
-$zip = Join-Path $root "dist\$name.zip"
-Remove-Item $zip -ErrorAction SilentlyContinue
-Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip
-$sha = (Get-FileHash $zip -Algorithm SHA256).Hash
-
-"$zip"
-"SHA256 $sha"
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$zip = "$stage.zip"
+if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
+[IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip)
+if ($PassThru) { return [pscustomobject]@{Version=$version; Stage=$stage; Zip=$zip} }
+$zip
+"SHA256 $((Get-FileHash -LiteralPath $zip).Hash)"

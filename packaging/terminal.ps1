@@ -4,7 +4,7 @@ $script:BratanConsoleClass = '2EACA947-7F5F-4CFA-BA87-8F7FBEEFBE69'
 $script:BratanTerminalClass = 'C57C5853-136D-4968-94A8-5A402F38D150'
 
 function Get-BratanTerminalPackage {
-    Get-AppxPackage -Name Bratan.Terminal | Where-Object { $_.Publisher -eq 'CN=Bratan' }
+    Get-AppxPackage -Name Bratan.Terminal -ErrorAction Stop | Where-Object { $_.Publisher -eq 'CN=Bratan' }
 }
 
 function Get-BratanRegistrationValues([string]$Key) {
@@ -63,8 +63,12 @@ function Test-BratanTerminalPackage([string]$Package) {
         if (!$zip.GetEntry('AppxSignature.p7x')) { throw 'The Bratan identity package must be signed.' }
         $reader = [IO.StreamReader]::new($zip.GetEntry('AppxManifest.xml').Open())
         try { [xml]$manifest = $reader.ReadToEnd() } finally { $reader.Dispose() }
-        Test-BratanTerminalManifest $manifest
+        $version = Test-BratanTerminalManifest $manifest
     } finally { $zip.Dispose() }
+    if ((Get-AuthenticodeSignature -LiteralPath $Package).Status -ne 'Valid') {
+        throw 'Windows does not trust the Bratan identity package signature.'
+    }
+    return $version
 }
 
 function Test-BratanTerminalUpdate([string]$Package, [string]$Location, [string]$Owner) {

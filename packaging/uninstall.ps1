@@ -4,16 +4,17 @@
 param([switch]$DryRun)
 $ErrorActionPreference = 'Stop'
 $prefix = $PSScriptRoot
-$target = [IO.Path]::GetFullPath((Join-Path $prefix 'bratan.exe'))
-$running = Get-CimInstance Win32_Process -Filter "Name='bratan.exe'" | Where-Object { $_.ExecutablePath -and ([IO.Path]::GetFullPath($_.ExecutablePath) -eq $target) }
-if ($running) { throw "Bratan is running from $prefix (pids $($running.ProcessId -join ', ')); close it (and run 'bratan-cli ctl server-stop') first" }
+. "$prefix\setup.ps1"
+$setup = Get-BratanRegistrationValues $script:SetupKey
+if ($setup -and $setup.InstallLocation.TrimEnd('\') -eq $prefix) {
+    throw 'Remove this Bratan Setup installation from Windows Settings > Apps.'
+}
+Assert-BratanStopped $prefix
 
-# Keep in step with install.ps1's file list.
-$installed = 'bratan.exe', 'bratan-cli.exe', 'wr.exe', 'bratan-cli.exe.old', 'wr.exe.old', 'OpenConsole.exe', 'conpty.dll', 'install.ps1', 'uninstall.ps1', 'THIRD-PARTY-NOTICES.txt', 'LICENSE-libghostty-rs.txt', 'themes'
-$installed += 'terminal.ps1'
+$payload = Import-PowerShellDataFile -LiteralPath "$prefix\payload.psd1"
+$installed = $payload.Binaries + $payload.Support + @($payload.Assets.Keys) + @('bratan-cli.exe.old', 'wr.exe.old')
 $remove = @($installed | ForEach-Object { Join-Path $prefix $_ } | Where-Object { Test-Path $_ })
-$key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Bratan'
-. (Join-Path $prefix 'terminal.ps1')
+$key = $script:ZipKey
 $registration = Get-BratanRegistrationValues $key
 $ours = $registration.InstallLocation -eq $prefix
 Unregister-BratanTerminal $prefix $registration -DryRun:$DryRun
@@ -24,12 +25,8 @@ if ($DryRun) {
     return
 }
 
-$path = [Environment]::GetEnvironmentVariable('Path', 'User')
-if (($path -split ';') -contains $prefix) {
-    [Environment]::SetEnvironmentVariable('Path', ((($path -split ';') | Where-Object { $_ -and $_ -ne $prefix }) -join ';'), 'User')
-}
-$lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Bratan.lnk'
-if ((Test-Path $lnk) -and ((New-Object -ComObject WScript.Shell).CreateShortcut($lnk).TargetPath -eq $target)) { Remove-Item $lnk }
+if ($ours) { Set-BratanUserPath $prefix $key $false }
+Remove-BratanShortcut $prefix
 # A copy run from elsewhere (e.g. the unpacked zip) must not drop the real install's entry.
 if ($ours) { Remove-Item -Recurse -Force $key }
 # This script is one of the files: finish from a detached shell.

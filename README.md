@@ -52,19 +52,32 @@ Alacritty, as faithful as Ghostty, and native to Windows.
 
 ## Download
 
-Install the latest release for your user (no admin needed) from PowerShell:
+Download **Bratan-Setup-&lt;version&gt;-x64.exe** from the
+[latest release](https://github.com/idxbhe/xraith/releases/latest). Setup installs
+for your Windows account in `%LOCALAPPDATA%\Programs\Bratan` without elevation.
+It adds a Start Menu shortcut for notifications. Leave **Add Bratan, bratan-cli
+and wr to my PATH** checked to use those commands in a new terminal.
+
+For a portable copy, extract the entire ZIP and run `bratan.exe` directly.
+Keep the themes and ConPTY files next to it. The portable copy uses the same
+Windows profile for settings and sessions. To install from the extracted ZIP
+instead, run `.\install.ps1`. The PowerShell bootstrap also supports this workflow.
 
 ```powershell
 irm https://idxbhe.github.io/xraith/install.ps1 | iex
 ```
 
-Or get the zip from the [latest release](https://github.com/idxbhe/xraith/releases/latest),
-unpack it, and run `.\install.ps1`.
+Finish running commands before updating. Use `bratan-cli update`, or close Bratan,
+run `bratan-cli ctl server-stop` from another terminal and run Setup again in the
+same folder. The next launch restores saved tabs and history with fresh shells.
+Remove the installed copy from **Windows Settings → Apps**. Settings and saved
+sessions in `%APPDATA%\bratan` and `%LOCALAPPDATA%\bratan` survive removal.
+For a ZIP script installation, `.\uninstall.ps1` also works.
 
-This copies Bratan to `%LOCALAPPDATA%\Programs\Bratan`, puts `bratan-cli` and `wr` on your
-`PATH`, and adds a Start Menu shortcut (which Windows needs for toasts).
-`.\install.ps1 -DryRun` shows what it would do first, and `uninstall.ps1`
-removes it again.
+No MSIX is required. Setup offers optional registration when it finds a compatible,
+trusted `Bratan.Terminal.msix` beside it. Registration starts unchecked. Choose
+the default separately in Windows and switch away from Bratan before removing it.
+See [Windows terminal integration](docs/windows-default-terminal.md).
 
 ## Documentation
 
@@ -258,10 +271,14 @@ Bratan needs Rust stable with the MSVC toolchain, the x64 Windows SDK including 
 the vendored `libghostty-vt`; `scripts\check-zig.ps1` checks the version).
 
 ```powershell
-cargo build --release      # target\release\bratan.exe, bratan-cli.exe and wr.exe
+cargo build                # target\debug\bratan.exe, bratan-cli.exe and wr.exe
 cargo test --workspace --no-fail-fast -- --test-threads=1
-scripts\dist.ps1           # dist\bratan-<version>-x64.zip
+scripts\dist.ps1 -Profile debug              # portable ZIP only
+scripts\build-installer.ps1 -Profile debug   # ZIP and Setup, requires Inno Setup 7
 ```
+
+See [Packaging and release checks](docs/packaging.md) for output paths,
+the installation smoke test and the tag workflow.
 
 ## Roadmap and Status
 
