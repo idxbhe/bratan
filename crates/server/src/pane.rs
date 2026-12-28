@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{Receiver, Sender, bounded, select, unbounded};
+use crossbeam_channel::{Receiver, Sender, bounded, select_biased, unbounded};
 use libghostty_vt::key;
 use libghostty_vt::mouse;
 use libghostty_vt::paste;
@@ -93,6 +93,48 @@ pub fn wheel_action(alt_screen: bool, mouse_tracking: bool, up: bool) -> WheelAc
 
 /// At most this much output is parsed before queued input is serviced again.
 const CHUNK: usize = 64 * 1024;
+
+/// Keep the first frame and the tail of a split TUI redraw responsive. Once
+/// output is continuous, the reader can briefly fall behind between any two
+/// chunks, so an empty queue alone is no longer a reason to build a frame.
+#[derive(Default)]
+struct FramePacer {
+    last: Option<Instant>,
+    in_burst: bool,
+}
+
+impl FramePacer {
+    const MERGE: Duration = Duration::from_micros(450);
+
+    fn continues(&self, since: Option<Instant>) -> bool {
+        self.last
+            .zip(since)
+            .is_some_and(|(last, start)| start.duration_since(last) < Duration::from_millis(2))
+    }
+
+    fn sent(&mut self, since: Option<Instant>, now: Instant) {
+        self.in_burst = self.continues(since);
+        self.last = Some(now);
+    }
+
+    fn delay(
+        &self,
+        since: Option<Instant>,
+        now: Instant,
+        searching: bool,
+        queued: bool,
+    ) -> Duration {
+        let Some(last) = self.last else {
+            return Duration::ZERO;
+        };
+        if !self.continues(since) || (!self.in_burst && !searching && !queued) {
+            return Duration::ZERO;
+        }
+        // Search snapshots rescan live pages. Give them a lower refresh rate.
+        let interval = Duration::from_secs(1) / if searching { 30 } else { 60 };
+        interval.saturating_sub(now.duration_since(last))
+    }
+}
 
 pub fn spawn_pane(opts: PaneOptions) -> io::Result<PaneHandle> {
     let (cmd_tx, cmd_rx) = unbounded();
@@ -242,33 +284,81 @@ impl Pane {
     }
 
     fn run(&mut self, cmds: &Receiver<(Instant, PaneCmd)>) {
-        loop {
-            // Input first: everything queued is handled before the next output chunk.
-            while let Ok((t, cmd)) = cmds.try_recv() {
+        const IDLE: Duration = Duration::from_millis(16);
+        let mut pacer = FramePacer::default();
+        let mut timeout = IDLE;
+        let mut merging = false;
+        'pane: loop {
+            let first = select_biased! {
+                recv(cmds) -> m => match m {
+                    Ok(m) => Some(m),
+                    Err(_) => return,
+                },
+                recv(self.chunks) -> c => {
+                    if let Ok(c) = c {
+                        tracing::trace!(bytes = c.len(), text = %String::from_utf8_lossy(&c[..c.len().min(200)]), "chunk");
+                        self.term.vt_write(&c);
+                        self.changed = true;
+                        if self.output_since.is_none() {
+                            self.output_since = Some(Instant::now());
+                            merging = c.len() > usize::from(self.size.0)
+                                && !self.outstanding && !pacer.continues(self.output_since);
+                        }
+                    }
+                    None
+                },
+                default(timeout) => None,
+            };
+            self.flush_outbox();
+            // ConPTY splits a multi-row write across reads. Give the reader a
+            // chance to finish it before sending a partial screen. A Windows
+            // channel timeout can round this short window up to a whole tick.
+            // A queued command interrupts the merge immediately.
+            if merging
+                && first.is_none()
+                && let Some(start) = self.output_since
+            {
+                while start.elapsed() < FramePacer::MERGE && cmds.is_empty() {
+                    if !self.chunks.is_empty() {
+                        continue 'pane;
+                    }
+                    thread::yield_now();
+                }
+            }
+            merging = false;
+            // Include input queued during vt_write or behind a frame acknowledgement.
+            for (t, cmd) in first.into_iter().chain(cmds.try_iter()) {
+                if !matches!(cmd, PaneCmd::Ready(_)) {
+                    pacer = FramePacer::default();
+                }
                 if !self.handle(t, cmd) {
                     return;
                 }
             }
-            select! {
-                recv(cmds) -> m => match m {
-                    Ok((t, cmd)) => if !self.handle(t, cmd) { return },
-                    Err(_) => return,
-                },
-                recv(self.chunks) -> c => if let Ok(c) = c {
-                    tracing::trace!(bytes = c.len(), text = %String::from_utf8_lossy(&c[..c.len().min(200)]), "chunk");
-                    self.term.vt_write(&c);
-                    self.changed = true;
-                    self.output_since.get_or_insert_with(Instant::now);
-                },
-                default(Duration::from_millis(16)) => {}
+            let exit = if self.exited {
+                None
+            } else {
+                self.pty.try_wait().filter(|_| self.chunks.is_empty())
+            };
+            let since = self.output_since;
+            let delay = pacer.delay(
+                since,
+                Instant::now(),
+                self.search.is_some(),
+                !self.chunks.is_empty(),
+            );
+            if delay.is_zero() || exit.is_some() {
+                let seq = self.seq;
+                self.maybe_send_frame();
+                if self.seq != seq {
+                    pacer.sent(since, Instant::now());
+                }
+                timeout = IDLE;
+            } else {
+                timeout = IDLE.min(delay);
             }
-            self.flush_outbox();
-            self.maybe_send_frame();
             self.scan_agents();
-            if !self.exited
-                && let Some(code) = self.pty.try_wait()
-                && self.chunks.is_empty()
-            {
+            if let Some(code) = exit {
                 self.exited = true;
                 let _ = self.events.send(PaneEvent::Exited(code));
             }
@@ -588,6 +678,9 @@ impl Pane {
         }
         drop(ob);
         self.changed = false;
+        // Measure backpressure up to the point we can build the next frame.
+        // Snapshot and frame construction on this thread are a separate cost.
+        let build_start = Instant::now();
         // Sent even with no dirty rows: the cursor or colors may have changed.
         let mut rs = self.rs.borrow_mut();
         let frame = if held {
@@ -612,11 +705,20 @@ impl Pane {
         frame.images = images;
         if let Some(s) = &mut self.search {
             // More to search: keep frames coming until it has caught up.
-            self.changed |= s.step(&mut self.term);
+            self.changed |= s.step_frame(&mut self.term, self.output_since.is_some());
             frame.search = Some(s.view(&mut self.term));
         }
-        let held_us = self.output_since.take().map_or(0, |t| t.elapsed().as_micros() as u64);
-        tracing::debug!(seq = self.seq, rows = frame.dirty_rows.len(), held_us, "frame sent");
+        let held_us = self
+            .output_since
+            .take()
+            .map_or(0, |t| build_start.duration_since(t).as_micros() as u64);
+        tracing::debug!(
+            seq = self.seq,
+            rows = frame.dirty_rows.len(),
+            held_us,
+            build_us = build_start.elapsed().as_micros() as u64,
+            "frame sent"
+        );
         let _ = self.events.send(PaneEvent::Frame(frame));
     }
 }
@@ -781,4 +883,39 @@ fn restore_terminal(path: &Path) -> Option<Terminal<'static, 'static>> {
 fn local_time() -> String {
     let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
     format!("{:04}-{:02}-{:02} {:02}:{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_bursts_wait_and_new_chunks_cannot_push_back_the_deadline() {
+        let last = Instant::now();
+        let ms = Duration::from_millis;
+        let mut pacer = FramePacer::default();
+        assert!(pacer.delay(Some(last), last, true, true).is_zero());
+        pacer.sent(None, last);
+        assert!(pacer.delay(None, last, true, true).is_zero(), "idle search");
+        assert!(
+            pacer.delay(Some(last), last, false, false).is_zero(),
+            "split redraw"
+        );
+        assert!(
+            !pacer.delay(Some(last), last, false, true).is_zero(),
+            "backlog"
+        );
+        pacer.sent(Some(last), last + ms(1));
+        let last = last + ms(1);
+        let delay = |since, now, searching| {
+            pacer.delay(Some(last + ms(since)), last + ms(now), searching, false)
+        };
+        assert!(delay(5, 5, true).is_zero(), "isolated output");
+        for searching in [false, true] {
+            let deadline = delay(0, 0, searching);
+            assert!(!deadline.is_zero());
+            assert_eq!(delay(1, 2, searching) + ms(2), deadline);
+            assert!(delay(1, 40, searching).is_zero());
+        }
+    }
 }

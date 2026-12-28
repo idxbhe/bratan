@@ -405,7 +405,8 @@ fn gui_cannot_touch_other_workspaces_panes() {
 
 #[test]
 fn client_crash_detaches_workspace_and_shell_survives() {
-    let pipe = server();
+    let pipe = unique();
+    let handle = spawn_server_thread(&pipe).unwrap();
     let mut a = Client::gui(&pipe);
     a.attach_window(None);
     let (_, pane) = a.new_tab(&emit("flood"));
@@ -419,11 +420,14 @@ fn client_crash_detaches_workspace_and_shell_survives() {
     assert!(t.elapsed() < Duration::from_millis(100), "server main loop stalled: {:?}", t.elapsed());
     let p = list.iter().find(|p| p.id == pane).expect("pane survives its client");
     assert!(!p.attached && p.exited.is_none() && is_alive(p.shell_pid));
+    // The detached shell is deliberately flooding forever. Stop it before the next test.
+    stop_and_join(&pipe, handle);
 }
 
 #[test]
 fn remote_input_round_trip_is_fast() {
-    let pipe = server();
+    let pipe = unique();
+    let handle = spawn_server_thread(&pipe).unwrap();
     let mut a = Client::gui(&pipe);
     a.attach_window(None);
     let (_, pane) = a.new_tab(&emit("flood"));
@@ -438,6 +442,7 @@ fn remote_input_round_trip_is_fast() {
         rtts.push(sent.elapsed());
         thread::sleep(Duration::from_millis(20));
     }
+    stop_and_join(&pipe, handle);
     rtts.sort();
     // Shared CI runners stall for a few ms on their own; the 3 ms target holds on a real machine.
     let slack = if std::env::var_os("CI").is_some() { 2 } else { 1 };

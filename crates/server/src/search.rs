@@ -34,9 +34,20 @@ impl PaneSearch {
 
     /// One frame's worth of progress. True while there is more to do (the caller sends another frame).
     pub fn step(&mut self, term: &mut Terminal<'static, 'static>) -> bool {
+        self.step_frame(term, false)
+    }
+
+    pub(crate) fn step_frame(
+        &mut self,
+        term: &mut Terminal<'static, 'static>,
+        new_output: bool,
+    ) -> bool {
         for _ in 0..TICKS_PER_FRAME {
             match self.search.tick() {
                 Ok(Status::Running) => {}
+                // view() takes a snapshot, which already feeds the search. Avoid a
+                // second live rescan when output is changing under the search.
+                Ok(Status::FeedRequired) if new_output => return true,
                 Ok(Status::FeedRequired) => {
                     if self.search.feed(term).is_err() {
                         return false;
@@ -50,8 +61,25 @@ impl PaneSearch {
 
     /// The count and the viewport's matches, split per row (a match may wrap across rows).
     pub fn view(&mut self, term: &mut Terminal<'static, 'static>) -> SearchView {
-        let (total, selected) = (self.search.total_matches().unwrap_or(0) as u32, self.search.selected_index().ok().flatten().map(|i| i as u32));
-        let Ok(snap) = self.search.snapshot(term) else { return SearchView { total, selected, hits: Vec::new() } };
+        // snapshot() feeds the live screen. Read the count and selection only
+        // after that feed, so they describe the same results as the highlights.
+        let hits = self.viewport_hits(term);
+        SearchView {
+            total: self.search.total_matches().unwrap_or(0) as u32,
+            selected: self
+                .search
+                .selected_index()
+                .ok()
+                .flatten()
+                .map(|i| i as u32),
+            hits,
+        }
+    }
+
+    fn viewport_hits(&mut self, term: &mut Terminal<'static, 'static>) -> Vec<SearchHit> {
+        let Ok(snap) = self.search.snapshot(term) else {
+            return Vec::new();
+        };
         let t = snap.terminal();
         let cols = t.cols().unwrap_or(1);
         let rows = t.rows().unwrap_or(0);
@@ -73,6 +101,28 @@ impl PaneSearch {
                 }
             }
         }
-        SearchView { total, selected, hits }
+        hits
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_match_count_and_highlights_change_together() {
+        let mut term = Terminal::new(80, 24).unwrap();
+        let mut search = PaneSearch::new(&mut term).unwrap();
+        search.set_needle(&mut term, "fox");
+        assert!(!search.step(&mut term));
+        assert_eq!(search.view(&mut term).total, 0);
+
+        for (output, count) in [("fox fox", 2), ("\r\x1b[2Kfox", 1), ("\r\x1b[2K", 0)] {
+            term.vt_write(output.as_bytes());
+            search.step_frame(&mut term, true);
+            let view = search.view(&mut term);
+            assert_eq!(view.total, count);
+            assert_eq!(view.hits.len(), count as usize);
+        }
     }
 }

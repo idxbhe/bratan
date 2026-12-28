@@ -279,6 +279,7 @@ fn input_not_starved_by_flood() {
     all.extend(waits(pump(&h, &mut m, Duration::from_millis(300), |_, _| false).1));
     assert_eq!(all.len(), 50);
     all.sort();
+    eprintln!("p99 wait {:?}, max wait {:?}", all[48], all[49]);
     // Shared 2-vCPU CI runners preempt us now and then (stalls of 65 ms seen, sometimes two in 50
     // keys), so the latency gate only holds on a real machine. The rest of the test runs everywhere.
     if std::env::var_os("CI").is_none() {
@@ -511,6 +512,29 @@ fn close_clears_highlights() {
 }
 
 #[test]
+fn search_catches_the_last_output_without_more_input() {
+    let h = spawn_pane(opts(&emit("flood 5000"))).unwrap();
+    let mut m = Mirror::default();
+    h.send(PaneCmd::Search(SearchCmd::Set("line-5000 ".into())))
+        .unwrap();
+    let (found, _) = pump(&h, &mut m, secs(10), |m, _| {
+        let Some(search) = m.last.as_ref().and_then(|f| f.search.as_ref()) else {
+            return false;
+        };
+        search.total == 1
+            && search.hits.iter().any(|hit| {
+                m.rows
+                    .get(&hit.y)
+                    .is_some_and(|line| line.starts_with("line-5000 "))
+            })
+    });
+    assert!(
+        found,
+        "the final line and its highlight must arrive together"
+    );
+}
+
+#[test]
 fn search_keeps_input_fast_while_flooding() {
     let h = spawn_pane(opts(&emit("flood"))).unwrap();
     let mut m = Mirror::default();
@@ -524,6 +548,7 @@ fn search_keeps_input_fast_while_flooding() {
     all.extend(waits(pump(&h, &mut m, Duration::from_millis(300), |_, _| false).1));
     assert_eq!(all.len(), 50);
     all.sort();
+    eprintln!("p99 wait {:?}, max wait {:?}", all[48], all[49]);
     // Shared 2-vCPU CI runners preempt us now and then (stalls of 65 ms seen, sometimes two in 50
     // keys), so the latency gate only holds on a real machine. The rest of the test runs everywhere.
     if std::env::var_os("CI").is_none() {
