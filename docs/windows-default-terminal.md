@@ -1,5 +1,47 @@
 # Bratan sebagai terminal default Windows
 
+## Registrasi COM per pengguna
+
+Pengembangan fitur terminal default sedang dijeda. Untuk menguji aktivasi
+COM secara terpisah, gunakan `scripts\register-com.ps1` dari Windows
+PowerShell 5.1. Skrip ini tidak memasang MSIX, mendaftarkan OpenConsole atau
+proxy global, maupun mengubah terminal pilihan pengguna. Bratan **tidak
+akan muncul di pemilih terminal hanya dengan registrasi COM**.
+[Windows Terminal](https://github.com/microsoft/terminal/blob/main/src/propslib/DelegationConfig.cpp)
+mencari pasangan ekstensi host konsol dan terminal dari paket yang sama.
+
+Dari direktori proyek, sesuaikan `$exe` dengan lokasi `bratan.exe` milik Anda.
+Tanpa argumen, skrip hanya menampilkan status registrasi per pengguna.
+
+```powershell
+$exe = '.\target\debug\bratan.exe'
+.\scripts\register-com.ps1 -Status
+.\scripts\register-com.ps1 -ExePath $exe -WhatIf
+.\scripts\register-com.ps1 -ExePath $exe
+```
+
+Skrip memeriksa nama berkas dan nama produk Bratan, lalu mengisi nilai
+bawaan `REG_SZ` pada
+`HKCU\Software\Classes\CLSID\{C57C5853-136D-4968-94A8-5A402F38D150}\LocalServer32`.
+Perintahnya berupa jalur absolut dalam tanda kutip diikuti
+`--terminal-handoff`. [COM menambahkan `-Embedding`](https://learn.microsoft.com/en-us/windows/win32/com/localserver32)
+saat peluncuran. Pendaftaran ulang dengan perintah yang sama tidak mengubah
+apa pun. Skrip menolak menimpa perintah lain atau menutupi registrasi tingkat
+mesin.
+
+Installer tidak mengelola entri ini. Untuk menghapusnya, berikan jalur
+semula meskipun berkas sudah dipindahkan. Perintah harus sama persis dengan
+hasil `-Status`. Jika ada nilai atau subkunci tambahan, skrip berhenti.
+
+```powershell
+.\scripts\register-com.ps1 -ExePath $exe -Unregister -WhatIf
+.\scripts\register-com.ps1 -ExePath $exe -Unregister
+```
+
+Jalankan `powershell.exe -NoProfile -File .\scripts\test-register-com.ps1`
+untuk menguji skrip dengan `target\debug\bratan.exe` dan registri simulasi.
+Uji ini tidak mengaktifkan server COM atau menulis ke registri Windows.
+
 ## Implementasi fase 6
 
 Buka **Settings → Behaviour** untuk melihat status terminal Windows. Jika
