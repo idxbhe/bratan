@@ -1470,6 +1470,9 @@ impl App {
     fn on_pane_event(&mut self, pane: PaneId, ev: PaneEvent) {
         match ev {
             PaneEvent::Frame(f) => {
+                // The UI has taken ownership of this delta. Let the pane prepare
+                // one successor while we shape these rows on the UI thread.
+                self.send_pane(pane, PaneCmd::Ready(f.seq));
                 let t = Instant::now();
                 let pipe = self.pipe.clone();
                 let fonts = self.fonts.get(self.view.look(pane).font);
@@ -1478,9 +1481,6 @@ impl App {
                 self.grids.entry(pane).or_insert_with(|| GridRenderer::with_pipeline(pipe)).apply_owned(f, fonts);
                 tracing::debug!(seq, rows, apply_us = t.elapsed().as_micros() as u64, "frame arrived");
                 crate::reload::note_frame(self);
-                // Ack on apply, not on present: the pane can send the newest state while we wait for
-                // vsync, so what we draw is fresh. One frame in flight still bounds the queue.
-                self.send_pane(pane, PaneCmd::Ready(seq));
                 self.last_seq = Some(seq);
                 self.dirty = true;
             }
@@ -1532,10 +1532,13 @@ impl App {
 
     fn drain_server_msgs(&mut self) {
         self.woken.store(false, Ordering::Release);
-        while let Ok(m) = self.events.try_recv() {
+        // A fast producer can replace a frame before apply_owned returns.
+        // Draw after this batch. Later arrivals post their own wake.
+        for _ in 0..self.events.len() {
+            let Ok(m) = self.events.try_recv() else { break };
             self.on_server_msg(m);
         }
-        if self.server_lost.swap(false, Ordering::AcqRel) {
+        if self.events.is_empty() && self.server_lost.swap(false, Ordering::AcqRel) {
             self.server_stopped = true;
             self.dirty = true;
             // Nobody sees a hidden quick terminal's "press Enter": it ends with its server (spec §3.1).
