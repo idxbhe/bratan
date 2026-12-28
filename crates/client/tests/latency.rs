@@ -26,9 +26,22 @@ fn ui_thread_never_holds_pane_output() {
     std::fs::write(dir.join("wraith").join("config"), "keybind = global:super+backquote=unbind
 ").unwrap();
     // 300 frames of 40 rows, one write every ~15 ms, like a TUI redrawing per streamed token.
-    let script = "$e=[char]27; $o=[Console]::Out; for($i=0;$i -lt 300;$i++){                   $f=-join (0..39 | % { \"$e[3$($_%7+1)m row $_ frame $i the quick brown fox$e[0m$e[K`r`n\" });                   $o.Write(\"$e[H$f\"); $o.Flush(); Start-Sleep -Milliseconds 15 }";
+    // Even a PowerShell parser error can produce several frames. Verify the redraw loop ran.
+    let script = r#"
+$e = [char]27
+$o = [Console]::Out
+for ($i = 0; $i -lt 300; $i++) {
+    $f = -join (0..39 | ForEach-Object { "$e[3$($_ % 7 + 1)m row $_ frame $i the quick brown fox$e[0m$e[K`r`n" })
+    $o.Write("$e[H$f")
+    $o.Flush()
+    if ($i -eq 4) { [IO.File]::WriteAllText($env:TEST_REDRAW_MARKER, "ok") }
+    Start-Sleep -Milliseconds 15
+}
+"#;
+    let marker = dir.join("redrawn");
     let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_wraith"))
         .args(["-e", "powershell.exe", "-NoProfile", "-Command", script])
+        .env("TEST_REDRAW_MARKER", &marker)
         .env("LOCALAPPDATA", &dir)
         .env("APPDATA", &dir) // no user config
         .env("WRAITH_LOG", "wraith_server::pane=debug")
@@ -40,7 +53,8 @@ fn ui_thread_never_holds_pane_output() {
     // a fixed window.
     let logs = dir.join("wraith").join("logs");
     let start = Instant::now();
-    while held(&logs).len() < 20 && start.elapsed() < Duration::from_secs(60) {
+    while (!marker.exists() || held(&logs).len() < 20) && start.elapsed() < Duration::from_secs(60)
+    {
         std::thread::sleep(Duration::from_millis(250));
     }
     let _ = child.kill();
@@ -49,7 +63,9 @@ fn ui_thread_never_holds_pane_output() {
     std::thread::sleep(Duration::from_millis(300));
 
     let mut held = held(&logs);
+    let redrawn = marker.exists();
     let _ = std::fs::remove_dir_all(&dir);
+    assert!(redrawn, "PowerShell did not redraw the test screen");
     assert!(held.len() >= 5, "only {} frames logged", held.len());
     held.sort_unstable();
     let p50 = held[held.len() / 2];

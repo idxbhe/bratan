@@ -2401,8 +2401,32 @@ pub fn command_from_args(args: &[String]) -> Option<String> {
     if rest.is_empty() {
         return None;
     }
-    let quote = |a: &String| if a.contains(' ') { format!("\"{a}\"") } else { a.clone() };
-    Some(rest.iter().map(quote).collect::<Vec<_>>().join(" "))
+    Some(
+        rest.iter()
+            .map(|a| quote_windows_arg(a))
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
+/// Rebuild one argv entry for CreateProcessW. Backslashes are literal except
+/// before a quote, including the closing quote we add around the argument.
+fn quote_windows_arg(arg: &str) -> String {
+    if !arg.is_empty() && !arg.contains([' ', '\t', '"']) {
+        return arg.to_owned();
+    }
+    let mut out = String::from("\"");
+    let mut slashes = 0;
+    for ch in arg.chars() {
+        if ch == '"' {
+            out.extend(std::iter::repeat_n('\\', slashes + 1));
+        }
+        out.push(ch);
+        slashes = if ch == '\\' { slashes + 1 } else { 0 };
+    }
+    out.extend(std::iter::repeat_n('\\', slashes));
+    out.push('"');
+    out
 }
 
 /// Forward the server's messages to the UI thread and wake its message loop (coalesced). When the

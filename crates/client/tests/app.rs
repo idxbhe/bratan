@@ -152,6 +152,30 @@ fn dash_e_takes_the_rest_of_the_command_line() {
 }
 
 #[test]
+fn dash_e_preserves_quotes_empty_arguments_and_backslashes() {
+    use wraith_client::app::command_from_args;
+    let args = [
+        "wraith.exe",
+        "-e",
+        "powershell.exe",
+        "-Command",
+        r#"$o.Write("$e[H$f"); $o.Flush()"#,
+        "",
+        "a\tb",
+        r"C:\two words\",
+        r#"a\"b"#,
+    ];
+    assert_eq!(
+        command_from_args(&args.map(String::from)).unwrap(),
+        concat!(
+            r#"powershell.exe -Command "$o.Write(\"$e[H$f\"); $o.Flush()" "" "#,
+            "\"a\tb\" ",
+            r#""C:\two words\\" "a\\\"b""#,
+        )
+    );
+}
+
+#[test]
 fn reset_drops_a_pending_sequence() {
     let mut k = KeybindMatcher::new(&[parse_keybind("ctrl+a>c=new_tab").unwrap()]);
     let t = Instant::now();
