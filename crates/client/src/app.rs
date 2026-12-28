@@ -1128,10 +1128,19 @@ impl App {
     }
 
     fn paste(&mut self) {
-        if let Some(pane) = self.view.focused()
-            && let Some(t) = self.paste_text(pane)
-        {
-            self.send_pane(pane, PaneCmd::Paste(t));
+        if let Some(pane) = self.view.focused() {
+            self.paste_into(pane);
+        }
+    }
+
+    fn paste_into(&mut self, pane: PaneId) {
+        if let Some(text) = self.paste_text(pane) {
+            let cmd = if self.config.paste_warning {
+                PaneCmd::Paste(text)
+            } else {
+                PaneCmd::PasteConfirmed(text)
+            };
+            self.send_pane(pane, cmd);
         }
     }
 
@@ -1662,8 +1671,8 @@ impl App {
         for c in out {
             self.send_pane(pane, c);
         }
-        if paste && let Some(t) = self.paste_text(pane) {
-            self.send_pane(pane, PaneCmd::Paste(t));
+        if paste {
+            self.paste_into(pane);
         }
         if open_menu {
             self.context_menu(pane, x, y);

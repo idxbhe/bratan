@@ -113,6 +113,7 @@ pub fn apply(c: &mut Config, key: &str, value: &str) -> Result<(), String> {
             }
         }
         "copy-on-select" => set!(copy_on_select, boolean),
+        "paste-warning" => set!(paste_warning, boolean),
         "tooltips" => set!(tooltips, boolean),
         "right-click-action" => set!(right_click_action, |v| match v {
             "paste" => Ok(RightClick::Paste),

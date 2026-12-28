@@ -122,6 +122,8 @@ pub struct Config {
     /// Bytes, as in Ghostty. See `scrollback_lines` for what the terminal is given.
     pub scrollback_limit: usize,
     pub copy_on_select: bool,
+    /// Ask for confirmation when the terminal flags a paste as unsafe.
+    pub paste_warning: bool,
     /// Show help when the pointer rests on a setting or window button.
     pub tooltips: bool,
     pub right_click_action: RightClick,
@@ -323,6 +325,7 @@ impl Default for Config {
             window_padding_y: 2,
             scrollback_limit: 10_000_000,
             copy_on_select: false,
+            paste_warning: true,
             tooltips: true,
             right_click_action: RightClick::Paste,
             command: None,

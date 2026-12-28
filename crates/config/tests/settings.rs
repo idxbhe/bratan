@@ -80,12 +80,37 @@ fn every_setting_has_help() {
 
 #[test]
 fn pages_hold_the_spec_rows() {
-    assert_eq!(all().len(), 60);
+    assert_eq!(all().len(), 61);
     for page in bratan_config::settings::PAGES {
         assert!(!on_page(page).is_empty());
     }
     assert_eq!(on_page(Page::Animations).len(), 4);
     assert_eq!(all()[on_page(Page::Agents)[0]].key, "agent-notify");
+}
+
+#[test]
+fn paste_warning_defaults_on_and_survives_settings_edits() {
+    let setting = all().iter().find(|s| s.key == "paste-warning").unwrap();
+    assert_eq!(setting.page, Page::Behaviour);
+    assert_eq!(setting.kind, Kind::Toggle);
+    let parse = |s: &str| parse_str(s, Path::new("config"), &themes());
+    let mut saved = String::from("copy-on-select = true\n");
+    assert!(parse(&saved).0.paste_warning);
+    for value in [false, true, false] {
+        saved = set(&saved, setting.key, &value.to_string(), setting.which);
+        let (cfg, diagnostics) = parse(&saved);
+        assert!(diagnostics.is_empty());
+        assert!(cfg.copy_on_select);
+        assert_eq!(cfg.paste_warning, value);
+    }
+    assert!(
+        parse("paste-warning = false\npaste-warning =\n")
+            .0
+            .paste_warning
+    );
+    let (cfg, diagnostics) = parse("paste-warning = invalid\n");
+    assert_eq!(diagnostics.len(), 1);
+    assert!(cfg.paste_warning);
 }
 
 #[test]

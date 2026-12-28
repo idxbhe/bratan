@@ -356,6 +356,14 @@ static SETTINGS: &[Setting] = &[
         |c| on_off(c.copy_on_select),
     ),
     row(
+        "paste-warning",
+        "Paste Warning",
+        "Ask before pasting multiple lines or potentially unsafe text into the terminal.",
+        Behaviour,
+        Kind::Toggle,
+        |c| on_off(c.paste_warning),
+    ),
+    row(
         "tooltips",
         "Tooltips",
         "Show help when you pause over a setting or a window button.",
