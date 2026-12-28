@@ -58,9 +58,13 @@ Status implementasi dan prosedur uji ada di [integrasi terminal Windows](docs/wi
 
 ## Fase 7 — Installer Inno Setup 7 dan verifikasi rilis
 
-- [ ] Buat `packaging/bratan.iss` dan skrip build installer. Gunakan `C:\Program Files\Inno Setup 7\ISCC.exe` dan ambil versi dari `Cargo.toml`. Hasilkan `dist/Bratan-Setup-<versi>-x64.exe`.
-- [ ] Gunakan daftar berkas bersama dengan `scripts/dist.ps1` untuk menyertakan GUI, CLI, `OpenConsole.exe`, `conpty.dll`, tema, ikon, lisensi, dan pemberitahuan pihak ketiga. Pertahankan paket ZIP.
-- [ ] Siapkan instalasi per pengguna, shortcut Start Menu, opsi PATH untuk CLI, registrasi terminal, upgrade, dan uninstall. Pertahankan konfigurasi serta sesi pengguna dan jangan mengubah terminal default tanpa pilihan pengguna.
-- [ ] Perbarui dokumentasi instalasi dan alur rilis. Jalankan `cargo test --workspace --no-fail-fast -- --test-threads=1`, `cargo clippy --workspace --all-targets -- -D warnings`, dan `git diff --check`. Jalankan uji latensi terpisah dari build.
+- [x] Buat `packaging/bratan.iss` dan skrip build installer. Gunakan `C:\Program Files\Inno Setup 7\ISCC.exe` dan ambil versi dari `Cargo.toml`. Hasilkan `dist/Bratan-Setup-<versi>-x64.exe`.
+- [x] Gunakan daftar berkas bersama dengan `scripts/dist.ps1` untuk menyertakan GUI, CLI, `OpenConsole.exe`, `conpty.dll`, tema, ikon, lisensi, dan pemberitahuan pihak ketiga. Pertahankan paket ZIP.
+- [x] Siapkan instalasi per pengguna, shortcut Start Menu, opsi PATH untuk CLI, registrasi terminal, upgrade, dan uninstall. Pertahankan konfigurasi serta sesi pengguna dan jangan mengubah terminal default tanpa pilihan pengguna.
+- [x] Perbarui dokumentasi instalasi dan alur rilis. Jalankan `cargo test --workspace --no-fail-fast -- --test-threads=1`, `cargo clippy --workspace --all-targets -- -D warnings`, dan `git diff --check`. Jalankan uji latensi terpisah dari build.
+
+[Installer dan alur rilis](docs/packaging.md) sudah diuji dengan build debug 0.6.10 dan Inno Setup 7.1.1. Kedua paket berisi 927 berkas aplikasi yang identik. Instalasi bersih, shortcut, CLI, upgrade, penolakan lokasi atau pemilik yang berbeda, uninstall, instalasi ulang tanpa PATH, dan peluncuran ZIP lulus. Uji transisi dari Setup 0.6.9 memakai biner debug 0.6.10 yang sama. Konfigurasi dan sesi tersimpan tetap utuh. Windows Terminal tetap dipilih. Uji paket bertanda tangan masih mengikuti fase 6.
+
+Clippy dan pemeriksaan diff lulus. Tiga kali uji workspace dengan CI nonaktif menghasilkan 772/1, 770/3, dan 771/2 lulus/gagal, masing-masing 7 diabaikan. Kegagalan terbatas pada latensi UI, pencarian, dan input jarak jauh. Ketiganya pernah lulus secara terpisah (median UI 516 µs, p99 pencarian 997 µs, p99 input 1,8814 ms). Hasil masih berubah saat beban mesin meningkat. Belum ada satu kali uji workspace yang sepenuhnya lulus pada sesi ini. Ambang batas tetap sama.
 
 **Uji kelulusan** — Kompilasi installer dan uji instalasi bersih, upgrade, peluncuran dari shortcut dan CLI, integrasi terminal default, uninstall, serta instalasi ulang. Pastikan paket ZIP juga dapat dijalankan.
