@@ -23,7 +23,9 @@ SID pengguna dan tingkat integritas pemanggil. Bratan menggunakan
 memiliki server dalam proses yang sama tanpa penyimpanan sesi. Tab baru
 di jendela tersebut juga hanya bertahan selama proses masih hidup. Jendela
 ini tidak mengubah posisi tersimpan jendela utama atau membuka workspace
-awal dari konfigurasi. Jika klien konsol keluar sebelum jendela tersambung,
+awal dari konfigurasi. Server privat memakai workspace pertama untuk pane
+konsol agar tidak ada workspace kosong yang membuka shell pengganti saat
+pane terakhir ditutup. Jika klien konsol keluar sebelum jendela tersambung,
 Bratan menyampaikan kode keluar saat jendela pertama tersambung agar
 pengaturan penutupan pane tetap berlaku.
 
@@ -58,13 +60,18 @@ pengaturan penutupan pane tetap berlaku.
   menjalankan `cmd.exe` di OpenConsole bawaan Bratan sebelum serah terima
   melalui COM dengan CLSID uji. Uji memeriksa balasan status, satu pane dengan
   PID asli, ukuran 113 × 37 yang dibaca dari konsol, Ctrl+C, direktori kerja,
-  kode keluar 37, dan penutupan server privat. Perantara uji meneruskan I/O
-  dan memakai handle berkas pengganti untuk referensi sesi. Pemilih Windows
-  dan aktivasi paket tidak terlibat.
+  kode keluar 37, dan penutupan server privat. Uji kedua membuka jendela
+  Bratan di desktop dengan konfigurasi sementara. Setelah ukuran konsol
+  berubah dan judul dari klien terlihat, uji mengirim Enter ke jendela itu
+  dan memeriksa bahwa input diterima. Dengan `close-on-exit = always`,
+  jendela harus menutup tanpa membuka shell pengganti atau mengubah posisi
+  jendela yang disimpan. Kedua uji memakai perantara I/O dan handle berkas
+  pengganti untuk referensi sesi. Pemilih Windows dan aktivasi paket tidak
+  terlibat.
 - `cargo test -p bratan-server --test session handoff_delivers_early_exit -- --test-threads=1`
   menguji klien yang keluar sebelum jendela tersambung. Server privat harus
-  mengirim peristiwa keluar tepat sekali dan membiarkan pane server utama
-  tetap berjalan.
+  memiliki satu workspace dengan satu tab, mengirim peristiwa keluar tepat
+  sekali dan membiarkan pane server utama tetap berjalan.
 - `powershell.exe -NoProfile -File scripts/test-terminal-registration.ps1`
   memeriksa manifes dan menyimulasikan kegagalan pemasangan, pemasangan
   ulang, upgrade saat Bratan dipilih dan setelah beralih, penolakan downgrade,

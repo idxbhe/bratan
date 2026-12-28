@@ -231,6 +231,10 @@ fn ensure_proxy() -> Result<()> {
 }
 
 pub fn run() -> Result<()> {
+    run_for_class(CLASS)
+}
+
+fn run_for_class(class: GUID) -> Result<()> {
     let (tx, rx) = mpsc::sync_channel(1);
     let (stop, done) = mpsc::channel::<()>();
     let worker = std::thread::Builder::new()
@@ -240,7 +244,7 @@ pub fn run() -> Result<()> {
             ensure_proxy()?;
             let factory: IClassFactory = Factory(tx).into();
             let registration =
-                CoRegisterClassObject(&CLASS, &factory, CLSCTX_LOCAL_SERVER, REGCLS_SINGLEUSE);
+                CoRegisterClassObject(&class, &factory, CLSCTX_LOCAL_SERVER, REGCLS_SINGLEUSE);
             if let Ok(cookie) = registration {
                 let _ = done.recv();
                 let _ = CoRevokeClassObject(cookie);

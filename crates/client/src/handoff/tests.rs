@@ -9,20 +9,26 @@ use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::time::Instant;
-use windows::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+use windows::Win32::Foundation::{HANDLE_FLAG_INHERIT, LPARAM, SetHandleInformation, WPARAM};
 use windows::Win32::System::Console::*;
 use windows::Win32::System::Pipes::CreatePipe;
 use windows::Win32::System::Threading::{
     CREATE_NO_WINDOW, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN;
+use windows::Win32::UI::WindowsAndMessaging::{
+    FindWindowExW, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, PostMessageW,
+    WM_KEYDOWN, WM_KEYUP,
+};
+use windows::core::{PCWSTR, w};
 
 // Never activate the user's installed Bratan or change COM registration.
 const FIXTURE: GUID = GUID::from_u128(0x328fb762_3d80_4d30_868a_11bb5446fd1e);
-const TEST: &str = "handoff::tests::cross_process_handoff";
+const WINDOW_FIXTURE: GUID = GUID::from_u128(0x115fcac9_3895_41aa_9ce8_4f91560b91f6);
 
 // Run inside the external cmd.exe. Report the shell PID before handoff,
 // then observe the actual console dimensions and interrupt from inside it.
-fn console_probe(pid_file: std::ffi::OsString) {
+fn console_probe(pid_file: std::path::PathBuf, window: bool) {
     use std::sync::atomic::{AtomicBool, Ordering};
     static INTERRUPTED: AtomicBool = AtomicBool::new(false);
     unsafe extern "system" fn on_ctrl(event: u32) -> BOOL {
@@ -36,17 +42,33 @@ fn console_probe(pid_file: std::ffi::OsString) {
         SetConsoleCtrlHandler(Some(on_ctrl), true).unwrap();
     }
     let shell = pids.into_iter().find(|p| *p != std::process::id()).unwrap();
-    std::fs::write(pid_file, shell.to_string()).unwrap();
     let out = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) }.unwrap();
-    let deadline = Instant::now() + Duration::from_secs(15);
-    loop {
+    let size = || {
         let mut info = CONSOLE_SCREEN_BUFFER_INFO::default();
         unsafe { GetConsoleScreenBufferInfo(out, &mut info) }.unwrap();
-        if (info.dwSize.X, info.dwSize.Y) == (113, 37) {
-            break;
+        (info.dwSize.X, info.dwSize.Y)
+    };
+    let initial = size();
+    std::fs::write(&pid_file, shell.to_string()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let resized = |current| {
+        if window {
+            current != initial
+        } else {
+            current == (113, 37)
         }
+    };
+    while !resized(size()) {
         assert!(Instant::now() < deadline, "console was not resized");
         std::thread::sleep(Duration::from_millis(20));
+    }
+    if window {
+        unsafe { SetConsoleTitleW(w!("bratan-awaiting-enter")) }.unwrap();
+        let mut line = String::new();
+        io::stdin().read_line(&mut line).unwrap();
+        assert!(matches!(line.as_str(), "\n" | "\r\n"), "input: {line:?}");
+        std::fs::write(pid_file.with_extension("entered"), b"ok").unwrap();
+        return;
     }
     println!("bratan-resized");
     while !INTERRUPTED.load(Ordering::Acquire) {
@@ -68,17 +90,59 @@ fn manifest_matches_com_contract() {
 #[test]
 #[ignore = "Requires Windows COM activation and bundled ConPTY"]
 fn cross_process_handoff() {
+    exercise_handoff("handoff::tests::cross_process_handoff", FIXTURE);
+}
+
+#[test]
+#[ignore = "Opens a Bratan window and requires Windows COM, bundled ConPTY and a desktop"]
+fn cross_process_window_handoff() {
+    exercise_handoff(
+        "handoff::tests::cross_process_window_handoff",
+        WINDOW_FIXTURE,
+    );
+}
+
+// Address only the test receiver's window. The title comes from the probe
+// running inside the original cmd.exe, after it observes a console resize.
+fn send_enter_when_ready(receiver: u32) -> bool {
+    unsafe {
+        let mut previous = None;
+        while let Ok(hwnd) = FindWindowExW(None, previous, w!("BratanWindow"), PCWSTR::null()) {
+            previous = Some(hwnd);
+            let mut pid = 0;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid != receiver || !IsWindowVisible(hwnd).as_bool() {
+                continue;
+            }
+            let mut title = [0; 128];
+            let n = GetWindowTextW(hwnd, &mut title) as usize;
+            if String::from_utf16_lossy(&title[..n]).starts_with("bratan-awaiting-enter") {
+                let key = WPARAM(VK_RETURN.0.into());
+                PostMessageW(Some(hwnd), WM_KEYDOWN, key, LPARAM(0x001c0001)).unwrap();
+                PostMessageW(Some(hwnd), WM_KEYUP, key, LPARAM(0xc01c0001)).unwrap();
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn exercise_handoff(test: &str, class: GUID) {
+    let window = class == WINDOW_FIXTURE;
     if let Some(path) = std::env::var_os("BRATAN_TEST_CMD_PID") {
-        return console_probe(path);
+        return console_probe(path.into(), window);
     }
     if std::env::var_os("BRATAN_TEST_COM_RECEIVER").is_some() {
+        if window {
+            return run_for_class(class).unwrap();
+        }
         unsafe {
             CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
             ensure_proxy().unwrap();
             let (tx, rx) = mpsc::sync_channel(1);
             let factory: IClassFactory = Factory(tx).into();
             let _cookie =
-                CoRegisterClassObject(&FIXTURE, &factory, CLSCTX_LOCAL_SERVER, REGCLS_SINGLEUSE)
+                CoRegisterClassObject(&class, &factory, CLSCTX_LOCAL_SERVER, REGCLS_SINGLEUSE)
                     .unwrap();
             let console = rx.recv_timeout(Duration::from_secs(12)).unwrap();
             assert_eq!(console.title, "Test console");
@@ -89,14 +153,35 @@ fn cross_process_handoff() {
     unsafe {
         CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
         ensure_proxy().expect("process-local proxy registration");
+        let id = CoCreateGuid().unwrap();
+        let cwd = std::env::temp_dir();
+        let profile = cwd.join(format!("bratan-handoff-{id:?}"));
+        let settings = profile.join("bratan");
+        let placement = settings.join("window-state");
+        let saved = "20 20 420 420 0";
+        if window {
+            std::fs::create_dir_all(&settings).unwrap();
+            std::fs::write(&placement, saved).unwrap();
+            std::fs::write(
+                settings.join("config"),
+                "close-on-exit = always\nwindows-terminal-profiles = false\nworkspace = persistent\n",
+            )
+            .unwrap();
+        }
         let mut receiver = Command::new(std::env::current_exe().unwrap())
-            .args(["--ignored", "--exact", TEST, "--nocapture"])
+            .args(["--ignored", "--exact", test, "--nocapture"])
             .env("BRATAN_TEST_COM_RECEIVER", "1")
+            .env("APPDATA", &profile)
+            .env("LOCALAPPDATA", &profile)
+            .env(
+                "BRATAN_PIPE_NAME",
+                format!(r"\\.\pipe\bratan-fixture-{id:?}"),
+            )
             .spawn()
             .unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         let handoff: ITerminalHandoff3 = loop {
-            match CoCreateInstance(&FIXTURE, None, CLSCTX_LOCAL_SERVER) {
+            match CoCreateInstance(&class, None, CLSCTX_LOCAL_SERVER) {
                 Ok(h) => break h,
                 Err(e) if Instant::now() > deadline => panic!("Activation failed: {e}"),
                 Err(_) => std::thread::sleep(Duration::from_millis(100)),
@@ -113,8 +198,7 @@ fn cross_process_handoff() {
         let read_end = OwnedHandle::from_raw_handle(read.0);
         let signal_end = OwnedHandle::from_raw_handle(signal.0);
         SetHandleInformation(read, HANDLE_FLAG_INHERIT.0, HANDLE_FLAG_INHERIT).unwrap();
-        let cwd = std::env::temp_dir();
-        let pid_file = cwd.join(format!("bratan-cmd-{:?}.pid", CoCreateGuid().unwrap()));
+        let pid_file = cwd.join(format!("bratan-cmd-{id:?}.pid"));
         let mut host = Command::new(backend.path.with_file_name("OpenConsole.exe"))
             .args(["--headless", "--signal", &format!("{:p}", read.0)])
             .args(["--", "cmd.exe", "/d", "/q"])
@@ -129,9 +213,10 @@ fn cross_process_handoff() {
         drop(read_end);
         let mut stdin = host.stdin.take().unwrap();
         let mut stdout = host.stdout.take().unwrap();
+        let exit = if window { " & exit 37" } else { "" };
         write!(
             stdin,
-            "\"%BRATAN_TEST_PROBE%\" --ignored --exact {TEST} --nocapture\r"
+            "\"%BRATAN_TEST_PROBE%\" --ignored --exact {test} --nocapture{exit}\r"
         )
         .unwrap();
         let deadline = Instant::now() + Duration::from_secs(8);
@@ -144,7 +229,7 @@ fn cross_process_handoff() {
             assert!(Instant::now() < deadline, "cmd.exe did not start the probe");
             std::thread::sleep(Duration::from_millis(20));
         };
-        std::fs::remove_file(pid_file).unwrap();
+        std::fs::remove_file(&pid_file).unwrap();
         let client = OpenProcess(
             PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
             false,
@@ -190,17 +275,30 @@ fn cross_process_handoff() {
         drop(handoff);
         drop(signal_end);
         let deadline = Instant::now() + Duration::from_secs(22);
+        let mut sent_enter = false;
         while receiver.try_wait().unwrap().is_none() || host.try_wait().unwrap().is_none() {
+            if window && !sent_enter {
+                sent_enter = send_enter_when_ready(receiver.id());
+            }
             if Instant::now() > deadline {
                 let _ = host.kill();
                 let _ = receiver.kill();
-                panic!("console or receiver did not exit");
+                panic!("console or receiver did not exit (sent Enter: {sent_enter})");
             }
             std::thread::sleep(Duration::from_millis(50));
         }
         assert!(receiver.wait().unwrap().success());
         assert!(host.wait().unwrap().success());
         relay.join().unwrap();
+        if window {
+            assert!(sent_enter);
+            let marker = pid_file.with_extension("entered");
+            assert_eq!(std::fs::read(&marker).unwrap(), b"ok");
+            std::fs::remove_file(marker).unwrap();
+            assert_eq!(std::fs::read_to_string(placement).unwrap(), saved);
+            assert!(!settings.join("layout.json").exists());
+            std::fs::remove_dir_all(profile).unwrap();
+        }
         CoUninitialize();
     }
 }

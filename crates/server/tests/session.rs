@@ -729,6 +729,8 @@ fn handoff_delivers_early_exit_once_and_leaves_the_running_server_alone() {
         thread::sleep(Duration::from_millis(10));
     };
     let ws = window.attach_window(None);
+    assert_eq!(window.snap.workspaces.len(), 1, "spare workspace would open a replacement shell");
+    assert_eq!(window.snap.workspace(ws).unwrap().tabs.len(), 1);
     assert_eq!(window.snap.pane(pane).unwrap().exit, Some(37));
     assert!(matches!(window.next(secs(2)),
         Some(ServerMsg::Event { pane: id, ev: PaneEvent::Exited(37) }) if id == pane));

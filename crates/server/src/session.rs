@@ -258,7 +258,10 @@ fn serve(
         pending_handoff: None,
     };
     if let Some((pty, title, spawn)) = handoff {
-        let workspace = server.model.new_empty_workspace();
+        // Model::new already provides a workspace. Leaving it empty would
+        // move the window there and start a new shell when the console exits.
+        let workspace = server.model.most_recent_detached()
+            .unwrap_or_else(|| server.model.new_empty_workspace());
         let effects = server.model.apply(ModelCmd::NewTab {
             workspace,
             profile: "Windows console".into(),
