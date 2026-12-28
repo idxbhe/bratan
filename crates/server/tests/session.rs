@@ -668,6 +668,9 @@ fn save_is_debounced() {
     let early = std::fs::read_to_string(&path).unwrap_or_default();
     assert!(!early.contains("name-9"), "saved before the 1 s debounce elapsed");
     thread::sleep(Duration::from_millis(1500));
+    // A save already in progress may still be flushing the temporary file.
+    // Wait for the server to handle a read-only request before checking the rename.
+    c.list();
     let late = std::fs::read_to_string(&path).unwrap();
     assert!(late.contains("name-9"), "the debounced save never happened");
     drop(c);
@@ -830,14 +833,16 @@ fn agents_are_not_saved_in_the_layout() {
     let h = spawn_server_thread_at(&pipe, Some(path.clone())).unwrap();
     let mut c = Client::gui(&pipe);
     c.attach_window(None);
-    let (_, pane) = c.new_tab("cmd.exe /k");
+    let (tab, pane) = c.new_tab("cmd.exe /k");
     hook(&pipe, pane, ask("?"));
     assert!(c.wait_snapshot(secs(5), |s| agent_state(s, pane).is_some()));
-    c.model(ModelCmd::RenameTab(c.snap.workspace(c.ws).unwrap().active_tab.unwrap(), Some("t".into()))).unwrap();
-    thread::sleep(Duration::from_millis(1500));
-    assert!(!std::fs::read_to_string(&path).unwrap().contains("Claude"), "agent state is live only");
-    drop(c);
+    c.model(ModelCmd::RenameTab(tab, Some("saved-tab".into())))
+        .unwrap();
+    // Shutdown saves the live model synchronously while the agent is still attached.
     stop_and_join(&pipe, h);
+    let layout = std::fs::read_to_string(&path).unwrap();
+    assert!(layout.contains("saved-tab"), "expected the renamed tab");
+    assert!(!layout.contains("Claude"), "agent state is live only");
 }
 
 // ---- M5: scrollback persistence across a server restart ----

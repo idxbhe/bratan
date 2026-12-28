@@ -242,19 +242,19 @@ impl Server {
 
     fn run(&mut self, rx: &Receiver<Ev>) {
         loop {
+            // A busy pane can keep the queue nonempty even after a deadline.
+            // Service timers before accepting another event in that case.
+            let now = Instant::now();
+            if self.push_due.is_some_and(|t| t <= now) {
+                self.push_snapshot();
+            }
+            if self.save_due.is_some_and(|t| t <= now) {
+                self.save();
+            }
             let ev = match self.save_due.into_iter().chain(self.push_due).min() {
-                Some(due) => match rx.recv_timeout(due.saturating_duration_since(Instant::now())) {
+                Some(due) => match rx.recv_deadline(due) {
                     Ok(ev) => ev,
-                    Err(RecvTimeoutError::Timeout) => {
-                        let now = Instant::now();
-                        if self.push_due.is_some_and(|t| t <= now) {
-                            self.push_snapshot();
-                        }
-                        if self.save_due.is_some_and(|t| t <= now) {
-                            self.save();
-                        }
-                        continue;
-                    }
+                    Err(RecvTimeoutError::Timeout) => continue,
                     Err(RecvTimeoutError::Disconnected) => break,
                 },
                 None => match rx.recv() {
