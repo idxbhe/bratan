@@ -48,7 +48,8 @@ if ($owner -and $owner -ne $Prefix -and !$DryRun) {
 }
 if ($TerminalPackage) {
     . (Join-Path $src 'terminal.ps1')
-    $null = Test-BratanTerminalPackage $TerminalPackage
+    # Reject a downgrade or conflicting registration before replacing any files.
+    $null = Test-BratanTerminalUpdate $TerminalPackage $Prefix $key
 }
 
 # Replacing files under a running Bratan would fail half-way; refuse instead.

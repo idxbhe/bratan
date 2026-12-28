@@ -1,15 +1,54 @@
-# Test the lifecycle without touching AppX, the registry or the user's default.
+# Simulate registration without changing AppX, the registry or the default.
+# Optionally read the installed Windows Terminal manifest and an unsigned build.
+param([string]$UnsignedPackage)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\..\packaging\terminal.ps1"
+
+function Assert-Rejected([scriptblock]$Action, [string]$Expected) {
+    try { & $Action } catch {
+        if ($_.Exception.Message -notlike $Expected) { throw }
+        return
+    }
+    throw "Expected failure matching '$Expected'"
+}
+
+$source = Get-Content -LiteralPath "$PSScriptRoot\..\packaging\terminal\AppxManifest.xml" -Raw
+$null = Test-BratanTerminalManifest ([xml]$source)
+foreach ($change in @(
+    $source.Replace('com.microsoft.windows.console.host', 'wrong.console'),
+    $source.Replace('com.microsoft.windows.terminal.host', 'wrong.terminal'),
+    $source.Replace('2EACA947', '2EACA948'),
+    $source.Replace('C57C5853', 'C57C5854'),
+    $source.Replace('--terminal-handoff', '--server')
+)) {
+    Assert-Rejected { Test-BratanTerminalManifest ([xml]$change) } 'The Bratan package does not declare*'
+}
+Assert-Rejected { Test-BratanTerminalManifest ([xml]$source.Replace('CN=Bratan', 'CN=Other')) } 'Unexpected Bratan identity*'
+if ($UnsignedPackage) {
+    $file = (Resolve-Path -LiteralPath $UnsignedPackage).Path
+    Assert-Rejected { Test-BratanTerminalPackage $file } 'The Bratan identity package must be signed.'
+    $zip = [IO.Compression.ZipFile]::OpenRead($file)
+    try {
+        $reader = [IO.StreamReader]::new($zip.GetEntry('AppxManifest.xml').Open())
+        try { $version = Test-BratanTerminalManifest ([xml]$reader.ReadToEnd()) } finally { $reader.Dispose() }
+    } finally { $zip.Dispose() }
+    "Verified installed OpenConsole class, unsigned package rejection and manifest $version."
+}
+
 $script:actions = @()
 $script:owner = $null
 $script:package = $null
-$script:choice = '{E12CFF52-A866-4C77-9A90-F570A7AA2C6B}'
+$script:choice = @{
+    DelegationConsole = '{2EACA947-7F5F-4CFA-BA87-8F7FBEEFBE69}'
+    DelegationTerminal = '{E12CFF52-A866-4C77-9A90-F570A7AA2C6B}'
+}
+$script:version = [version]'1.2.3.0'
+$script:failDeployment = $false
 $here = $PSScriptRoot
-function Test-BratanTerminalPackage { [version]'1.2.3.0' }
+function Test-BratanTerminalPackage { $script:version }
 function Get-BratanTerminalPackage { $script:package }
 function Get-ItemProperty($LiteralPath) {
-    if ($LiteralPath -eq 'HKCU:\Console\%%Startup') { return @{DelegationTerminal=$script:choice} }
+    if ($LiteralPath -eq 'HKCU:\Console\%%Startup') { return $script:choice.Clone() }
     if ($LiteralPath -ne 'mock') { throw "Unexpected key $LiteralPath" }
     @{TerminalLocation=$script:owner}
 }
@@ -19,27 +58,35 @@ function New-ItemProperty($LiteralPath, $Name, $Value) {
 }
 function Add-AppxPackage($Path, $ExternalLocation) {
     if ($ExternalLocation -ne $here -or $Path -ne 'signed.msix') { throw 'Unexpected package' }
+    if ($script:failDeployment) { throw 'Deployment failed' }
     $script:actions += 'add'
-    $script:package = @{Version='1.2.3.0'; PackageFullName='Bratan.Terminal_Test'}
+    $script:package = @{Version=$script:version; PackageFullName='Bratan.Terminal_Test'}
 }
 function Remove-AppxPackage($Package) {
     if ($Package -ne 'Bratan.Terminal_Test') { throw 'Unexpected package removal' }
     $script:actions += 'remove'
+    $script:package = $null
 }
+$script:failDeployment = $true
+Assert-Rejected { Register-BratanTerminal 'signed.msix' $here mock } 'Deployment failed'
+if ($script:owner) { throw 'Failed deployment recorded an owner' }
+$script:failDeployment = $false
 Register-BratanTerminal 'signed.msix' $here mock
 Register-BratanTerminal 'signed.msix' $here mock
 if ($script:actions.Count -ne 1 -or $script:owner -ne $here) { throw 'Reinstall was not idempotent' }
-$script:package.Version = '1.0.0.0'
+Assert-Rejected { Test-BratanTerminalUpdate 'signed.msix' 'another install' mock } 'A different install owns*'
+$script:version = [version]'1.0.0.0'
+Assert-Rejected { Test-BratanTerminalUpdate 'signed.msix' $here mock } 'Cannot downgrade*'
+$script:version = [version]'1.3.0.0'
+$script:choice.DelegationTerminal = '{C57C5853-136D-4968-94A8-5A402F38D150}'
+Register-BratanTerminal 'signed.msix' $here mock
+Assert-Rejected { Unregister-BratanTerminal $here mock } 'Bratan is still the default*'
+$script:choice.DelegationTerminal = '{E12CFF52-A866-4C77-9A90-F570A7AA2C6B}'
+$script:version = [version]'1.4.0.0'
 Register-BratanTerminal 'signed.msix' $here mock
 Unregister-BratanTerminal 'another install' mock
-$script:choice = '{C57C5853-136D-4968-94A8-5A402F38D150}'
-try {
-    Unregister-BratanTerminal $here mock
-    throw 'Removed the selected terminal'
-} catch {
-    if ($_.Exception.Message -notlike 'Bratan is still the default*') { throw }
-}
-$script:choice = '{E12CFF52-A866-4C77-9A90-F570A7AA2C6B}'
+if (!$script:package) { throw 'Another install removed the package' }
 Unregister-BratanTerminal $here mock
-if (($script:actions -join ',') -ne 'add,add,remove') { throw 'Lifecycle mismatch' }
-'Install, reinstall, upgrade, ownership, selected and unselected uninstall passed.'
+Unregister-BratanTerminal $here mock
+if (($script:actions -join ',') -ne 'add,add,add,remove') { throw 'Lifecycle mismatch' }
+'Manifest, failed deployment, install, reinstall, upgrade, downgrade, ownership, selection and uninstall passed.'

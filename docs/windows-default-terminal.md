@@ -21,7 +21,11 @@ aplikasi dan didaftarkan hanya dalam proses penerima. Penerima memeriksa
 SID pengguna dan tingkat integritas pemanggil. Bratan menggunakan
 `ConptyPackPseudoConsole` untuk mengambil alih koneksi konsol. Jendela ini
 memiliki server dalam proses yang sama tanpa penyimpanan sesi. Tab baru
-di jendela tersebut juga hanya bertahan selama proses masih hidup.
+di jendela tersebut juga hanya bertahan selama proses masih hidup. Jendela
+ini tidak mengubah posisi tersimpan jendela utama atau membuka workspace
+awal dari konfigurasi. Jika klien konsol keluar sebelum jendela tersambung,
+Bratan menyampaikan kode keluar saat jendela pertama tersambung agar
+pengaturan penutupan pane tetap berlaku.
 
 ## Membuat dan memasang paket identitas
 
@@ -38,9 +42,12 @@ di jendela tersebut juga hanya bertahan selama proses masih hidup.
 3. Di direktori distribusi yang sudah diekstrak, jalankan
    `.\install.ps1 -TerminalPackage .\Bratan.Terminal.msix` dengan Windows
    PowerShell sebagai pengguna yang akan menjalankan Bratan. Saat upgrade,
-   berikan paket versi baru dengan parameter yang sama. Instalasi biasa tanpa
-   parameter itu tidak mengubah registrasi. `bratan.exe --register` hanya
-   membuat shortcut notifikasi seperti sebelumnya.
+   berikan paket versi baru dengan parameter yang sama. Sebelum menyalin
+   berkas, installer memeriksa kelas OpenConsole pada Windows Terminal x64,
+   pasangan ekstensi Bratan, perintah aktivasi COM, lokasi pemilik, dan
+   versi paket. Windows memeriksa kepercayaan tanda tangan saat memasang
+   paket. Instalasi biasa tanpa parameter itu tidak mengubah registrasi.
+   `bratan.exe --register` hanya membuat shortcut notifikasi seperti sebelumnya.
 4. Sebelum menghapus aplikasi pilih terminal lain jika Bratan masih aktif.
    `uninstall.ps1` menolak menghapus terminal yang masih dipilih. Penghapusan
    hanya melepas paket milik lokasi instalasi tersebut.
@@ -48,11 +55,23 @@ di jendela tersebut juga hanya bertahan selama proses masih hidup.
 ## Verifikasi
 
 - `cargo test -p bratan-client --lib -- --include-ignored --test-threads=1`
-  menguji aktivasi COM antarproses dengan kelas uji, proxy MIDL dan handle
-  nyata. Host uji mengirim permintaan status terminal lewat pipe dan memeriksa
-  balasan serta PID satu-satunya pane. Uji ini tidak mengubah pilihan Windows.
+  menjalankan `cmd.exe` di OpenConsole bawaan Bratan sebelum serah terima
+  melalui COM dengan CLSID uji. Uji memeriksa balasan status, satu pane dengan
+  PID asli, ukuran 113 × 37 yang dibaca dari konsol, Ctrl+C, direktori kerja,
+  kode keluar 37, dan penutupan server privat. Perantara uji meneruskan I/O
+  dan memakai handle berkas pengganti untuk referensi sesi. Pemilih Windows
+  dan aktivasi paket tidak terlibat.
+- `cargo test -p bratan-server --test session handoff_delivers_early_exit -- --test-threads=1`
+  menguji klien yang keluar sebelum jendela tersambung. Server privat harus
+  mengirim peristiwa keluar tepat sekali dan membiarkan pane server utama
+  tetap berjalan.
 - `powershell.exe -NoProfile -File scripts/test-terminal-registration.ps1`
-  menyimulasikan pemasangan, pembaruan, dan penghapusan tanpa menulis registri.
+  memeriksa manifes dan menyimulasikan kegagalan pemasangan, pemasangan
+  ulang, upgrade saat Bratan dipilih dan setelah beralih, penolakan downgrade,
+  serta penghapusan tanpa menulis registri. Tambahkan
+  `-UnsignedPackage .\dist\Bratan.Terminal-<versi>-x64.unsigned.msix`
+  untuk memeriksa kelas OpenConsole yang terpasang, membaca manifes hasil
+  build, dan memastikan installer menolak paket tanpa tanda tangan.
 - **Belum terverifikasi** pada paket terpasang adalah enumerasi pasangan
   ekstensi dengan host dari Windows Terminal, aktivasi dari pemilih Windows,
   serta siklus instalasi nyata. Ikuti uji kelulusan di bagian akhir sebelum

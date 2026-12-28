@@ -48,7 +48,7 @@ Gunakan **Bratan** untuk nama yang tampil di layar dan `bratan` untuk nama tekni
 
 ## Fase 6 — Bratan sebagai terminal default Windows
 
-Status implementasi dan prosedur uji ada di [integrasi terminal Windows](docs/windows-default-terminal.md). Paket identitas sudah bisa dibuat. Verifikasi pemilihan dan peluncuran dari Windows masih menunggu paket bertanda tangan.
+Status implementasi dan prosedur uji ada di [integrasi terminal Windows](docs/windows-default-terminal.md). Uji COM lokal dengan OpenConsole dan `cmd.exe` memverifikasi satu pane, PID, input, ukuran, Ctrl+C, direktori kerja, dan kode keluar. Pemilihan melalui Windows serta upgrade dan uninstall nyata masih menunggu uji dengan paket bertanda tangan.
 
 - [ ] Implementasikan registrasi dan penerimaan sesi konsol sesuai hasil kajian fase 1. Pisahkan pilihan terminal default Windows dari `default-profile` yang menentukan shell di dalam Bratan.
 - [x] Tambahkan status dan tindakan “Jadikan Bratan terminal default” di Settings. Gunakan alur pemilihan yang didukung Windows, buka pengaturan sistem bila perlu, dan baca ulang status saat pengguna kembali. Beri penjelasan jika fitur belum tersedia.

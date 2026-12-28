@@ -1,7 +1,35 @@
 # Per-user Windows default terminal integration. Windows owns both delegation values.
 # Dot-source this file from Windows PowerShell. No elevation or certificate import.
+$script:BratanConsoleClass = '2EACA947-7F5F-4CFA-BA87-8F7FBEEFBE69'
+$script:BratanTerminalClass = 'C57C5853-136D-4968-94A8-5A402F38D150'
+
 function Get-BratanTerminalPackage {
     Get-AppxPackage -Name Bratan.Terminal | Where-Object { $_.Publisher -eq 'CN=Bratan' }
+}
+
+function Test-BratanTerminalManifest([xml]$Manifest) {
+    $identity = $Manifest.Package.Identity
+    $app = $Manifest.Package.Applications.Application
+    if ($identity.Name -ne 'Bratan.Terminal' -or $identity.Publisher -ne 'CN=Bratan' -or
+        $identity.ProcessorArchitecture -ne 'x64' -or $Manifest.Package.Properties.AllowExternalContent -ne 'true' -or
+        @($app).Count -ne 1 -or $app.Id -ne 'Bratan' -or $app.Executable -ne 'bratan.exe') {
+        throw 'Unexpected Bratan identity package.'
+    }
+    # The picker pairs extensions from one package. A changed class on upgrade
+    # would leave an existing selection pointing at a missing COM server.
+    $extensions = $app.Extensions.Extension
+    $hosts = $extensions | Where-Object Category -eq 'windows.appExtension'
+    $console = @($hosts.AppExtension | Where-Object Name -eq 'com.microsoft.windows.console.host')
+    $terminal = @($hosts.AppExtension | Where-Object Name -eq 'com.microsoft.windows.terminal.host')
+    $com = $extensions | Where-Object Category -eq 'windows.comServer'
+    $server = @($com.ComServer.ExeServer | Where-Object { $_.Class.Id -contains $script:BratanTerminalClass })
+    if ($console.Count -ne 1 -or $console[0].Properties.Clsid -ne "{$script:BratanConsoleClass}" -or
+        $terminal.Count -ne 1 -or $terminal[0].Properties.Clsid -ne "{$script:BratanTerminalClass}" -or
+        $com.ComServer.ExeServer.Class.Id -contains $script:BratanConsoleClass -or
+        $server.Count -ne 1 -or $server[0].Executable -ne 'bratan.exe' -or $server[0].Arguments -cne '--terminal-handoff') {
+        throw 'The Bratan package does not declare the expected terminal extensions and COM server.'
+    }
+    return [version]$identity.Version
 }
 
 function Test-BratanTerminalPackage([string]$Package) {
@@ -11,8 +39,14 @@ function Test-BratanTerminalPackage([string]$Package) {
         throw 'Windows default terminal selection requires Windows 11 or Windows 10 22H2 with KB5026435 or later.'
     }
     $hostPackage = Get-AppxPackage -Name Microsoft.WindowsTerminal |
-        Where-Object { $_.PackageFamilyName -eq 'Microsoft.WindowsTerminal_8wekyb3d8bbwe' -and [version]$_.Version -ge [version]'1.24' -and $_.Status -eq 'Ok' }
-    if (!$hostPackage) { throw 'Install Windows Terminal (stable, 1.24 or later) before registering Bratan.' }
+        Where-Object { $_.PackageFamilyName -eq 'Microsoft.WindowsTerminal_8wekyb3d8bbwe' -and
+            $_.Architecture -eq 'X64' -and [version]$_.Version -ge [version]'1.24' -and $_.Status -eq 'Ok' }
+    if (!$hostPackage) { throw 'Install Windows Terminal (stable x64, 1.24 or later) before registering Bratan.' }
+    $hostManifest = Get-AppxPackageManifest -Package $hostPackage.PackageFullName -ErrorAction Stop
+    $servers = $hostManifest.Package.Applications.Application.Extensions.Extension.ComServer.ExeServer
+    if (!($servers | Where-Object { $_.Executable -eq 'OpenConsole.exe' -and $_.Class.Id -contains $script:BratanConsoleClass })) {
+        throw 'Windows Terminal does not register the expected OpenConsole class.'
+    }
     if (!(Get-Command Add-AppxPackage).Parameters.ContainsKey('ExternalLocation')) {
         throw 'Run the installer in Windows PowerShell with the Appx module.'
     }
@@ -22,22 +56,21 @@ function Test-BratanTerminalPackage([string]$Package) {
         if (!$zip.GetEntry('AppxSignature.p7x')) { throw 'The Bratan identity package must be signed.' }
         $reader = [IO.StreamReader]::new($zip.GetEntry('AppxManifest.xml').Open())
         try { [xml]$manifest = $reader.ReadToEnd() } finally { $reader.Dispose() }
-        $identity = $manifest.Package.Identity
-        if ($identity.Name -ne 'Bratan.Terminal' -or $identity.Publisher -ne 'CN=Bratan' -or
-            $manifest.Package.Applications.Application.Executable -ne 'bratan.exe') {
-            throw 'Unexpected Bratan identity package.'
-        }
-        return [version]$identity.Version
+        Test-BratanTerminalManifest $manifest
     } finally { $zip.Dispose() }
 }
 
-function Register-BratanTerminal([string]$Package, [string]$Location, [string]$Key) {
+function Test-BratanTerminalUpdate([string]$Package, [string]$Location, [string]$Key) {
     $version = Test-BratanTerminalPackage $Package
     $existing = Get-BratanTerminalPackage
     $owner = (Get-ItemProperty -LiteralPath $Key -ErrorAction SilentlyContinue).TerminalLocation
     if ($existing -and $owner -ne $Location) { throw 'A different install owns the Bratan identity package.' }
     if ($existing -and [version]$existing.Version -gt $version) { throw 'Cannot downgrade the Bratan identity package.' }
-    if (!$existing -or [version]$existing.Version -lt $version) {
+    return !$existing -or [version]$existing.Version -lt $version
+}
+
+function Register-BratanTerminal([string]$Package, [string]$Location, [string]$Key) {
+    if (Test-BratanTerminalUpdate $Package $Location $Key) {
         # Windows Deployment checks the signature and trust chain. Keep the
         # family and COM class stable during upgrades, including when selected.
         Add-AppxPackage -Path $Package -ExternalLocation $Location -ErrorAction Stop
@@ -51,7 +84,8 @@ function Unregister-BratanTerminal([string]$Location, [string]$Key) {
     $package = Get-BratanTerminalPackage
     if (!$package) { return }
     $choice = Get-ItemProperty -LiteralPath 'HKCU:\Console\%%Startup' -ErrorAction SilentlyContinue
-    if ($choice.DelegationTerminal -eq '{C57C5853-136D-4968-94A8-5A402F38D150}') {
+    if ($choice.DelegationConsole -eq "{$script:BratanConsoleClass}" -and
+        $choice.DelegationTerminal -eq "{$script:BratanTerminalClass}") {
         throw 'Bratan is still the default terminal. Choose a different terminal in Windows Terminal > Settings > Startup, then retry uninstall.'
     }
     Remove-AppxPackage -Package $package.PackageFullName -ErrorAction Stop
