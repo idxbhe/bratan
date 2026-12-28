@@ -23,6 +23,7 @@ fn geom() -> Geometry {
         chrome: bratan_client::chrome::Chrome {
             bar_h: 26,
             tab_max: 192,
+            tab_min: 120,
             button: 16,
             gear: 24,
             close: 16,
@@ -694,7 +695,7 @@ fn unread_bells_require_a_presented_terminal_in_the_foreground() {
 }
 
 #[test]
-fn changing_tab_width_moves_the_close_targets_and_crowded_tabs_stay_selectable() {
+fn changing_tab_width_moves_the_close_targets() {
     use bratan_client::chrome::{close_rect, sizes_with_tab_width};
     let mut v = view();
     v.on_snapshot(snap(10), &ctx());
@@ -710,17 +711,115 @@ fn changing_tab_width_moves_the_close_targets_and_crowded_tabs_stay_selectable()
             assert_eq!(v.hit(close.x, 16), Hit::TabClose(id));
         }
     }
-    let mut s = snap(10);
-    for id in 12..60 {
+}
+
+fn many_tabs(active: TabId) -> ModelSnapshot {
+    let mut s = snap(active);
+    for id in 12..30 {
         s.workspaces[0].tabs.push(id);
         s.tabs.push(tab(id, leaf(id), id));
         s.panes.push(meta(id, None, "cmd", None));
     }
-    v.on_snapshot(s, &ctx());
+    s
+}
+
+#[test]
+fn wheel_reaches_hidden_tabs_and_keeps_hits_and_context_actions_aligned() {
+    use bratan_client::chrome::close_rect;
+    let mut v = view();
+    let c = ctx();
+    v.on_snapshot(many_tabs(10), &c);
+    let (initial, plus) = v.tab_layout();
+    assert_eq!(initial.len(), 8);
+    assert!(!v.scroll_tabs(-1));
+    v.hover_at(30, 16);
+    assert!(v.scroll_tabs(1));
+    assert_eq!(v.hovered(), Some(&Hit::Tab(11)));
+    assert!(v.scroll_tabs(100));
+    assert!(!v.scroll_tabs(1));
+    v.on_snapshot(many_tabs(10), &c);
+    assert_eq!(v.active_tab().unwrap().id, 10);
+    assert_eq!(v.tab_layout().0.last().unwrap().0, 29);
+    assert_eq!(v.tab_layout().1, plus);
+    assert_eq!(v.hit(plus.x + 1, 16), Hit::NewTab);
     for (id, r) in v.tab_layout().0 {
-        assert!(r.w > 0 && r.w < g.chrome.close);
+        assert!(r.w >= v.geometry().chrome.tab_min);
         assert_eq!(v.hit(r.x + r.w / 2, 16), Hit::Tab(id));
+        let close = close_rect(r, &v.geometry().chrome);
+        assert_eq!(v.hit(close.x + 1, 16), Hit::TabClose(id));
     }
+    assert_eq!(
+        v.tab_click(29),
+        vec![ClientMsg::Model(ModelCmd::SelectTab(29))]
+    );
+    right_click_tab(&mut v, 29, &c);
+    assert_eq!(
+        click_tab_menu(&mut v, "Close Tab", &c).ui,
+        Some(Ui::CloseTab(29))
+    );
+    assert!(v.scroll_tabs(-100));
+    assert_eq!(v.tab_layout().0, initial);
+}
+
+#[test]
+fn selecting_resizing_and_closing_tabs_reveal_the_active_slot() {
+    let mut v = view();
+    let c = ctx();
+    v.on_snapshot(snap(10), &c);
+    v.on_snapshot(many_tabs(29), &c);
+    assert_eq!(v.tab_layout().0.last().unwrap().0, 29);
+    let mut g = geom();
+    g.client.0 = 400;
+    v.set_geometry(g);
+    assert_eq!(v.tab_layout().0.len(), 3);
+    assert_eq!(v.tab_layout().0.last().unwrap().0, 29);
+    v.select_local(12);
+    assert_eq!(v.tab_layout().0[0].0, 12);
+    v.on_snapshot(many_tabs(29), &c);
+    let mut s = many_tabs(28);
+    s.workspaces[0].tabs.pop();
+    s.tabs.pop();
+    s.panes.pop();
+    v.on_snapshot(s, &c);
+    let (id, r) = *v.tab_layout().0.last().unwrap();
+    assert_eq!(id, 28);
+    assert_eq!(v.hit(r.x + 10, 16), Hit::Tab(28));
+    let x = bratan_client::chrome::close_rect(r, &g.chrome).x;
+    assert_eq!(v.hit(x, 16), Hit::TabClose(28));
+    g.client.0 = 3000;
+    v.set_geometry(g);
+    assert_eq!(v.tab_layout().0.len(), 19);
+    assert_eq!(v.tab_layout().0[0].0, 10);
+    assert!(!v.scroll_tabs(1));
+}
+
+#[test]
+fn scrolled_settings_and_drag_reorder_use_absolute_tab_positions() {
+    use bratan_client::settings::{SettingsView, Sources};
+    let mut v = view();
+    v.on_snapshot(many_tabs(10), &ctx());
+    v.open_settings(SettingsView::new(Sources::default(), vec![]));
+    let r = v.settings_tab_rect().unwrap();
+    assert_eq!(v.hit(r.x + 10, 16), Hit::SettingsTab);
+    v.hide_settings();
+    assert!(v.settings_tab_rect().is_none());
+    assert_eq!(v.tab_layout().0[0].0, 10);
+    v.show_settings();
+    assert_eq!(v.settings_tab_rect(), Some(r));
+    v.close_settings();
+    v.scroll_tabs(100);
+    let slots = v.tab_layout().0;
+    v.grab_tab(29, slots[7].1.x + 10);
+    assert_eq!(
+        v.drag_tab(slots[6].1.x + 10, 16),
+        vec![ClientMsg::Model(ModelCmd::MoveTab {
+            tab: 29,
+            to: 1,
+            index: Some(18)
+        })]
+    );
+    v.drop_tab();
+    assert_eq!(v.hit(slots[6].1.x + 10, 16), Hit::Tab(29));
 }
 
 #[test]

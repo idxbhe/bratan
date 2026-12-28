@@ -25,7 +25,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WA_INACTIVE, WM_ACTIVATE, WM_APP,
     WM_CAPTURECHANGED, WM_DISPLAYCHANGE, WM_HOTKEY, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
     WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST,
+    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCHITTEST,
     WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSEMOVE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR,
     WM_SETFOCUS, WM_SETTINGCHANGE, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
@@ -459,6 +460,7 @@ pub(crate) struct App {
     /// The pane a selection drag started in.
     mouse_down: Option<PaneId>,
     wheel_acc: i32,
+    tab_wheel_acc: i32,
     /// The title last given to the window.
     title: String,
     /// A present acquired from the swap chain's frame-latency object but not yet used.
@@ -1307,7 +1309,7 @@ impl App {
         }
         let shift = unsafe { GetKeyState(i32::from(VK_SHIFT.0)) } < 0;
         let alt = unsafe { GetKeyState(i32::from(VK_MENU.0)) } < 0;
-        if msg == WM_MOUSEWHEEL {
+        if msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL {
             let delta = ((wparam.0 >> 16) & 0xffff) as i16;
             // Wheel coordinates are screen-relative.
             let mut pt = POINT { x, y };
@@ -1315,6 +1317,19 @@ impl App {
                 let _ = ScreenToClient(self.win.hwnd(), &mut pt);
             }
             let hit = self.view.hit(pt.x, pt.y);
+            if matches!(
+                hit,
+                Hit::Tab(_) | Hit::TabClose(_) | Hit::SettingsTab
+                    | Hit::SettingsTabClose | Hit::Bar | Hit::NewTab
+            ) {
+                let n = wheel_notches(&mut self.tab_wheel_acc, delta);
+                let steps = if msg == WM_MOUSEHWHEEL { n } else { -n };
+                self.dirty |= self.view.scroll_tabs(steps);
+                return;
+            }
+            if msg == WM_MOUSEHWHEEL {
+                return;
+            }
             // A popup owns even partial notches, empty results and attempts past either end.
             if let Hit::Settings(h) = hit
                 && h.in_list()
@@ -1969,8 +1984,8 @@ impl App {
                     self.focused = msg == WM_SETFOCUS;
                     self.dirty = true;
                 }
-                WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE | WM_MOUSEWHEEL | WM_RBUTTONDOWN
-                | WM_RBUTTONUP | WM_MBUTTONDOWN | WM_MBUTTONUP => {
+                WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE | WM_MOUSEWHEEL | WM_MOUSEHWHEEL
+                | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MBUTTONDOWN | WM_MBUTTONUP => {
                     self.dirty |= self.view.set_caption_hover(None);
                     self.mouse(msg, wparam, lparam);
                     return Some(LRESULT(0));
@@ -4941,6 +4956,7 @@ pub(crate) fn run_with_handoff(quick: bool, handoff: Option<crate::handoff::Sess
         next_frame: Instant::now(),
         mouse_down: None,
         wheel_acc: 0,
+        tab_wheel_acc: 0,
         title: String::new(),
         present_token: false,
         toast: None,

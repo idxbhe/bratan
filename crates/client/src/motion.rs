@@ -506,11 +506,17 @@ impl Motion {
         floating: Option<(Option<u64>, i32)>,
         now: Instant,
     ) -> Option<Option<u64>> {
+        // Scrolling can replace visible tabs without changing the number of slots.
+        if self.tab_positions.len() != slots.len()
+            || slots
+                .iter()
+                .any(|(id, _)| !self.tab_positions.contains_key(id))
+        {
+            self.tab_positions.clear();
+            self.raised = None;
+        }
         if let Some((id, _)) = floating {
             self.raised = Some(id);
-        }
-        if self.tab_positions.len() != slots.len() {
-            self.tab_positions.clear();
         }
         let duration = self.dur(SLIDE);
         let mut moving = false;

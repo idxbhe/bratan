@@ -19,10 +19,12 @@ Catatan verifikasi Fase 1 — Seluruh 203 tes dalam rangkaian `Tabs` lulus saat 
 
 ## Fase 2 — Lebar dan pengguliran tab
 
-- [ ] Tetapkan lebar minimum tab agar judul dan tombol tutup tetap terbaca saat banyak tab terbuka. Sesuaikan dengan skala layar dan batas lebar dari konfigurasi.
-- [ ] Aktifkan pengguliran horizontal saat tab tidak lagi muat. Dukung roda tetikus dan tampilkan tab aktif secara otomatis saat pengguna membuka atau berpindah tab.
-- [ ] Perbarui ekspektasi tab padat di `crates/client/tests/chrome.rs` dan `crates/client/tests/view.rs` saat pengguliran tersedia. Uji lebar minimum dan akses ke tab di luar layar.
-- [ ] Uji saat jendela dipersempit, diperlebar, dan setelah tab ditutup. Pastikan klik, menu konteks, dan tombol tutup tetap mengenai tab yang tepat setelah digulir.
+- [x] Tetapkan lebar minimum tab agar judul dan tombol tutup tetap terbaca saat banyak tab terbuka. Sesuaikan dengan skala layar dan batas lebar dari konfigurasi.
+- [x] Aktifkan pengguliran horizontal saat tab tidak lagi muat. Dukung roda tetikus dan tampilkan tab aktif secara otomatis saat pengguna membuka atau berpindah tab.
+- [x] Perbarui ekspektasi tab padat di `crates/client/tests/chrome.rs` dan `crates/client/tests/view.rs` saat pengguliran tersedia. Uji lebar minimum dan akses ke tab di luar layar.
+- [x] Uji saat jendela dipersempit, diperlebar, dan setelah tab ditutup. Pastikan klik, menu konteks, dan tombol tutup tetap mengenai tab yang tepat setelah digulir.
+
+Catatan verifikasi Fase 2 — Uji Windows dengan lima tab lulus pada lebar 1.000 dan 476 piksel. Roda vertikal dan horizontal, pemilihan tab, Rename, dan tombol tutup mengenai tab yang diharapkan setelah pengguliran.
 
 ## Fase 3 — Tata letak dan kontrol Settings
 

@@ -130,8 +130,10 @@ In **Settings → Window**, set **Background blur** to `0` (off), `1` (Windows b
 Use `background-opacity` below 1. Existing `background-blur = true` and `false` map to 1 and 0.
 
 Under **Settings → Window**, **Tab width** sets the maximum width before display scaling.
-The default is `tab-width = 200`. Values are limited to 80–400 pixels. Tabs shrink to fit
-the bar. If the close button no longer fits, right-click the tab to close it.
+The default is `tab-width = 200`. Values are limited to 80–400 pixels. Tabs shrink
+to 120 pixels, or to your configured maximum if it is smaller. When more tabs
+are open than fit, use the mouse wheel over the tab bar to scroll horizontally.
+Opening or selecting a tab brings it into view.
 **Tab profile icons** shows the focused split’s profile on each tab. Set
 `tab-profile-icons = false` to hide these icons.
 

@@ -53,6 +53,8 @@ pub struct Chrome {
     pub bar_h: i32,
     /// Widest a tab grows; narrower as tabs crowd.
     pub tab_max: i32,
+    /// Smallest full tab before the bar scrolls.
+    pub tab_min: i32,
     pub button: i32,
     pub gear: i32,
     /// The close button at the right end of a tab.
@@ -74,6 +76,7 @@ pub fn sizes_with_tab_width(dpi: u32, tab_width: u16) -> Chrome {
     Chrome {
         bar_h: s(32),
         tab_max: s(i32::from(tab_width)),
+        tab_min: s(i32::from(tab_width.min(120))),
         button: s(32),
         gear: s(36),
         close: s(24),
@@ -83,10 +86,13 @@ pub fn sizes_with_tab_width(dpi: u32, tab_width: u16) -> Chrome {
     }
 }
 
-/// Reserve space at the right for window controls.
+/// Only return slots for whole visible tabs. If even one cannot fit at minimum
+/// width, let it use the remaining space without covering the fixed buttons.
 pub fn tab_rects(count: usize, bar: Rect, c: &Chrome, reserved_right: i32) -> (Vec<Rect>, Rect) {
     let space = (bar.w - reserved_right).max(0);
     let avail = (space - c.button).max(0);
+    let capacity = (avail / c.tab_min.max(1)).max(i32::from(avail > 0));
+    let count = count.min(capacity as usize);
     let w = if count == 0 {
         0
     } else {

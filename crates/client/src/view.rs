@@ -296,6 +296,10 @@ pub struct WindowView {
     drag: Option<Drag>,
     /// The tab being dragged: along the tab bar (reorder) or over the sidebar (move tab).
     tab_drag: Option<TabDrag>,
+    /// First visible slot in the combined terminal and Settings order.
+    first_tab: usize,
+    /// Preserve manual scrolling across snapshots that only change pane metadata.
+    last_tab_layout: Option<(Option<TabId>, usize, usize)>,
     sidebar_visible: bool,
     sidebar_cols: u16,
     hover: Hover,
@@ -346,6 +350,8 @@ impl WindowView {
             last_ws_press: None,
             drag: None,
             tab_drag: None,
+            first_tab: 0,
+            last_tab_layout: None,
             sidebar_visible: false,
             sidebar_cols: 24,
             hover: Hover::default(),
@@ -414,6 +420,7 @@ impl WindowView {
         self.menu = None;
         self.settings = Some(s);
         self.settings_active = true;
+        self.sync_tab_scroll();
         self.rehover();
     }
 
@@ -421,6 +428,7 @@ impl WindowView {
     pub fn show_settings(&mut self) {
         if self.settings.is_some() {
             self.settings_active = true;
+            self.sync_tab_scroll();
             self.rehover();
         }
     }
@@ -428,6 +436,7 @@ impl WindowView {
     /// Another tab took the window; the settings tab stays open, waiting to be picked again.
     pub fn hide_settings(&mut self) {
         self.settings_active = false;
+        self.sync_tab_scroll();
         self.rehover();
     }
 
@@ -436,6 +445,7 @@ impl WindowView {
         self.settings_index = None;
         self.settings = None;
         self.settings_active = false;
+        self.sync_tab_scroll();
         self.rehover();
     }
 
@@ -1358,6 +1368,9 @@ impl WindowView {
     pub fn set_workspace(&mut self, ws: WorkspaceId) {
         self.colored.clear();
         self.workspace = Some(ws);
+        self.first_tab = 0;
+        self.last_tab_layout = None;
+        self.sync_tab_scroll();
         self.requested_tab_for = None;
         self.subscribed.clear();
         self.panes.clear();
@@ -1368,6 +1381,8 @@ impl WindowView {
     /// A new connection: the server knows nothing about this window.
     pub fn on_reconnect(&mut self) {
         self.workspace = None;
+        self.first_tab = 0;
+        self.last_tab_layout = None;
         self.requested_tab_for = None;
         self.subscribed.clear();
         self.sent_size.clear();
@@ -1409,7 +1424,6 @@ impl WindowView {
 
     pub fn select_local(&mut self, tab: TabId) -> Vec<ClientMsg> {
         self.settings_active = false;
-        self.hide_settings();
         let Some(workspace) = self
             .snap
             .workspaces
@@ -1533,6 +1547,7 @@ impl WindowView {
 
     /// Recompute pane rectangles; resize the shells whose cell grid changed.
     fn relayout(&mut self) -> Vec<ClientMsg> {
+        self.sync_tab_scroll();
         self.rehover();
         let content = self.regions().content;
         if content.w <= 0 || content.h <= 0 {
@@ -2040,22 +2055,85 @@ impl WindowView {
             .then(|| self.settings_index.unwrap_or(count).min(count))
     }
 
-    pub fn bar_slots(&self) -> (Vec<(Option<TabId>, Rect)>, Rect) {
-        let mut tabs: Vec<Option<TabId>> = self
-            .workspace
+    fn workspace_tabs(&self) -> &[TabId] {
+        self.workspace
             .and_then(|w| self.snap.workspace(w))
-            .map(|w| w.tabs.iter().copied().map(Some).collect())
-            .unwrap_or_default();
-        if let Some(index) = self.settings_position(tabs.len()) {
-            tabs.insert(index, None);
-        }
-        let (rects, plus) = chrome::tab_rects(
-            tabs.len(),
+            .map_or(&[], |w| w.tabs.as_slice())
+    }
+
+    fn tab_count(&self) -> usize {
+        self.workspace_tabs().len() + usize::from(self.settings_open())
+    }
+
+    fn tab_rects(&self) -> (Vec<Rect>, Rect) {
+        chrome::tab_rects(
+            self.tab_count(),
             self.regions().tabbar,
             &self.geom.chrome,
             self.geom.caption_w + self.gear_rect().w,
-        );
-        (tabs.into_iter().zip(rects).collect(), plus)
+        )
+    }
+
+    fn sync_tab_scroll(&mut self) {
+        let visible = self.tab_rects().0.len();
+        let count = self.tab_count();
+        let active = if self.settings_active {
+            None
+        } else {
+            self.active_tab().map(|t| t.id)
+        };
+        let layout = (active, count, visible);
+        if self.last_tab_layout.replace(layout) == Some(layout) {
+            return;
+        }
+        self.first_tab = self.first_tab.min(count.saturating_sub(visible));
+        if visible == 0 || count == visible {
+            return;
+        }
+        let tabs = self.workspace_tabs();
+        let settings = self.settings_position(tabs.len());
+        let selected = if self.settings_active {
+            settings
+        } else {
+            tabs.iter()
+                .position(|&id| Some(id) == active)
+                .map(|i| i + usize::from(settings.is_some_and(|s| s <= i)))
+        };
+        if let Some(i) = selected {
+            self.first_tab = self.first_tab.clamp((i + 1).saturating_sub(visible), i);
+        }
+    }
+
+    /// Positive steps reveal tabs to the right without changing the selection.
+    pub fn scroll_tabs(&mut self, steps: i32) -> bool {
+        let max = self.tab_count().saturating_sub(self.tab_rects().0.len());
+        let first = self
+            .first_tab
+            .saturating_add_signed(steps as isize)
+            .min(max);
+        if first == self.first_tab || self.dragging_tab() {
+            return false;
+        }
+        self.first_tab = first;
+        self.rehover();
+        true
+    }
+
+    pub fn bar_slots(&self) -> (Vec<(Option<TabId>, Rect)>, Rect) {
+        let tabs = self.workspace_tabs();
+        let settings = self.settings_position(tabs.len());
+        let (rects, plus) = self.tab_rects();
+        let slots = rects
+            .into_iter()
+            .enumerate()
+            .map(|(offset, rect)| {
+                let i = self.first_tab + offset;
+                let id = (settings != Some(i))
+                    .then(|| tabs[i - usize::from(settings.is_some_and(|s| s < i))]);
+                (id, rect)
+            })
+            .collect();
+        (slots, plus)
     }
 
     pub fn tab_slots(&self) -> (Vec<(TabId, Rect)>, Option<Rect>, Rect) {
@@ -2100,7 +2178,7 @@ impl WindowView {
         }
         let mut regions = self.regions();
         regions.sidebar = self.sidebar_rect();
-        let (tabs, new_tab) = self.tab_layout();
+        let (tabs, settings_tab, new_tab) = self.tab_slots();
         let (workspaces, new_workspace) = self.workspace_rects();
         let panes = self.visible();
         let dividers = self.dividers();
@@ -2114,7 +2192,7 @@ impl WindowView {
             sidebar_tabs: &self.sidebar_tab_rects(),
             panes: &panes,
             dividers: &dividers,
-            settings_tab: self.settings_tab_rect(),
+            settings_tab,
             gear: self.gear_rect(),
             chrome: &self.geom.chrome,
         };
@@ -2186,8 +2264,10 @@ impl WindowView {
     pub fn grab_tab(&mut self, tab: TabId, x: i32) {
         self.start_tab_drag(tab);
         let (slots, _) = self.tab_layout();
-        if let Some(drag) = &mut self.tab_drag {
-            drag.grab = Some((x, x - slots[drag.origin].1.x));
+        if let Some(drag) = &mut self.tab_drag
+            && let Some((_, rect)) = slots.iter().find(|(id, _)| *id == tab)
+        {
+            drag.grab = Some((x, x - rect.x));
         }
     }
 
@@ -2255,13 +2335,18 @@ impl WindowView {
             drag.left = Some(left);
             center = left + first.w / 2;
         }
-        let to = rects
-            .iter()
-            .position(|(_, r)| center < r.x + r.w)
-            .unwrap_or(rects.len().saturating_sub(1));
+        if rects.is_empty() {
+            return Vec::new();
+        }
+        let to = self.first_tab
+            + rects
+                .iter()
+                .position(|(_, r)| center < r.x + r.w)
+                .unwrap_or(rects.len().saturating_sub(1));
         let msgs = if let Some(tab) = tab {
-            if let Some(settings) = rects.iter().position(|slot| slot.0.is_none())
-                && let Some(from) = rects.iter().position(|slot| slot.0 == Some(tab))
+            let tabs = self.workspace_tabs();
+            if let Some(settings) = self.settings_position(tabs.len())
+                && let Some(from) = tabs.iter().position(|&id| id == tab)
             {
                 let before = settings - usize::from(from < settings);
                 let next = before + usize::from(to <= before);

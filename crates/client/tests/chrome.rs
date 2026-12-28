@@ -10,6 +10,7 @@ const CELL: (i32, i32) = (8, 16);
 const C: Chrome = Chrome {
     bar_h: 26,
     tab_max: 192,
+    tab_min: 120,
     button: 16,
     gear: 24,
     close: 16,
@@ -66,10 +67,8 @@ fn tab_rects_fit_bar_with_new_tab_button() {
     );
     assert_eq!(plus.x, 800 - C.button);
     let (tabs, plus) = tab_rects(40, bar, &C, 0);
-    assert!(
-        tabs.iter().all(|t| t.w > 0 && t.w < 8 * 8),
-        "crowded tabs shrink below the minimum rather than overflow"
-    );
+    assert_eq!(tabs.len(), 6);
+    assert!(tabs.iter().all(|t| t.w >= C.tab_min && t.w <= C.tab_max));
     assert!(plus.x + plus.w <= 800 && tabs.last().unwrap().x + tabs.last().unwrap().w <= plus.x);
     let (tabs, plus) = tab_rects(2, bar, &C, 140);
     assert!(
@@ -78,6 +77,32 @@ fn tab_rects_fit_bar_with_new_tab_button() {
     );
     let (none, plus) = tab_rects(0, bar, &C, 0);
     assert!(none.is_empty() && plus.x == 800 - C.button);
+}
+
+#[test]
+fn crowded_tabs_keep_title_and_close_at_each_scale_and_width_limit() {
+    use bratan_client::chrome::{sizes_with_tab_width, tab_parts};
+    for dpi in [96, 120, 144, 192] {
+        for width in [80, 120, 200, 400] {
+            let c = sizes_with_tab_width(dpi, width);
+            assert_eq!(c.tab_min, i32::from(width.min(120)) * dpi as i32 / 96);
+            let bar = r(30, 0, 3 * c.tab_min + c.button + c.gear, c.bar_h);
+            let (tabs, plus) = tab_rects(20, bar, &c, c.gear);
+            assert_eq!(tabs.len(), 3);
+            for t in tabs {
+                assert_eq!(t.w, c.tab_min);
+                let parts = tab_parts(t, &c, (c.pad, 2 * c.pad), true, false, None);
+                assert!(parts.title.w >= 2 * c.pad);
+                assert_eq!(parts.close.w, c.close);
+                assert!(t.x + t.w <= plus.x);
+            }
+            let tiny = r(0, 0, c.button + 12, c.bar_h);
+            let (tabs, plus) = tab_rects(10, tiny, &c, 0);
+            assert_eq!(tabs, [r(0, 0, 12, c.bar_h)]);
+            assert_eq!(plus.x, 12);
+            assert!(tab_rects(10, tiny, &c, 12).0.is_empty());
+        }
+    }
 }
 
 static WS: [(u64, Rect); 1] = [(
