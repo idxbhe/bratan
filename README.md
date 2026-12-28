@@ -150,10 +150,15 @@ By default the server keeps your shells after the last window closes.
 `server-exit-on-last-window = true` stops the server (and closes every shell)
 when its last normal window closes; the quick terminal does not count as one.
 
-`Ctrl+,` (or the gear in the tab bar) opens Settings. Use Tab and Shift+Tab
+`Ctrl+,` (or the gear in the tab bar) opens Settings. The workspace sidebar
+stays hidden while Settings is selected and returns to its previous state
+when you switch back to a terminal. Click a category or use Tab and Shift+Tab
 to move between Appearance, Behaviour, Colors, Window, Profiles, Quick terminal,
-Animations and Agents. Rows marked `+` append a single entry without removing
-other entries. Type or paste the value shown by the hint and press Enter.
+Animations and Agents. Use ↑ and ↓ to select a row. Click either arrow or the
+value of an On/Off control to toggle it, or press ←, → or Space.
+
+Rows marked `+` append a single entry without removing other entries.
+Type or paste the value shown by the hint and press Enter.
 Use Open config to edit or remove individual entries.
 
 Rest the pointer on a setting or a window button for 800 ms to see its tooltip.

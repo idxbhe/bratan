@@ -226,6 +226,25 @@ pub struct RowParts {
 /// Items an open list shows at once.
 const LIST_SHOWN: usize = 10;
 
+pub const INDICATOR_WIDTH: i32 = 2;
+
+/// Reserve the selection mark and a cell of space even on unselected items.
+pub fn label_rect(r: Rect, cw: i32) -> Rect {
+    let inset = (INDICATOR_WIDTH + cw).min(r.w);
+    Rect {
+        x: r.x + inset,
+        w: r.w - inset,
+        ..r
+    }
+}
+
+fn has_arrows(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Toggle | Kind::Choice(_) | Kind::Stepper { .. } | Kind::Slider { .. }
+    )
+}
+
 pub struct SettingsView {
     pub page: Page,
     pub default_terminal: crate::default_terminal::Status,
@@ -799,20 +818,23 @@ impl SettingsView {
         };
         let gap = cw.min(control.x - r.x - mark);
         let end = control.x - gap - mark;
-        let start = (r.x + cw / 2).min(end);
         let mut value = control;
         let mut arrows = None;
         let mut dropdown = None;
         if !self.read_only(i) {
-            // Keep space for the value even on a narrow settings page.
-            let button = (3 * cw).min(control.h).min(control.w / 3);
+            let kind = all()[i].kind;
+            let mut button = (3 * cw).min(control.h).min(control.w / 3);
+            if kind == Kind::Toggle {
+                // Preserve the full "○ off" label where two one-cell arrows still fit.
+                button = button.min(((control.w - 5 * cw) / 2).max(cw));
+            }
             let right = Rect {
                 x: control.x + control.w - button,
                 w: button,
                 ..control
             };
-            match all()[i].kind {
-                Kind::Choice(_) | Kind::Stepper { .. } | Kind::Slider { .. } => {
+            match kind {
+                k if has_arrows(k) => {
                     arrows = Some((
                         Rect {
                             w: button,
@@ -833,11 +855,7 @@ impl SettingsView {
             }
         }
         RowParts {
-            label: Rect {
-                x: start,
-                w: end - start,
-                ..r
-            },
+            label: label_rect(Rect { w: end - r.x, ..r }, cw),
             warning: has_warning.then_some(Rect {
                 x: end,
                 w: mark,
@@ -932,7 +950,8 @@ impl SettingsView {
         // In cells, so the labels keep their room as the font grows.
         let panel = content;
         let bottom = panel.y + panel.h;
-        let pw = (21 * cw).min(panel.w / 3);
+        // Leave at least three fifths of a narrow window for the controls.
+        let pw = (26 * cw).min(panel.w * 2 / 5);
         let divider = Rect {
             x: panel.x + (pw - 1).max(0),
             w: pw.min(1),
@@ -1020,9 +1039,7 @@ impl SettingsView {
             .filter(|&&(i, _)| !self.read_only(i))
             .map(|&(i, _)| match all()[i].kind {
                 Kind::Add(_) => 0,
-                Kind::Choice(_) | Kind::Stepper { .. } | Kind::Slider { .. } | Kind::QuietHours => {
-                    3
-                }
+                kind if has_arrows(kind) || kind == Kind::QuietHours => 3,
                 Kind::NotifySet => 1 + NOTIFY_WAYS.len(),
                 _ => 1,
             })

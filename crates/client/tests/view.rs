@@ -2600,6 +2600,82 @@ fn settings_page_has_its_own_tab_and_fills_the_content() {
 }
 
 #[test]
+fn settings_uses_the_full_window_without_resizing_the_background_terminal() {
+    use bratan_client::settings::{SettingsHit, SettingsView, Sources};
+    for dpi in [96, 120, 144, 192] {
+        let mut v = with_sidebar();
+        let mut g = v.geometry();
+        let cw = dpi / 12;
+        g.chrome = bratan_client::chrome::sizes(dpi);
+        g.cell = (cw, cw * 2);
+        g.bar_h = g.chrome.bar_h;
+        g.client = (110 * cw as i32, 64 * cw as i32);
+        v.set_geometry(g);
+        v.on_snapshot(snap(10), &ctx());
+        let terminal = v.regions();
+        let panes = v.visible();
+        assert!(v.sidebar_visible());
+        v.open_settings(SettingsView::new(Sources::default(), vec![]));
+        assert!(!v.sidebar_visible());
+        assert!(v.sidebar_rect().is_none());
+        assert_eq!(v.regions().tabbar.x, 0);
+        assert_eq!(v.regions().tabbar.w, g.client.0);
+        let l = v.settings_layout().unwrap();
+        assert_eq!((l.panel.x, l.panel.w), (0, g.client.0));
+        let (page, r) = l.pages[0];
+        assert_eq!(v.hit(r.x, r.y), Hit::Settings(SettingsHit::Page(page)));
+        assert_eq!(v.visible(), panes);
+        assert!(resizes(&v.on_snapshot(snap(10), &ctx())).is_empty());
+
+        v.action(Action::NextTab, &ctx());
+        assert_eq!(v.regions(), terminal);
+        let st = v.settings_tab_rect().unwrap();
+        assert_eq!(v.hit(st.x + 1, st.y + 1), Hit::SettingsTab);
+        v.grab_settings(st.x + 1);
+        v.drop_tab();
+        assert!(v.sidebar_rect().is_none());
+        g.client.0 = 74 * cw as i32;
+        v.set_geometry(g);
+        assert_eq!(v.settings_layout().unwrap().panel.w, g.client.0);
+        let resized = v.visible();
+        v.close_settings();
+        assert_eq!(v.sidebar_rect(), terminal.sidebar);
+        assert_eq!(v.visible(), resized);
+        let content = v.regions().content;
+        assert_eq!(resized[0].1.x, content.x);
+        assert_eq!(resized[1].1.x + resized[1].1.w, content.x + content.w);
+    }
+}
+
+#[test]
+fn settings_suppresses_edge_hover_and_respects_sidebar_changes() {
+    use bratan_client::settings::{SettingsView, Sources};
+    let mut v = view();
+    v.on_snapshot(snap(10), &ctx());
+    let now = Instant::now();
+    v.pointer_moved(0, 80, now);
+    assert!(v.floating_sidebar().is_some());
+    v.open_settings(SettingsView::new(Sources::default(), vec![]));
+    v.pointer_moved(0, 80, now);
+    assert!(v.sidebar_rect().is_none());
+    assert!(matches!(v.hit(0, 80), Hit::Settings(_)));
+    v.select_local(11);
+    assert!(v.sidebar_rect().is_none());
+    v.pointer_moved(0, 80, now);
+    assert!(v.floating_sidebar().is_some());
+    v.action(Action::GotoTab(3), &ctx());
+    assert!(v.sidebar_rect().is_none());
+    v.set_sidebar(true, 19);
+    assert!(v.sidebar_rect().is_none());
+    v.hide_settings();
+    assert_eq!(v.sidebar_rect().unwrap().w, 19 * 8);
+    v.show_settings();
+    v.set_sidebar(false, 19);
+    v.close_settings();
+    assert!(v.sidebar_rect().is_none());
+}
+
+#[test]
 fn settings_drag_reorders_locally_and_can_be_cancelled() {
     use bratan_client::settings::{SettingsView, Sources};
     let mut window = view();

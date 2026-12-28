@@ -434,6 +434,46 @@ fn layout_fits_small_window() {
 }
 
 #[test]
+fn category_labels_and_focused_rows_keep_their_inset_across_scales() {
+    use bratan_client::settings::{INDICATOR_WIDTH, label_rect};
+    use bratan_config::settings::PAGES;
+
+    let cfg = Config::default();
+    for cw in [8, 10, 12, 16] {
+        let mut v = view();
+        for width in [120 * cw, 42 * cw] {
+            let (panel, cell) = (content(width, 70 * cw), (cw, 2 * cw));
+            let initial = v.layout(panel, cell);
+            assert_eq!(initial.pages.len(), PAGES.len());
+            assert!(initial.divider.x < width * 2 / 5);
+            if width == 120 * cw {
+                assert!(initial.divider.x > 21 * cw);
+            }
+            for &(page, rect) in &initial.pages {
+                let label = label_rect(rect, cw);
+                assert_eq!(label.x, rect.x + INDICATOR_WIDTH + cw);
+                assert!(label.w >= page.label().len() as i32 * cw, "{page:?}");
+                let hit = SettingsView::hit(&initial, label.x, label.y + label.h / 2).unwrap();
+                assert_eq!(hit, SettingsHit::Page(page));
+                assert_eq!(v.click(&hit, &cfg), None);
+                assert_eq!(v.page, page);
+                let selected = v.layout(panel, cell);
+                assert_eq!(selected.pages, initial.pages);
+                let (i, r) = selected.rows[0];
+                let before = v.row_parts(i, r, cw);
+                assert_eq!(before.label.x, r.x + INDICATOR_WIDTH + cw);
+                assert!(before.label.w > 0 && before.value.w > 0);
+                v.key(&key(KeyCode::ArrowDown), &cfg);
+                assert_eq!(v.row_parts(i, r, cw).label, before.label);
+                v.key(&key(KeyCode::Tab), &cfg);
+                v.key(&shift(KeyCode::Tab), &cfg);
+                assert_eq!(v.page, page);
+            }
+        }
+    }
+}
+
+#[test]
 fn divider_padding_and_row_parts_stay_aligned() {
     let mut states = rows();
     let i = idx("font-size");
@@ -559,9 +599,8 @@ fn last_dropdown_item_can_be_clicked_in_both_directions() {
         rows(),
     );
     let cfg = Config::default();
-    let layout = v.layout(content(900, 600), (9, 18));
-    assert_eq!(layout.targets.len(), 35);
-    assert_eq!(layout.targets.capacity(), 35);
+    let closed = v.layout(content(900, 600), (9, 18));
+    assert_eq!(closed.targets.capacity(), closed.targets.len());
 
     for (setting, height, upward) in [("theme", 600, false), ("ui-font-family", 186, true)] {
         focus(&mut v, setting);
@@ -580,7 +619,7 @@ fn last_dropdown_item_can_be_clicked_in_both_directions() {
         } else {
             assert_eq!(dropdown.y, row.y + row.h);
             assert_eq!(items.len(), 10);
-            assert_eq!(layout.targets.len(), 46);
+            assert_eq!(layout.targets.len(), closed.targets.len() + items.len() + 1);
         }
 
         let &(last, rect) = items.last().unwrap();
@@ -606,7 +645,12 @@ fn arrow_buttons_share_keyboard_steps_and_leave_read_only_rows_alone() {
         background_opacity: 0.30,
         ..Config::default()
     };
-    for name in ["cursor-style", "font-size", "background-opacity"] {
+    for name in [
+        "cursor-style",
+        "font-size",
+        "background-opacity",
+        "copy-on-select",
+    ] {
         let i = idx(name);
         let mut v = view();
         focus(&mut v, name);
@@ -644,6 +688,37 @@ fn arrow_buttons_share_keyboard_steps_and_leave_read_only_rows_alone() {
         }
         assert_eq!(v.key(&key(KeyCode::ArrowLeft), &cfg), None);
         assert_eq!(v.key(&key(KeyCode::ArrowRight), &cfg), None);
+    }
+}
+
+#[test]
+fn both_toggle_arrows_flip_either_value_and_the_center_still_toggles() {
+    let mut v = view();
+    focus(&mut v, "copy-on-select");
+    let i = v.focus;
+    for cw in [8, 10, 12, 16] {
+        let l = v.layout(content(32 * cw, 60 * cw), (cw, cw * 2));
+        let (_, r) = l.rows[0];
+        let parts = v.row_parts(i, r, cw);
+        let (left, right) = parts.arrows.unwrap();
+        assert!(left.w >= cw && right.w >= cw && parts.value.w >= 5 * cw);
+        for (rect, hit, code) in [
+            (left, SettingsHit::Dec(i), KeyCode::ArrowLeft),
+            (parts.value, SettingsHit::Row(i), KeyCode::Space),
+            (right, SettingsHit::Inc(i), KeyCode::ArrowRight),
+        ] {
+            let actual = SettingsView::hit(&l, rect.x + rect.w / 2, rect.y + rect.h / 2);
+            assert_eq!(actual, Some(hit));
+            for current in [true, false] {
+                let cfg = Config {
+                    copy_on_select: current,
+                    ..Config::default()
+                };
+                let expected = set("copy-on-select", if current { "false" } else { "true" });
+                assert_eq!(v.click(&hit, &cfg), expected);
+                assert_eq!(v.key(&key(code), &cfg), expected);
+            }
+        }
     }
 }
 

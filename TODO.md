@@ -28,11 +28,13 @@ Catatan verifikasi Fase 2 — Uji Windows dengan lima tab lulus pada lebar 1.000
 
 ## Fase 3 — Tata letak dan kontrol Settings
 
-- [ ] Sembunyikan sidebar utama saat tab Settings aktif. Pulihkan kondisi sidebar sebelumnya ketika pengguna kembali ke tab terminal.
-- [ ] Perlebar navigasi samping di dalam Settings agar label kategori terbaca. Pastikan area konten tetap dapat digunakan pada jendela sempit.
-- [ ] Tambahkan jarak antara indikator pilihan dan isi item yang dipilih. Pertahankan perataan label saat pilihan berubah.
-- [ ] Tambahkan tombol panah kiri dan kanan pada kontrol **On/Off**. Kedua tombol mengubah nilai dan tetap mendukung navigasi keyboard.
-- [ ] Uji perpindahan tab, kategori, dan nilai On/Off dengan tetikus serta keyboard pada beberapa skala layar.
+- [x] Sembunyikan sidebar utama saat tab Settings aktif. Pulihkan kondisi sidebar sebelumnya ketika pengguna kembali ke tab terminal.
+- [x] Perlebar navigasi samping di dalam Settings agar label kategori terbaca. Pastikan area konten tetap dapat digunakan pada jendela sempit.
+- [x] Tambahkan jarak antara indikator pilihan dan isi item yang dipilih. Pertahankan perataan label saat pilihan berubah.
+- [x] Tambahkan tombol panah kiri dan kanan pada kontrol **On/Off**. Kedua tombol mengubah nilai dan tetap mendukung navigasi keyboard.
+- [x] Uji perpindahan tab, kategori, dan nilai On/Off dengan tetikus serta keyboard pada beberapa skala layar.
+
+Catatan verifikasi Fase 3 — Seluruh 210 tes dalam rangkaian `Settings` lulus saat kelima biner tes dijalankan berurutan. Tes tata letak dan interaksi mencakup skala 100%, 125%, 150%, dan 200%. Uji Windows pada skala 100% dengan lebar 1.000 dan 476 piksel memeriksa navigasi, perubahan nilai melalui tetikus dan keyboard, serta pemulihan sidebar.
 
 ## Fase 4 — Pengaturan dan dialog Paste Warning
 

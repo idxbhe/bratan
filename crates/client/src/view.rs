@@ -300,7 +300,6 @@ pub struct WindowView {
     first_tab: usize,
     /// Preserve manual scrolling across snapshots that only change pane metadata.
     last_tab_layout: Option<(Option<TabId>, usize, usize)>,
-    sidebar_visible: bool,
     sidebar_cols: u16,
     hover: Hover,
     /// We asked for a new workspace and will attach it when it shows up.
@@ -352,8 +351,7 @@ impl WindowView {
             tab_drag: None,
             first_tab: 0,
             last_tab_layout: None,
-            sidebar_visible: false,
-            sidebar_cols: 24,
+            sidebar_cols: geom.sidebar_cols.unwrap_or(24),
             hover: Hover::default(),
             awaiting_new_ws: false,
             known_ws: HashSet::new(),
@@ -419,15 +417,14 @@ impl WindowView {
     pub fn open_settings(&mut self, s: SettingsView) {
         self.menu = None;
         self.settings = Some(s);
-        self.settings_active = true;
-        self.sync_tab_scroll();
-        self.rehover();
+        self.show_settings();
     }
 
     /// Select the settings tab again (it opens one when there is none).
     pub fn show_settings(&mut self) {
         if self.settings.is_some() {
             self.settings_active = true;
+            self.hover = Hover::default();
             self.sync_tab_scroll();
             self.rehover();
         }
@@ -444,12 +441,10 @@ impl WindowView {
     pub fn close_settings(&mut self) {
         self.settings_index = None;
         self.settings = None;
-        self.settings_active = false;
-        self.sync_tab_scroll();
-        self.rehover();
+        self.hide_settings();
     }
 
-    /// The settings page fills the content area, like a tab of its own (the sidebar stays where it is).
+    /// Settings uses the entire width below the tab bar.
     pub fn settings_layout(&self) -> Option<SettingsLayout> {
         self.settings().map(|s| {
             s.layout(
@@ -910,7 +905,6 @@ impl WindowView {
 
     /// Dock the sidebar (or hide it); panes are resized to the space left.
     pub fn set_sidebar(&mut self, visible: bool, cols: u16) -> Vec<ClientMsg> {
-        self.sidebar_visible = visible;
         self.sidebar_cols = cols;
         self.geom.sidebar_cols = visible.then_some(cols);
         self.hover = Hover::default();
@@ -918,7 +912,11 @@ impl WindowView {
     }
 
     pub fn sidebar_visible(&self) -> bool {
-        self.sidebar_visible
+        self.regions().sidebar.is_some()
+    }
+
+    fn can_reveal_sidebar(&self) -> bool {
+        !self.settings_active && self.geom.sidebar_cols.is_none()
     }
 
     fn sidebar_px(&self) -> i32 {
@@ -928,7 +926,7 @@ impl WindowView {
 
     /// The hover-revealed sidebar: drawn over the panes, never resizing them.
     pub fn floating_sidebar(&self) -> Option<Rect> {
-        (!self.sidebar_visible && self.hover.revealed).then(|| Rect {
+        (self.can_reveal_sidebar() && self.hover.revealed).then(|| Rect {
             x: 0,
             y: 0,
             w: self.sidebar_px(),
@@ -942,7 +940,7 @@ impl WindowView {
     }
 
     pub fn pointer_moved(&mut self, x: i32, _y: i32, now: Instant) {
-        if self.sidebar_visible {
+        if !self.can_reveal_sidebar() {
             return;
         }
         if x < HOVER_STRIP {
@@ -1404,11 +1402,25 @@ impl WindowView {
     }
 
     pub fn regions(&self) -> Regions {
+        self.regions_for(if self.settings_active {
+            None
+        } else {
+            self.geom.sidebar_cols
+        })
+    }
+
+    // Background snapshots and resizes must use the grid the terminal will have
+    // when selected again, even while Settings covers the workspace sidebar.
+    fn terminal_content(&self) -> Rect {
+        self.regions_for(self.geom.sidebar_cols).content
+    }
+
+    fn regions_for(&self, sidebar_cols: Option<u16>) -> Regions {
         let g = &self.geom;
         chrome::regions(
             g.client,
             (g.cell.0 as i32, g.cell.1 as i32),
-            g.sidebar_cols,
+            sidebar_cols,
             g.bar_h,
         )
     }
@@ -1523,7 +1535,7 @@ impl WindowView {
     }
 
     fn pane_rects(&self, tab: &Tab) -> Vec<(PaneId, Rect)> {
-        let content = self.regions().content;
+        let content = self.terminal_content();
         match tab.zoomed.filter(|z| tab.root.contains(*z)) {
             Some(z) => vec![(z, content)],
             None => tab.root.layout(content, 1, self.min_px(tab)),
@@ -1533,7 +1545,7 @@ impl WindowView {
     pub fn dividers(&self) -> Vec<Divider> {
         match self.active_tab() {
             Some(t) if t.zoomed.is_none() => {
-                t.root.dividers(self.regions().content, 1, self.min_px(t))
+                t.root.dividers(self.terminal_content(), 1, self.min_px(t))
             }
             _ => Vec::new(),
         }
@@ -1549,7 +1561,7 @@ impl WindowView {
     fn relayout(&mut self) -> Vec<ClientMsg> {
         self.sync_tab_scroll();
         self.rehover();
-        let content = self.regions().content;
+        let content = self.terminal_content();
         if content.w <= 0 || content.h <= 0 {
             return Vec::new(); // minimized: leave every shell at its size
         }
@@ -1673,7 +1685,7 @@ impl WindowView {
     /// Estimated cells and cell size of a new full-content pane of `profile`.
     fn est_size(&self, profile: &str) -> ((u16, u16), (u32, u32)) {
         let l = self.profile_look(profile);
-        (Self::cells_for(self.regions().content, &l), l.cell)
+        (Self::cells_for(self.terminal_content(), &l), l.cell)
     }
 
     /// Split this tab's focused pane. Menus split along the longer side unless a direction is given.
@@ -1686,7 +1698,7 @@ impl WindowView {
             .pane_rects(t)
             .into_iter()
             .find(|(id, _)| *id == t.focused)
-            .map_or_else(|| self.regions().content, |(_, rect)| rect);
+            .map_or_else(|| self.terminal_content(), |(_, rect)| rect);
         let dir = dir.unwrap_or(if r.w >= r.h { Dir::Right } else { Dir::Down });
         let (axis, new_first) = match dir {
             Dir::Right => (Axis::Horizontal, false),
@@ -1764,7 +1776,7 @@ impl WindowView {
             };
         }
         if a == Action::ToggleSidebar {
-            let visible = !self.sidebar_visible;
+            let visible = self.geom.sidebar_cols.is_none();
             return Out::msgs(self.set_sidebar(visible, self.sidebar_cols));
         }
         let Some(ws) = self.workspace else {

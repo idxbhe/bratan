@@ -1472,8 +1472,7 @@ impl App {
                 return;
             }
         }
-        // A press while the settings page is open: its parts act; its own tab or the gear closes it;
-        // another tab closes the page and still takes the press; anywhere else the press goes no further.
+        // Settings owns the content area. Only switching to a terminal restores the workspace sidebar.
         if msg == WM_LBUTTONDOWN && self.view.settings().is_some() {
             self.dirty = true;
             match hit {
@@ -1493,19 +1492,13 @@ impl App {
                 }
                 Hit::SettingsTabClose => return self.close_settings(),
                 // A tab like any other: clicking the selected tab or the gear changes nothing.
-                Hit::SettingsTab => {}
+                Hit::SettingsTab | Hit::TabClose(_) => {}
                 Hit::Gear => {
                     self.view.press(hit);
                     return;
                 }
                 // Another tab takes the window; the settings tab stays open, waiting to be picked again.
-                Hit::Tab(_)
-                | Hit::TabClose(_)
-                | Hit::NewTab
-                | Hit::Workspace(_)
-                | Hit::NewWorkspace
-                | Hit::SidebarTab(_)
-                | Hit::Agent(_) => self.view.hide_settings(),
+                Hit::Tab(_) | Hit::NewTab => self.view.hide_settings(),
                 _ => return,
             }
         }
@@ -3466,6 +3459,7 @@ impl App {
         };
         let settings_layout = self.view.settings_layout();
         if let (Some(s), Some(l)) = (self.view.settings(), &settings_layout) {
+            use crate::settings::{INDICATOR_WIDTH, label_rect};
             use bratan_config::edit::Origin;
             use bratan_config::settings::{Kind, ListSource, all};
             let (cw, panel) = (m.w as i32, l.panel);
@@ -3493,19 +3487,32 @@ impl App {
                     painter.rect(rect, col.bar_fg, alpha);
                 }
             };
+            let indicator = |painter: &mut Painter, r: Rect| {
+                if r.w >= INDICATOR_WIDTH {
+                    painter.rect(
+                        Rect {
+                            w: INDICATOR_WIDTH,
+                            ..r
+                        },
+                        accent,
+                        1.0,
+                    );
+                }
+            };
             for &(pg, r) in &l.pages {
                 let on = pg == s.page;
                 settings_hover(&mut p, r, SettingsHit::Page(pg));
-                if on && r.w >= 2 {
-                    p.rect(Rect { w: 2, ..r }, accent, 1.0);
+                if on {
+                    indicator(&mut p, r);
                 }
+                let label = label_rect(r, cw);
                 p.text(
                     &self.gpu,
                     &mut self.atlas,
                     self.fonts.get(0),
-                    r.x + pad_x,
+                    label.x,
                     mid(r),
-                    &truncate_cells(pg.label(), ((r.w - pad_x) / cw).max(0) as usize),
+                    &truncate_cells(pg.label(), (label.w / cw) as usize),
                     if on { col.bar_fg } else { col.bar_fg_dim },
                     1.0,
                 );
@@ -3515,8 +3522,8 @@ impl App {
                 let row = &s.rows()[i];
                 let ro = s.read_only(i);
                 settings_hover(&mut p, r, SettingsHit::Row(i));
-                if i == s.focus && r.w >= 2 {
-                    p.rect(Rect { w: 2, ..r }, accent, 1.0);
+                if i == s.focus {
+                    indicator(&mut p, r);
                 }
                 let ty = mid(r);
                 let parts = s.row_parts(i, r, cw);
