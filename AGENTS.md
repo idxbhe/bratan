@@ -11,6 +11,10 @@ Follow these six rules when working with Codex CLI on free.pirten.com, from assi
 5. **Protect keys, credentials and private code.** Keep real API keys, tokens, PEM private keys, sensitive personal information, code from private company repositories and confidential company or client materials out of prompts, terminal output, logs, unit tests and handoff files. Use the [isolation scripts](https://free.pirten.com/isolation?lang=en) to share only the current project directory.
 6. **Hand off early and withdraw sessions carefully.** At about 78–80 turns or 180K–200K tokens of context, follow the steps below to write `HANDOFF.md` and remind the user to open a new session before the 100-call limit. Withdrawing a passed or pending session on the quality page counts as a failure and lowers the pass rate.
 
+## CPU usage
+
+Limit compilation, linking, Clippy, parallel tests and similar CPU-intensive work to at most 50% of the machine's physical cores in total. Count physical cores before starting and round half down. Set `CARGO_BUILD_JOBS` and the equivalent worker limits for other tools, including nested builds. Use CPU affinity when a tool creates additional workers. Run jobs sequentially when they would exceed the shared limit.
+
 ## Automatic commits
 
 Create a local Git commit without asking when a coherent change is complete, the relevant checks pass, and the diff is ready for review. Use a concise message describing the outcome. Commit each independent milestone when it is ready.
