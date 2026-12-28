@@ -1,24 +1,24 @@
 [package]
-name = "wraith-client"
+name = "bratan-client"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "wraith"
+name = "bratan"
 path = "src/main.rs"
 
 [lib]
-name = "wraith_client"
+name = "bratan_client"
 path = "src/lib.rs"
 
 [dependencies]
-wraith-proto.workspace = true
-wraith-config.workspace = true
-wraith-server.workspace = true
+bratan-proto.workspace = true
+bratan-config.workspace = true
+bratan-server.workspace = true
 png = "0.18"
 crossbeam-channel.workspace = true
-wraith-ipc.workspace = true
+bratan-ipc.workspace = true
 unicode-width = "0.2"
 notify = "8"
 tracing.workspace = true
@@ -27,6 +27,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [build-dependencies]
 embed-resource = "3"
+resvg = { version = "0.45", default-features = false }
 
 [dependencies.windows]
 version = "0.62"

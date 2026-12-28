@@ -1,22 +1,27 @@
 [package]
-name = "wraith-cli"
+name = "bratan-cli"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
+default-run = "bratan-cli"
+
+[[bin]]
+name = "bratan-cli"
+path = "src/main.rs"
 
 [[bin]]
 name = "wr"
-path = "src/main.rs"
+path = "src/bin/wr.rs"
 
 [dependencies]
-wraith-proto.workspace = true
-wraith-ipc.workspace = true
-wraith-config.workspace = true
+bratan-proto.workspace = true
+bratan-ipc.workspace = true
+bratan-config.workspace = true
 serde_json = { version = "1", features = ["preserve_order"] }
 
 [build-dependencies]
 embed-resource = "3"
 
 [dev-dependencies]
-wraith-server.workspace = true
+bratan-server.workspace = true
 crossbeam-channel.workspace = true

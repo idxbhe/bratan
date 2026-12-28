@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use notify::{RecursiveMode, Watcher};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
-use wraith_config::{Action, Config, Diagnostic};
-use wraith_server::profile::Profile;
+use bratan_config::{Action, Config, Diagnostic};
+use bratan_server::profile::Profile;
 
 use crate::app::{App, KeybindMatcher, themes_dir};
 
@@ -24,7 +24,11 @@ pub struct Toasts {
 
 impl Toasts {
     pub fn allow(&mut self, kind: &'static str, now: Instant) -> bool {
-        if self.last.get(kind).is_some_and(|t| now.duration_since(*t) < TOAST_THROTTLE) {
+        if self
+            .last
+            .get(kind)
+            .is_some_and(|t| now.duration_since(*t) < TOAST_THROTTLE)
+        {
             return false;
         }
         self.last.insert(kind, now);
@@ -35,7 +39,12 @@ impl Toasts {
 /// `config: file:line: message` for the first diagnostic, plus how many more there are.
 pub fn format_diagnostics(d: &[Diagnostic]) -> Option<String> {
     let first = d.first()?;
-    let mut s = format!("config: {}:{}: {}", first.file.display(), first.line, first.message);
+    let mut s = format!(
+        "config: {}:{}: {}",
+        first.file.display(),
+        first.line,
+        first.message
+    );
     if d.len() > 1 {
         s.push_str(&format!(" (and {} more)", d.len() - 1));
     }
@@ -44,7 +53,7 @@ pub fn format_diagnostics(d: &[Diagnostic]) -> Option<String> {
 
 /// Load `path`; bad lines keep their defaults and come back as one toast line.
 pub fn reload_file(path: &Path, themes: &Path) -> (Config, Option<String>) {
-    let (c, d) = wraith_config::load(path, themes);
+    let (c, d) = bratan_config::load(path, themes);
     log_and_format(c, &d)
 }
 
@@ -77,8 +86,14 @@ pub(crate) fn start(app: &mut App, path: &Path, diags: Vec<Diagnostic>) {
     // shortcut: watches only the main config file, not `config-file` includes; add include paths when needed.
     let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         let Ok(ev) = res else { return };
-        if ev.paths.iter().any(|p| p.file_name().map(|n| n.to_os_string()) == name) {
-            *changed.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Instant::now());
+        if ev
+            .paths
+            .iter()
+            .any(|p| p.file_name().map(|n| n.to_os_string()) == name)
+        {
+            *changed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Instant::now());
             unsafe {
                 let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_APP, WPARAM(0), LPARAM(0));
             }
@@ -138,7 +153,10 @@ pub struct Echo {
 
 impl Echo {
     pub fn key(&mut self, t: Instant) {
-        *self = Echo { key: Some(t), frame: false };
+        *self = Echo {
+            key: Some(t),
+            frame: false,
+        };
     }
 
     pub fn frame(&mut self) {
@@ -168,7 +186,11 @@ pub(crate) fn render_start(app: &mut App) {
 
 pub(crate) fn poll(app: &mut App) {
     let due = {
-        let mut c = app.rs.changed_at.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut c = app
+            .rs
+            .changed_at
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         match *c {
             Some(t) if t.elapsed() >= DEBOUNCE => c.take().is_some(),
             _ => false,
@@ -186,7 +208,12 @@ pub(crate) fn poll(app: &mut App) {
 
 /// Wake-up budget for pending debounce/toast timers, if any.
 pub(crate) fn next_deadline(app: &App) -> Option<Instant> {
-    let changed = app.rs.changed_at.lock().map(|c| c.map(|t| t + DEBOUNCE)).unwrap_or(None);
+    let changed = app
+        .rs
+        .changed_at
+        .lock()
+        .map(|c| c.map(|t| t + DEBOUNCE))
+        .unwrap_or(None);
     [changed, app.rs.toast_until].into_iter().flatten().min()
 }
 
@@ -200,10 +227,19 @@ pub(crate) fn presented(app: &mut App) {
         return;
     }
     let latency = echo.map(|d| d.as_secs_f32() * 1000.0);
-    let frame = app.rs.render_start.map_or(0.0, |t| now.duration_since(t).as_secs_f32() * 1000.0);
+    let frame = app
+        .rs
+        .render_start
+        .map_or(0.0, |t| now.duration_since(t).as_secs_f32() * 1000.0);
     let text = match latency {
-        Some(l) => format!(" key→echo {l:.1} ms · frame {frame:.1} ms · atlas {:.0}% ", app.atlas.fill_ratio() * 100.0),
-        None => format!(" frame {frame:.1} ms · atlas {:.0}% ", app.atlas.fill_ratio() * 100.0),
+        Some(l) => format!(
+            " key→echo {l:.1} ms · frame {frame:.1} ms · atlas {:.0}% ",
+            app.atlas.fill_ratio() * 100.0
+        ),
+        None => format!(
+            " frame {frame:.1} ms · atlas {:.0}% ",
+            app.atlas.fill_ratio() * 100.0
+        ),
     };
     app.stats = Some(text);
 }
@@ -212,24 +248,32 @@ pub(crate) fn path(app: &App) -> &Path {
     &app.rs.path
 }
 
-/// Per settings row: where its value comes from, and the diagnostic on its line in this file.
+/// Match each setting to the diagnostic on its winning line, including nested files.
 pub fn row_states(path: &Path, diags: &[Diagnostic]) -> Vec<crate::settings::RowState> {
-    use wraith_config::settings::all;
+    use bratan_config::settings::all;
     let keys: Vec<_> = all().iter().map(|s| (s.key, s.which)).collect();
-    wraith_config::edit::origins(path, &keys)
+    bratan_config::edit::origins(path, &keys)
         .into_iter()
         .map(|origin| {
-            let warning = match origin {
-                wraith_config::edit::Origin::Here { line } => diags.iter().find(|d| d.file == path && d.line == line).map(|d| d.message.clone()),
-                _ => None,
+            use bratan_config::edit::Origin;
+            let source = match &origin {
+                Origin::Here { line } => Some((path, *line)),
+                Origin::Included { file, line } => Some((file.as_path(), *line)),
+                Origin::Default => None,
             };
+            let warning = source.and_then(|(file, line)| {
+                diags
+                    .iter()
+                    .find(|d| d.file == file && d.line == line)
+                    .map(|d| d.message.clone())
+            });
             crate::settings::RowState { origin, warning }
         })
         .collect()
 }
 
 pub(crate) fn reload(app: &mut App) {
-    match wraith_config::load_checked(&app.rs.path, &themes_dir()) {
+    match bratan_config::load_checked(&app.rs.path, &themes_dir()) {
         Ok((new, d)) => {
             let (new, msg) = log_and_format(new, &d);
             apply_config(app, new);
@@ -245,24 +289,60 @@ pub(crate) fn reload(app: &mut App) {
 /// Apply a freshly loaded config to the running app.
 pub(crate) fn apply_config(app: &mut App, new: Config) {
     let old = std::mem::replace(&mut app.config, new);
+    app.view.set_tooltips(app.config.tooltips);
+    if app.config.animations != old.animations {
+        app.refresh_animations();
+    }
     if app.config.keybinds != old.keybinds {
         app.matcher = KeybindMatcher::new(&app.config.keybinds);
     }
-    let schemes = |a: &App| (a.spawn_ctx.profiles.iter().map(|p| (p.name.clone(), p.scheme.clone())).collect::<Vec<_>>(), a.spawn_ctx.schemes.clone());
+    let schemes = |a: &App| {
+        (
+            a.spawn_ctx
+                .profiles
+                .iter()
+                .map(|p| (p.name.clone(), p.scheme.clone()))
+                .collect::<Vec<_>>(),
+            a.spawn_ctx.schemes.clone(),
+        )
+    };
     let old_schemes = schemes(app);
     let old_profiles = app.spawn_ctx.profiles.clone();
     // Rebuilt first: resend_colors reads each pane's colours from it.
     app.rebuild_spawn_ctx();
-    if (app.config.foreground, app.config.background, app.config.palette) != (old.foreground, old.background, old.palette) || schemes(app) != old_schemes {
+    if (
+        app.config.foreground,
+        app.config.background,
+        app.config.palette,
+    ) != (old.foreground, old.background, old.palette)
+        || schemes(app) != old_schemes
+    {
         app.resend_colors();
     }
     // shortcut: `command` changes apply on the next app start, not on pane restart (pane keeps its options).
     if fonts_changed(&old, &app.config, &old_profiles, &app.spawn_ctx.profiles) {
         app.rebuild_fonts();
-    } else if opacity_changed(&old, &app.config, &old_profiles, &app.spawn_ctx.profiles) {
-        app.rebuild_looks();
+    } else {
+        if opacity_changed(&old, &app.config, &old_profiles, &app.spawn_ctx.profiles) {
+            app.rebuild_looks();
+        }
+        if app.config.tab_width != old.tab_width {
+            app.refresh_geometry();
+        }
     }
     app.sync_swapchain(crate::app::needs_transparency(&old, &old_profiles));
+    if app.config.background_blur != old.background_blur && app.sc.is_composition() {
+        crate::window::set_blur(app.win.hwnd(), app.config.background_blur);
+    }
+    if app.config.server_exit_on_last_window != old.server_exit_on_last_window
+        && app.quick.is_none()
+    {
+        let _ = app
+            .link
+            .send(bratan_proto::wire::ClientMsg::ExitOnLastWindow(
+                app.config.server_exit_on_last_window,
+            ));
+    }
     if let Some((visible, cols)) = sidebar_change(&old, &app.config) {
         let msgs = app.view.set_sidebar(visible, cols);
         app.send_all(msgs);
@@ -274,21 +354,34 @@ pub(crate) fn apply_config(app: &mut App, new: Config) {
 /// The sidebar to show after a reload, when `sidebar-visible` or `sidebar-width` changed. Unchanged
 /// keys give `None`, so an unrelated reload keeps a sidebar the user toggled with its key.
 pub fn sidebar_change(old: &Config, new: &Config) -> Option<(bool, u16)> {
-    ((old.sidebar_visible, old.sidebar_width) != (new.sidebar_visible, new.sidebar_width)).then_some((new.sidebar_visible, new.sidebar_width))
+    ((old.sidebar_visible, old.sidebar_width) != (new.sidebar_visible, new.sidebar_width))
+        .then_some((new.sidebar_visible, new.sidebar_width))
 }
 
 /// Whether only the looks need rebuilding (no new fonts): the global or any profile's opacity changed.
 pub fn opacity_changed(old: &Config, new: &Config, old_p: &[Profile], new_p: &[Profile]) -> bool {
-    let opacities = |c: &Config, ps: &[Profile]| (c.background_opacity, ps.iter().map(|p| p.opacity).collect::<Vec<_>>());
+    let opacities = |c: &Config, ps: &[Profile]| {
+        (
+            c.background_opacity,
+            ps.iter().map(|p| p.opacity).collect::<Vec<_>>(),
+        )
+    };
     opacities(old, old_p) != opacities(new, new_p)
 }
 
 /// Whether a reload needs a new font table and atlas: the window font, padding, or any profile's
 /// font, size or padding changed (spec §3.5).
 pub fn fonts_changed(old: &Config, new: &Config, old_p: &[Profile], new_p: &[Profile]) -> bool {
-    let profiles = |ps: &[Profile]| ps.iter().map(|p| (p.name.clone(), p.font.clone(), p.font_size, p.padding)).collect::<Vec<_>>();
+    let profiles = |ps: &[Profile]| {
+        ps.iter()
+            .map(|p| (p.name.clone(), p.font.clone(), p.font_size, p.padding))
+            .collect::<Vec<_>>()
+    };
     (&new.font_family, &new.font_feature) != (&old.font_family, &old.font_feature)
         || new.font_size != old.font_size
-        || (new.window_padding_x, new.window_padding_y) != (old.window_padding_x, old.window_padding_y)
+        || new.ui_font_family != old.ui_font_family
+        || new.ui_font_size != old.ui_font_size
+        || (new.window_padding_x, new.window_padding_y)
+            != (old.window_padding_x, old.window_padding_y)
         || profiles(old_p) != profiles(new_p)
 }

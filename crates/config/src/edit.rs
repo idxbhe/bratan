@@ -4,7 +4,7 @@ use std::io::{Error, ErrorKind, Result};
 use std::path::{Path, PathBuf};
 
 /// The first line of a config file that Settings creates.
-pub const HEADER: &str = "# Wraith config — edited by hand and by Settings (ctrl+comma)";
+pub const HEADER: &str = "# Bratan config — edited by hand and by Settings (ctrl+comma)";
 
 /// Which line of a repeated key wins: list keys (`font-family`) take the first, the rest the last.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,7 +45,9 @@ pub fn set(src: &str, key: &str, value: &str, which: Which) -> String {
         Which::First => matches.next(),
         Which::Last => matches.next_back(),
     };
-    let Some(i) = hit else { return append(src, key, value) };
+    let Some(i) = hit else {
+        return append(src, key, value);
+    };
     let old = lines[i];
     let ending = &old[old.trim_end_matches(['\r', '\n']).len()..];
     let line = format!("{key} = {value}{ending}");
@@ -92,7 +94,10 @@ pub fn origins(path: &Path, keys: &[(&str, Which)]) -> Vec<Origin> {
             match e {
                 None => Origin::Default,
                 Some(e) if crate::canon(&e.file) == me => Origin::Here { line: e.line },
-                Some(e) => Origin::Included { file: e.file.clone(), line: e.line },
+                Some(e) => Origin::Included {
+                    file: e.file.clone(),
+                    line: e.line,
+                },
             }
         })
         .collect()
@@ -108,10 +113,21 @@ enum Encoding {
 fn decode(bytes: &[u8]) -> Result<(String, Encoding)> {
     let utf16 = |be: bool| {
         if !bytes.len().is_multiple_of(2) {
-            return Err(Error::new(ErrorKind::InvalidData, "the UTF-16 config file has a stray byte at the end"));
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "the UTF-16 config file has a stray byte at the end",
+            ));
         }
-        let units = bytes[2..].as_chunks::<2>().0.iter().map(|&c| if be { u16::from_be_bytes(c) } else { u16::from_le_bytes(c) });
-        char::decode_utf16(units).collect::<std::result::Result<String, _>>().map_err(|e| Error::new(ErrorKind::InvalidData, e))
+        let units = bytes[2..].as_chunks::<2>().0.iter().map(|&c| {
+            if be {
+                u16::from_be_bytes(c)
+            } else {
+                u16::from_le_bytes(c)
+            }
+        });
+        char::decode_utf16(units)
+            .collect::<std::result::Result<String, _>>()
+            .map_err(|e| Error::new(ErrorKind::InvalidData, e))
     };
     match bytes {
         [0xFF, 0xFE, ..] => Ok((utf16(false)?, Encoding::Utf16Le)),
@@ -142,14 +158,23 @@ pub fn write(path: &Path, edit: impl FnOnce(&str) -> String) -> Result<()> {
     let path = resolved.as_deref().unwrap_or(path);
     // A rename replaces a read-only file on NTFS, so check first.
     if std::fs::metadata(path).is_ok_and(|m| m.permissions().readonly()) {
-        return Err(Error::new(ErrorKind::PermissionDenied, "the config file is read-only"));
+        return Err(Error::new(
+            ErrorKind::PermissionDenied,
+            "the config file is read-only",
+        ));
     }
     let (src, enc) = read_enc(path)?;
     let text = edit(&src);
     let bytes: Vec<u8> = match enc {
         Encoding::Utf8 => text.into_bytes(),
-        Encoding::Utf16Le => [0xFF, 0xFE].into_iter().chain(text.encode_utf16().flat_map(u16::to_le_bytes)).collect(),
-        Encoding::Utf16Be => [0xFE, 0xFF].into_iter().chain(text.encode_utf16().flat_map(u16::to_be_bytes)).collect(),
+        Encoding::Utf16Le => [0xFF, 0xFE]
+            .into_iter()
+            .chain(text.encode_utf16().flat_map(u16::to_le_bytes))
+            .collect(),
+        Encoding::Utf16Be => [0xFE, 0xFF]
+            .into_iter()
+            .chain(text.encode_utf16().flat_map(u16::to_be_bytes))
+            .collect(),
     };
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir)?;

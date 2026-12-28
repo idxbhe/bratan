@@ -1,6 +1,92 @@
-//! `wraith_proto` input → libghostty-vt key/mouse types.
+//! `bratan_proto` input → libghostty-vt key/mouse types.
 use libghostty_vt::key::{self, Key};
-use wraith_proto::{KeyAction, KeyCode, KeyEvent, Mods};
+use bratan_proto::{KeyAction, KeyCode, KeyEvent, Mods};
+
+/// libghostty does not expose ConPTY's DEC private mode 9001. Track it
+/// across output chunks, separately from the active screen's Kitty flags.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct InputMode {
+    records: bool,
+    modify_other_keys_2: bool,
+}
+
+impl vte::Perform for InputMode {
+    fn csi_dispatch(
+        &mut self,
+        params: &vte::Params,
+        intermediates: &[u8],
+        ignore: bool,
+        action: char,
+    ) {
+        if ignore {
+            return;
+        }
+        if intermediates == b"?"
+            && matches!(action, 'h' | 'l')
+            && params.iter().any(|p| p == [9001])
+        {
+            self.records = action == 'h';
+        }
+        if intermediates == b">" && action == 'm' {
+            let mut args = params.iter();
+            match args.next() {
+                Some([4]) => self.modify_other_keys_2 = args.next() == Some(&[2][..]),
+                Some([0]) | None => self.modify_other_keys_2 = false,
+                _ => {}
+            }
+        }
+    }
+
+    fn esc_dispatch(&mut self, intermediates: &[u8], ignore: bool, byte: u8) {
+        // RIS resets application modes, but the ConPTY transport survives.
+        if !ignore && intermediates.is_empty() && byte == b'c' {
+            self.modify_other_keys_2 = false;
+        }
+    }
+}
+
+impl InputMode {
+    /// None delegates to libghostty, including Kitty and synthetic events.
+    pub fn encode(&self, term: &libghostty_vt::Terminal<'_, '_>, e: &KeyEvent) -> Option<Vec<u8>> {
+        use std::io::Write;
+        if e.composing || !term.kitty_keyboard_flags().ok()?.is_empty() {
+            return None;
+        }
+        if !self.records {
+            // Older conhost drops xterm's modified Enter. Preserve Enter
+            // unless the application explicitly requested modifyOtherKeys 2.
+            return (matches!(e.code, KeyCode::Enter | KeyCode::NumpadEnter)
+                && e.mods.0 & !(Mods::CAPS | Mods::NUM) == Mods::SHIFT
+                && e.action != KeyAction::Release
+                && !self.modify_other_keys_2)
+                .then(|| vec![b'\r']);
+        }
+        let r = e.win32.as_ref()?;
+        let down = u8::from(e.action != KeyAction::Release);
+        let mut bytes = Vec::with_capacity(32);
+        // ConPTY expects one KEY_EVENT_RECORD per UTF-16 unit, including
+        // a zero unit for non-text keys such as arrows and modifiers.
+        let units = if r.units.is_empty() {
+            &[0][..]
+        } else {
+            &r.units
+        };
+        for unit in units {
+            write!(
+                bytes,
+                "\x1b[{};{};{};{};{};{}_",
+                r.vk,
+                r.scan,
+                unit,
+                down,
+                r.control_state,
+                r.repeat_count.max(1)
+            )
+            .unwrap();
+        }
+        Some(bytes)
+    }
+}
 
 /// Fill `ev` (a reusable libghostty event) from `e`.
 pub fn to_ghostty_key(e: &KeyEvent, ev: &mut key::Event<'_>) {
@@ -15,7 +101,11 @@ pub fn to_ghostty_key(e: &KeyEvent, ev: &mut key::Event<'_>) {
         // Always set: `ev` is reused, and '\0' means none.
         .set_unshifted_codepoint(e.unshifted.unwrap_or('\0'))
         // Control characters must not be passed as text; the encoder derives them from key + mods.
-        .set_utf8(e.text.as_deref().filter(|t| !t.chars().any(char::is_control)));
+        .set_utf8(
+            e.text
+                .as_deref()
+                .filter(|t| !t.chars().any(char::is_control)),
+        );
 }
 
 pub fn mods(m: Mods) -> key::Mods {
@@ -154,4 +244,42 @@ pub fn code(c: KeyCode) -> Key {
         K::ContextMenu => Key::ContextMenu,
         K::Unidentified => Key::Unidentified,
     }
+}
+
+#[test]
+fn negotiated_keyboard_mode() {
+    let mut t = libghostty_vt::Terminal::new(80, 24).unwrap();
+    let mut mode = InputMode::default();
+    let mut parser: vte::Parser = Default::default();
+    let mut e = KeyEvent {
+        code: KeyCode::Enter,
+        mods: Mods(Mods::SHIFT),
+        text: None,
+        action: KeyAction::Press,
+        composing: false,
+        unshifted: None,
+        win32: Some(bratan_proto::Win32Key {
+            vk: 13,
+            scan: 28,
+            control_state: 16,
+            repeat_count: 1,
+            units: vec![13],
+        }),
+    };
+    assert_eq!(mode.encode(&t, &e).unwrap(), b"\r");
+    parser.advance(&mut mode, b"\x1b[>4;2m");
+    assert_eq!(mode.encode(&t, &e), None);
+    parser.advance(&mut mode, b"\x1b[?25;90");
+    parser.advance(&mut mode, b"01h");
+    assert_eq!(mode.encode(&t, &e).unwrap(), b"\x1b[13;28;13;1;16;1_");
+    t.vt_write(b"\x1b[>1u");
+    assert_eq!(mode.encode(&t, &e), None);
+    t.vt_write(b"\x1b[<u");
+    e.action = KeyAction::Release;
+    assert_eq!(mode.encode(&t, &e).unwrap(), b"\x1b[13;28;13;0;16;1_");
+    e.action = KeyAction::Repeat;
+    e.win32.as_mut().unwrap().repeat_count = 3;
+    assert_eq!(mode.encode(&t, &e).unwrap(), b"\x1b[13;28;13;1;16;3_");
+    parser.advance(&mut mode, b"\x1b[?9001l\x1b[>4;0m");
+    assert_eq!(mode.encode(&t, &e).unwrap(), b"\r");
 }

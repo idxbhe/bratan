@@ -13,7 +13,8 @@ use windows::core::PWSTR;
 
 /// String SID (`S-1-5-21-...`) of the user running this process.
 pub fn current_user_sid() -> String {
-    token_user_sid(unsafe { GetCurrentProcess() }).expect("current process token is always readable")
+    token_user_sid(unsafe { GetCurrentProcess() })
+        .expect("current process token is always readable")
 }
 
 /// Owner-only DACL, protected from inheritance: full access for the current user, nobody else.
@@ -38,7 +39,13 @@ fn token_user_sid(process: HANDLE) -> io::Result<String> {
         let mut len = 0u32;
         let _ = GetTokenInformation(token, TokenUser, None, 0, &mut len);
         let mut buf = vec![0u8; len as usize];
-        let r = GetTokenInformation(token, TokenUser, Some(buf.as_mut_ptr().cast()), len, &mut len);
+        let r = GetTokenInformation(
+            token,
+            TokenUser,
+            Some(buf.as_mut_ptr().cast()),
+            len,
+            &mut len,
+        );
         let _ = CloseHandle(token);
         r?;
         let user = &*(buf.as_ptr() as *const TOKEN_USER);
@@ -50,16 +57,23 @@ fn token_user_sid(process: HANDLE) -> io::Result<String> {
     }
 }
 
-/// Elevated ("Run as administrator") and normal Wraith keep separate pipes and servers.
+/// Elevated ("Run as administrator") and normal Bratan keep separate pipes and servers.
 pub fn pipe_name_for(sid: &str, elevated: bool) -> String {
-    format!(r"\\.\pipe\wraith-{sid}{}", if elevated { "-admin" } else { "" })
+    format!(
+        r"\\.\pipe\bratan-{sid}{}",
+        if elevated { "-admin" } else { "" }
+    )
 }
 
 /// Owner-only DACL; an elevated server's pipe also gets a High mandatory label so
 /// medium-integrity processes of the same user cannot open it.
 pub fn sddl_for(elevated: bool) -> String {
     let dacl = format!("D:P(A;;GA;;;{})", current_user_sid());
-    if elevated { format!("{dacl}S:(ML;;NWNR;;;HI)") } else { dacl }
+    if elevated {
+        format!("{dacl}S:(ML;;NWNR;;;HI)")
+    } else {
+        dacl
+    }
 }
 
 pub fn is_elevated() -> bool {

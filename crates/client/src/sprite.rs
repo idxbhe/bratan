@@ -16,13 +16,21 @@ pub fn sprite_rects(c: char, w: u32, h: u32, t: u32) -> Option<Vec<SpriteRect>> 
     let cp = c as u32;
     match cp {
         0x2580..=0x259F => Some(block(cp, w, h)),
-        0x2500..=0x2570 | 0x2574..=0x257F => Some(lines(BOX[(cp - 0x2500) as usize], w, h, t.max(1))),
+        0x2500..=0x2570 | 0x2574..=0x257F => {
+            Some(lines(BOX[(cp - 0x2500) as usize], w, h, t.max(1)))
+        }
         _ => None,
     }
 }
 
 fn rect(x: u32, y: u32, w: u32, h: u32) -> SpriteRect {
-    SpriteRect { x, y, w, h, alpha: 1.0 }
+    SpriteRect {
+        x,
+        y,
+        w,
+        h,
+        alpha: 1.0,
+    }
 }
 
 fn block(cp: u32, w: u32, h: u32) -> Vec<SpriteRect> {
@@ -46,7 +54,15 @@ fn block(cp: u32, w: u32, h: u32) -> Vec<SpriteRect> {
         }
         v
     };
-    let shade = |a: f32| vec![SpriteRect { x: 0, y: 0, w, h, alpha: a }];
+    let shade = |a: f32| {
+        vec![SpriteRect {
+            x: 0,
+            y: 0,
+            w,
+            h,
+            alpha: a,
+        }]
+    };
     match cp {
         0x2580 => vec![rect(0, 0, w, hh)],
         0x2581..=0x2587 => {
@@ -104,14 +120,22 @@ const BOX: [u16; 0x80] = {
 };
 
 fn lines(arms: u16, w: u32, h: u32, t: u32) -> Vec<SpriteRect> {
-    let (up, right, down, left) = (arms >> 12 & 0xF, arms >> 8 & 0xF, arms >> 4 & 0xF, arms & 0xF);
+    let (up, right, down, left) = (
+        arms >> 12 & 0xF,
+        arms >> 8 & 0xF,
+        arms >> 4 & 0xF,
+        arms & 0xF,
+    );
     let (cx, cy) = (w / 2, h / 2);
     let thick = |weight: u16| if weight == 2 { 2 * t } else { t };
     // Strokes (offset from the centre line, thickness) for a weight.
     let strokes = |weight: u16| -> Vec<(i32, u32)> {
         match weight {
             0 => vec![],
-            3 => vec![(-(t as i32) - (t as i32 + 1) / 2, t), ((t as i32) - (t as i32) / 2, t)],
+            3 => vec![
+                (-(t as i32) - (t as i32 + 1) / 2, t),
+                ((t as i32) - (t as i32) / 2, t),
+            ],
             k => {
                 let th = thick(k);
                 vec![(-(th as i32) / 2, th)]
@@ -119,13 +143,28 @@ fn lines(arms: u16, w: u32, h: u32, t: u32) -> Vec<SpriteRect> {
         }
     };
     // How far a horizontal arm must reach past the centre to cover the widest vertical stroke.
-    let vreach = thick(up.max(down)) as i32 + if up == 3 || down == 3 { t as i32 * 2 } else { 0 };
-    let hreach = thick(left.max(right)) as i32 + if left == 3 || right == 3 { t as i32 * 2 } else { 0 };
+    let vreach = thick(up.max(down)) as i32
+        + if up == 3 || down == 3 {
+            t as i32 * 2
+        } else {
+            0
+        };
+    let hreach = thick(left.max(right)) as i32
+        + if left == 3 || right == 3 {
+            t as i32 * 2
+        } else {
+            0
+        };
     let clamp = |v: i32, hi: u32| v.clamp(0, hi as i32) as u32;
     let mut out = Vec::new();
     for (off, th) in strokes(left) {
         let y = clamp(cy as i32 + off, h);
-        out.push(rect(0, y, clamp(cx as i32 + vreach / 2 + 1, w), th.min(h - y)));
+        out.push(rect(
+            0,
+            y,
+            clamp(cx as i32 + vreach / 2 + 1, w),
+            th.min(h - y),
+        ));
     }
     for (off, th) in strokes(right) {
         let y = clamp(cy as i32 + off, h);
@@ -134,7 +173,12 @@ fn lines(arms: u16, w: u32, h: u32, t: u32) -> Vec<SpriteRect> {
     }
     for (off, th) in strokes(up) {
         let x = clamp(cx as i32 + off, w);
-        out.push(rect(x, 0, th.min(w - x), clamp(cy as i32 + hreach / 2 + 1, h)));
+        out.push(rect(
+            x,
+            0,
+            th.min(w - x),
+            clamp(cy as i32 + hreach / 2 + 1, h),
+        ));
     }
     for (off, th) in strokes(down) {
         let x = clamp(cx as i32 + off, w);

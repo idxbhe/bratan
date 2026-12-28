@@ -5,7 +5,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use wraith_server::pty::{Pty, clamp_size};
+use bratan_server::pty::{Pty, clamp_size};
 
 /// Read from `r` on a helper thread until `needle` appears or `timeout` passes.
 fn read_until(mut r: std::fs::File, needle: &[u8], timeout: Duration) -> Option<Vec<u8>> {
@@ -47,8 +47,8 @@ fn wait_exit(p: &Pty, timeout: Duration) -> Option<u32> {
 
 #[test]
 fn echo_output_is_readable() {
-    let mut p = Pty::spawn("cmd.exe /c echo wraith-hello", None, &[], 80, 24).unwrap();
-    assert!(read_until(p.take_reader(), b"wraith-hello", Duration::from_secs(5)).is_some());
+    let mut p = Pty::spawn("cmd.exe /c echo bratan-hello", None, &[], 80, 24).unwrap();
+    assert!(read_until(p.take_reader(), b"bratan-hello", Duration::from_secs(5)).is_some());
 }
 
 #[test]
@@ -61,8 +61,8 @@ fn exit_code_is_reported() {
 
 #[test]
 fn env_is_passed_to_child() {
-    let env = [("WRAITH_TEST".to_string(), "env-ok".to_string())];
-    let mut p = Pty::spawn("cmd.exe /c echo %WRAITH_TEST%", None, &env, 80, 24).unwrap();
+    let env = [("BRATAN_TEST".to_string(), "env-ok".to_string())];
+    let mut p = Pty::spawn("cmd.exe /c echo %BRATAN_TEST%", None, &env, 80, 24).unwrap();
     assert!(read_until(p.take_reader(), b"env-ok", Duration::from_secs(5)).is_some());
 }
 
@@ -96,11 +96,17 @@ fn drop_kills_grandchildren() {
         thread::sleep(Duration::from_millis(50));
         pids = p.job_pids();
     }
-    assert!(pids.len() >= 3, "expected cmd + 2 pings in job, got {pids:?}");
+    assert!(
+        pids.len() >= 3,
+        "expected cmd + 2 pings in job, got {pids:?}"
+    );
     drop(p);
     let deadline = Instant::now() + Duration::from_secs(2);
-    while pids.iter().any(|&pid| wraith_server::pty::is_alive(pid)) {
-        assert!(Instant::now() < deadline, "descendants survived drop: {pids:?}");
+    while pids.iter().any(|&pid| bratan_server::pty::is_alive(pid)) {
+        assert!(
+            Instant::now() < deadline,
+            "descendants survived drop: {pids:?}"
+        );
         thread::sleep(Duration::from_millis(50));
     }
 }
@@ -115,7 +121,10 @@ fn ctrl_c_interrupts_child_even_when_server_ignores_it() {
     thread::spawn(move || while r.read(&mut [0u8; 4096]).is_ok_and(|n| n > 0) {});
     thread::sleep(Duration::from_secs(2));
     p.write(b"\x03").unwrap();
-    assert!(wait_exit(&p, Duration::from_secs(5)).is_some(), "Ctrl+C did not stop the child");
+    assert!(
+        wait_exit(&p, Duration::from_secs(5)).is_some(),
+        "Ctrl+C did not stop the child"
+    );
 }
 
 #[test]
@@ -129,20 +138,35 @@ fn resize_clamps_to_two_by_one() {
 
 #[test]
 fn default_backend_is_bundled() {
-    use wraith_server::pty::{Backend, default_backend};
-    assert!(matches!(default_backend(), Backend::Bundled(_)), "got {:?}", default_backend());
+    use bratan_server::pty::{Backend, default_backend};
+    assert!(
+        matches!(default_backend(), Backend::Bundled(_)),
+        "got {:?}",
+        default_backend()
+    );
 }
 
 #[test]
 fn missing_dll_falls_back_to_inbox() {
-    use wraith_server::pty::{Backend, load_backend};
-    assert!(matches!(load_backend(Some(std::path::Path::new("C:/nope/conpty.dll"))), Backend::Inbox));
+    use bratan_server::pty::{Backend, load_backend};
+    assert!(matches!(
+        load_backend(Some(std::path::Path::new("C:/nope/conpty.dll"))),
+        Backend::Inbox
+    ));
 }
 
 #[test]
 fn inbox_pty_still_works() {
-    use wraith_server::pty::Backend;
-    let mut p = Pty::spawn_with(&Backend::Inbox, "cmd.exe /c echo inbox-ok", None, &[], 80, 24).unwrap();
+    use bratan_server::pty::Backend;
+    let mut p = Pty::spawn_with(
+        &Backend::Inbox,
+        "cmd.exe /c echo inbox-ok",
+        None,
+        &[],
+        80,
+        24,
+    )
+    .unwrap();
     assert!(matches!(p.backend(), Backend::Inbox));
     assert!(read_until(p.take_reader(), b"inbox-ok", Duration::from_secs(5)).is_some());
 }

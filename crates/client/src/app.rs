@@ -1,7 +1,7 @@
 //! The M1 app: one window, one pane. Window messages are always handled before frame work (spec §6.3).
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,47 +9,55 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::Receiver;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
 use windows::Win32::Graphics::Direct3D11::ID3D11ShaderResourceView;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetDoubleClickTime, GetKeyState, GetKeyboardLayout, GetKeyboardState, ReleaseCapture, SetCapture, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent, VK_CONTROL, VK_ESCAPE, VK_F4, VK_MENU, VK_SHIFT, VK_SPACE};
+use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetDoubleClickTime, GetKeyState, GetKeyboardLayout, GetKeyboardState, ReleaseCapture,
+    SetCapture, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent, VK_CONTROL, VK_ESCAPE,
+    VK_F4, VK_MENU, VK_SHIFT, VK_SPACE,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, DestroyWindow, IDRETRY, IDYES, MB_ICONERROR, MB_ICONQUESTION, MB_OK, MB_RETRYCANCEL, MB_YESNO, MessageBoxW, PostMessageW, SWP_NOACTIVATE,
-    SWP_NOZORDER, SetWindowPos, SetWindowTextW, WM_APP, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_KEYDOWN,
-    WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    SC_CLOSE, SC_KEYMENU, SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
-    WM_NCMOUSEMOVE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_SYSKEYUP,
-    WA_INACTIVE, WM_ACTIVATE, WM_DISPLAYCHANGE, WM_HOTKEY,
-    AppendMenuW, CreatePopupMenu, DestroyMenu, MF_GRAYED, MF_SEPARATOR, MF_STRING, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
-    GetCursorPos, HTCLIENT, WM_SETTINGCHANGE, IDC_ARROW, IDC_IBEAM, IDC_NO, IDC_SIZENS, IDC_SIZEWE, LoadCursorW, SetCursor, WM_CAPTURECHANGED, WM_SETCURSOR,
+    AppendMenuW, CreatePopupMenu, DefWindowProcW, DestroyMenu, DestroyWindow, GetCursorPos,
+    HTCLIENT, IDC_ARROW, IDC_IBEAM, IDC_NO, IDC_SIZENS, IDC_SIZEWE, IDRETRY, IDYES, LoadCursorW,
+    MB_ICONERROR, MB_ICONQUESTION, MB_OK, MB_RETRYCANCEL, MB_YESNO, MF_GRAYED, MF_SEPARATOR,
+    MF_STRING, MessageBoxW, PostMessageW, SC_CLOSE, SC_KEYMENU, SC_MAXIMIZE, SC_MINIMIZE,
+    SC_RESTORE, SWP_NOACTIVATE, SWP_NOZORDER, SetCursor, SetWindowPos, SetWindowTextW,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WA_INACTIVE, WM_ACTIVATE, WM_APP,
+    WM_CAPTURECHANGED, WM_DISPLAYCHANGE, WM_HOTKEY, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
+    WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST,
+    WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSEMOVE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR,
+    WM_SETFOCUS, WM_SETTINGCHANGE, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 use windows::core::{PCWSTR, Result};
-use wraith_config::{Action, Config, Keybind, RightClick, Trigger, TriggerKey};
-use wraith_server::profile::Profile;
-use wraith_proto::{KeyCode, KeyEvent, Mods, MouseAction, MouseButton, MouseEvent};
-use wraith_proto::model::{AgentState, Rect, TabId};
-use wraith_proto::pane::{PaneCmd, PaneEvent, ScrollTo};
-use wraith_proto::wire::{ClientMsg, PaneId, ServerMsg};
+use bratan_config::{Action, Config, Keybind, RightClick, Trigger, TriggerKey};
+use bratan_proto::model::{AgentState, Rect, TabId};
+use bratan_proto::pane::{PaneCmd, PaneEvent, ScrollTo};
+use bratan_proto::wire::{ClientMsg, PaneId, ServerMsg};
+use bratan_proto::{KeyCode, KeyEvent, Mods, MouseAction, MouseButton, MouseEvent};
+use bratan_server::profile::Profile;
 
 use crate::chrome::{self, Cursor, Hit, chrome_colors};
+use crate::images::ImageStore;
 use crate::link::{AttachError, ServerLink, kill_server, retry_attach};
 use crate::motion::{Dot, Layout, Motion, SlideSlot};
-use crate::images::ImageStore;
-use crate::paint::Painter;
-use crate::titlebar::{self, Caption, NcGeom};
-use crate::new_tab_menu::{MenuDo, MenuHit, MenuOutcome, MenuRow, letter_tile, menu_action};
-use crate::palette::Mode;
-use crate::view::{ExitOut, Geometry, Look, Out, SpawnCtx, TabDrop, Ui, WindowView};
+use crate::new_tab_menu::{MenuDo, MenuHit, MenuOutcome, MenuRow, menu_action};
+use crate::paint::{Painter, text_width};
+use crate::palette::{Choice, Mode};
+use crate::profile_icons::{IconQuad, ProfileIcons};
 use crate::settings::{Edit, SettingsHit, SettingsView, Sources};
+use crate::titlebar::{self, Caption, NcGeom};
+use crate::view::{ExitOut, Geometry, Look, Out, SpawnCtx, TabDrop, Ui, WindowView};
 
 use crate::atlas::GlyphAtlas;
 use crate::font::{CellMetrics, FontStack};
 use crate::font_table::{FontKey, FontTable};
-use crate::profiles::appearance;
 use crate::gpu::{Gpu, SwapChain};
-use crate::grid::{DrawOpts, FrameBatches, GridRenderer, Overlay, Pipeline, Quad};
+use crate::grid::{DrawOpts, FrameBatches, GridRenderer, Overlay, Pipeline};
 use crate::input::{Ime, ImeUpdate, KeyTranslator};
-pub use crate::selection::{SelAction, Selection};
+use crate::profiles::appearance;
 use crate::selection::{Clip, read_clipboard, set_clipboard};
+pub use crate::selection::{SelAction, Selection};
 use crate::window::{Idle, LoopControl, WinMsg, Window, run_message_loop};
 
 /// Whether the window needs a composition swap chain: any opacity below 1 (spec §4.2).
@@ -75,17 +83,30 @@ pub enum ScChange {
 /// released HWND swap chain's last frame under the new visual); a composition window drawn at opacity 1
 /// costs nothing measurable, so it stays. `was_wanted` makes the notice once per crossing.
 pub fn swapchain_change(is_composition: bool, was_wanted: bool, wanted: bool) -> ScChange {
-    if !is_composition && wanted && !was_wanted { ScChange::KeepAndNotify } else { ScChange::Keep }
+    if !is_composition && wanted && !was_wanted {
+        ScChange::KeepAndNotify
+    } else {
+        ScChange::Keep
+    }
 }
 
 /// Grid that fits a client area, or `None` for a zero-size (minimized) window. Never below 2×1.
-pub fn grid_size(client_w: u32, client_h: u32, m: &CellMetrics, pad_x: u16, pad_y: u16) -> Option<(u16, u16)> {
+pub fn grid_size(
+    client_w: u32,
+    client_h: u32,
+    m: &CellMetrics,
+    pad_x: u16,
+    pad_y: u16,
+) -> Option<(u16, u16)> {
     if client_w == 0 || client_h == 0 {
         return None;
     }
     let cols = client_w.saturating_sub(2 * u32::from(pad_x)) / m.w.max(1);
     let rows = client_h.saturating_sub(2 * u32::from(pad_y)) / m.h.max(1);
-    Some((cols.clamp(2, u32::from(u16::MAX)) as u16, rows.clamp(1, u32::from(u16::MAX)) as u16))
+    Some((
+        cols.clamp(2, u32::from(u16::MAX)) as u16,
+        rows.clamp(1, u32::from(u16::MAX)) as u16,
+    ))
 }
 
 /// Whole wheel notches in `acc + delta`; the remainder carries over (precision touchpads send small deltas).
@@ -121,18 +142,31 @@ const SEQUENCE_TIMEOUT: Duration = Duration::from_secs(1);
 
 impl KeybindMatcher {
     pub fn new(binds: &[Keybind]) -> KeybindMatcher {
-        KeybindMatcher { binds: binds.to_vec(), pending: Vec::new(), since: None }
+        KeybindMatcher {
+            binds: binds.to_vec(),
+            pending: Vec::new(),
+            since: None,
+        }
     }
 
     pub fn feed(&mut self, ev: &KeyEvent, now: Instant) -> Match {
         if is_modifier(ev.code) {
-            return if self.pending.is_empty() { Match::None(vec![ev.clone()]) } else { Match::Pending };
+            return if self.pending.is_empty() {
+                Match::None(vec![ev.clone()])
+            } else {
+                Match::Pending
+            };
         }
         self.pending.push(ev.clone());
         let n = self.pending.len();
         let mut prefix = false;
         for b in &self.binds {
-            if b.trigger.len() >= n && b.trigger[..n].iter().zip(&self.pending).all(|(t, e)| trigger_matches(t, e)) {
+            if b.trigger.len() >= n
+                && b.trigger[..n]
+                    .iter()
+                    .zip(&self.pending)
+                    .all(|(t, e)| trigger_matches(t, e))
+            {
                 if b.trigger.len() == n {
                     self.pending.clear();
                     self.since = None;
@@ -170,7 +204,17 @@ impl KeybindMatcher {
 
 fn is_modifier(c: KeyCode) -> bool {
     use KeyCode as K;
-    matches!(c, K::ShiftLeft | K::ShiftRight | K::ControlLeft | K::ControlRight | K::AltLeft | K::AltRight | K::MetaLeft | K::MetaRight)
+    matches!(
+        c,
+        K::ShiftLeft
+            | K::ShiftRight
+            | K::ControlLeft
+            | K::ControlRight
+            | K::AltLeft
+            | K::AltRight
+            | K::MetaLeft
+            | K::MetaRight
+    )
 }
 
 fn trigger_matches(t: &Trigger, e: &KeyEvent) -> bool {
@@ -213,12 +257,56 @@ pub(crate) fn key_char(c: KeyCode) -> Option<char> {
 
 pub(crate) fn named_key(n: &str) -> Option<KeyCode> {
     use KeyCode as K;
-    let digits = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+    let digits = [
+        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+    ];
     if let Some(i) = digits.iter().position(|d| *d == n) {
-        return Some([K::Digit0, K::Digit1, K::Digit2, K::Digit3, K::Digit4, K::Digit5, K::Digit6, K::Digit7, K::Digit8, K::Digit9][i]);
+        return Some(
+            [
+                K::Digit0,
+                K::Digit1,
+                K::Digit2,
+                K::Digit3,
+                K::Digit4,
+                K::Digit5,
+                K::Digit6,
+                K::Digit7,
+                K::Digit8,
+                K::Digit9,
+            ][i],
+        );
     }
-    if let Some(f) = n.strip_prefix('f').and_then(|f| f.parse::<u8>().ok()).filter(|f| (1..=24).contains(f)) {
-        let all = [K::F1, K::F2, K::F3, K::F4, K::F5, K::F6, K::F7, K::F8, K::F9, K::F10, K::F11, K::F12, K::F13, K::F14, K::F15, K::F16, K::F17, K::F18, K::F19, K::F20, K::F21, K::F22, K::F23, K::F24];
+    if let Some(f) = n
+        .strip_prefix('f')
+        .and_then(|f| f.parse::<u8>().ok())
+        .filter(|f| (1..=24).contains(f))
+    {
+        let all = [
+            K::F1,
+            K::F2,
+            K::F3,
+            K::F4,
+            K::F5,
+            K::F6,
+            K::F7,
+            K::F8,
+            K::F9,
+            K::F10,
+            K::F11,
+            K::F12,
+            K::F13,
+            K::F14,
+            K::F15,
+            K::F16,
+            K::F17,
+            K::F18,
+            K::F19,
+            K::F20,
+            K::F21,
+            K::F22,
+            K::F23,
+            K::F24,
+        ];
         return Some(all[f as usize - 1]);
     }
     Some(match n {
@@ -254,16 +342,31 @@ fn txt_editor() -> Option<String> {
     let mut buf = [0u16; 1024];
     let mut len = buf.len() as u32;
     let pw = windows::core::PWSTR(buf.as_mut_ptr());
-    unsafe { AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_EXECUTABLE, windows::core::w!(".txt"), windows::core::w!("open"), Some(pw), &mut len) }.ok().ok()?;
+    unsafe {
+        AssocQueryStringW(
+            ASSOCF_NONE,
+            ASSOCSTR_EXECUTABLE,
+            windows::core::w!(".txt"),
+            windows::core::w!("open"),
+            Some(pw),
+            &mut len,
+        )
+    }
+    .ok()
+    .ok()?;
     let s = String::from_utf16_lossy(&buf[..(len as usize).saturating_sub(1)]);
     (!s.is_empty()).then_some(s)
 }
 
 /// Bundled themes ship beside the exe; fall back to the repo copy for `cargo run`.
-// shortcut: repo fallback until the installer (M5) lays out themes/ next to wraith.exe.
+// shortcut: repo fallback until the installer (M5) lays out themes/ next to bratan.exe.
 pub fn themes_dir() -> PathBuf {
-    let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("themes")));
-    beside.filter(|d| d.is_dir()).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/themes"))
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|d| d.join("themes")));
+    beside
+        .filter(|d| d.is_dir())
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/themes"))
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -276,7 +379,14 @@ fn open_url(url: &str) {
     let url = wide(url);
     let null = windows::core::PCWSTR::null();
     unsafe {
-        let _ = ShellExecuteW(None, windows::core::w!("open"), windows::core::PCWSTR(url.as_ptr()), null, null, windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL);
+        let _ = ShellExecuteW(
+            None,
+            windows::core::w!("open"),
+            windows::core::PCWSTR(url.as_ptr()),
+            null,
+            null,
+            windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+        );
     }
 }
 
@@ -308,8 +418,14 @@ pub(crate) struct App {
     batches: FrameBatches,
     /// Inline image textures, per pane.
     images: ImageStore,
-    /// Profile icon textures by file; `None` when the file could not be drawn (the letter tile shows).
-    icons: HashMap<PathBuf, Option<Icon>>,
+    profile_icons: ProfileIcons,
+    /// Theme-tinted raster settings glyph, shared by the toolbar and new-tab menu.
+    settings_icon: Option<Icon>,
+    /// Raster chrome glyphs sourced from the shared icon set.
+    plus_icon: Option<Icon>,
+    close_icon: Option<Icon>,
+    bell_icon: Option<Icon>,
+    chevrons: Chevrons,
     pub(crate) link: ServerLink,
     pub(crate) view: WindowView,
     pub(crate) spawn_ctx: SpawnCtx,
@@ -350,13 +466,16 @@ pub(crate) struct App {
     pub(crate) toast: Option<String>,
     pub(crate) stats: Option<String>,
     pub(crate) quit: bool,
-    /// The caption button under the pointer, and the one a press started on.
-    caption_hover: Option<Caption>,
+    /// The caption button a press started on.
     caption_down: Option<Caption>,
     /// Toasts, taskbar flash and badge for agents that need the user (spec §5.4).
     notifier: crate::notify::Notifier,
     /// Chrome motion: slides, fades and pulses, evaluated at draw time.
     motion: Motion,
+    popup_offset_y: i32,
+    /// Panes this window asked the server to close: their exit is ours, not the shell's, so it never
+    /// closes the window (`on_exit`).
+    closing: HashSet<PaneId>,
     /// The config from before a settings list started previewing; Esc puts it back.
     preview_base: Option<Config>,
     /// Set in the `--quick-terminal` process (quick-terminal spec §3).
@@ -367,18 +486,24 @@ impl App {
     /// Padding in points, as pixels at the window's DPI.
     fn pad_px(&self, pad: (u16, u16)) -> (i32, i32) {
         let s = self.win.dpi() as f32 / 96.0;
-        ((f32::from(pad.0) * s).round() as i32, (f32::from(pad.1) * s).round() as i32)
+        (
+            (f32::from(pad.0) * s).round() as i32,
+            (f32::from(pad.1) * s).round() as i32,
+        )
     }
 
     fn geometry(&self) -> Geometry {
         let m = self.fonts.get(0).metrics();
+        // The tab bar keeps its size as the font changes: only the DPI moves it.
+        let chrome = chrome::sizes_with_tab_width(self.win.dpi(), self.config.tab_width);
         Geometry {
             client: (self.size_px.0 as i32, self.size_px.1 as i32),
             cell: (m.w, m.h),
             pad: self.pad_px((self.config.window_padding_x, self.config.window_padding_y)),
-            bar_h: m.h as i32 + 10,
+            bar_h: chrome.bar_h,
             sidebar_cols: self.view.geometry().sidebar_cols,
             caption_w: titlebar::caption_width(self.win.dpi()),
+            chrome,
         }
     }
 
@@ -397,7 +522,13 @@ impl App {
     }
 
     fn nc_hit_test(&self, lparam: LPARAM) -> isize {
-        let mut pt = POINT { x: i32::from(lparam.0 as i16), y: i32::from((lparam.0 >> 16) as i16) };
+        if self.view.tab_popup().is_some() {
+            return HTCLIENT as isize;
+        }
+        let mut pt = POINT {
+            x: i32::from(lparam.0 as i16),
+            y: i32::from((lparam.0 >> 16) as i16),
+        };
         unsafe {
             let _ = ScreenToClient(self.win.hwnd(), &mut pt);
         }
@@ -408,21 +539,45 @@ impl App {
             maximized: self.win.is_maximized(),
             caps: self.caption_rects(),
         };
-        let interactive = !matches!(self.view.hit(pt.x, pt.y), Hit::Bar | Hit::Sidebar | Hit::None);
+        let interactive = !matches!(
+            self.view.hit(pt.x, pt.y),
+            Hit::Bar | Hit::Sidebar | Hit::None
+        );
         titlebar::nc_hit(&g, pt.x, pt.y, interactive)
     }
 
-    pub(crate) fn send_all(&self, msgs: Vec<ClientMsg>) {
+    pub(crate) fn send_all(&mut self, msgs: Vec<ClientMsg>) {
         for m in msgs {
             // The quick terminal holds the quick workspace (server refuses it): show that window instead.
             if let ClientMsg::AttachWindow { workspace: Some(w) } = m
                 && self.quick.is_none()
-                && self.view.snapshot().workspaces.iter().any(|ws| ws.id == w && ws.quick && ws.attached)
+                && self
+                    .view
+                    .snapshot()
+                    .workspaces
+                    .iter()
+                    .any(|ws| ws.id == w && ws.quick && ws.attached)
                 && crate::quick::summon_other()
             {
                 continue;
             }
-            self.link.send(m);
+            if let ClientMsg::Model(bratan_proto::model::ModelCmd::SelectTab(tab)) = &m {
+                let tab = *tab;
+                if self.link.send(m)
+                    && self
+                        .view
+                        .snapshot()
+                        .tab(tab)
+                        .is_some_and(|target| self.grids.contains_key(&target.focused))
+                {
+                    for resize in self.view.select_local(tab) {
+                        self.link.send(resize);
+                    }
+                    self.dirty = true;
+                }
+            } else {
+                self.link.send(m);
+            }
         }
     }
 
@@ -436,10 +591,14 @@ impl App {
         }
     }
 
-    /// Normalised like every look's key, so a profile that sets nothing shares entry 0.
+    /// Normalised like every look's key, so a profile that sets nothing shares entry 0. Entry 0 is the
+    /// chrome's font: it is `ui-font-size` (fixed), never the terminal's `font-size`.
     fn window_key(&self) -> FontKey {
-        let a = appearance(None, &self.config, 0.0, &|_| true);
-        FontKey { families: a.families, size_pt: a.size_pt, features: self.config.font_feature.clone() }
+        FontKey {
+            families: self.config.ui_families(),
+            size_pt: clamp_font_size(self.config.ui_font_size),
+            features: self.config.font_feature.clone(),
+        }
     }
 
     /// The look of a pane of `profile` (the window's for `None`) at `zoom` points, loading its font.
@@ -450,26 +609,58 @@ impl App {
         if a.fell_back
             && let Some(fs) = p.and_then(|p| p.font.as_ref())
         {
-            for f in fs.iter().filter(|f| self.missing_fonts.insert((*f).clone())) {
-                tracing::warn!("font `{f}` of profile `{}` is not installed; using font-family", p.map_or("", |p| p.name.as_str()));
+            for f in fs
+                .iter()
+                .filter(|f| self.missing_fonts.insert((*f).clone()))
+            {
+                tracing::warn!(
+                    "font `{f}` of profile `{}` is not installed; using font-family",
+                    p.map_or("", |p| p.name.as_str())
+                );
             }
         }
         let (pad, opacity) = (self.pad_px(a.pad), a.opacity);
-        let key = FontKey { families: a.families, size_pt: a.size_pt, features: self.config.font_feature.clone() };
+        let key = if profile.is_none() {
+            self.window_key()
+        } else {
+            FontKey {
+                families: a.families,
+                size_pt: a.size_pt,
+                features: self.config.font_feature.clone(),
+            }
+        };
         let dpi = self.win.dpi();
-        let font = self.fonts.get_or_load(&key, |k| FontStack::new(&k.families, k.size_pt, dpi, &k.features)).unwrap_or_else(|e| {
-            tracing::warn!("font {:?} {}pt: {e}", key.families, key.size_pt);
-            0
-        });
+        let font = self
+            .fonts
+            .get_or_load(&key, |k| {
+                FontStack::new(&k.families, k.size_pt, dpi, &k.features)
+            })
+            .unwrap_or_else(|e| {
+                tracing::warn!("font {:?} {}pt: {e}", key.families, key.size_pt);
+                0
+            });
         let m = self.fonts.get(font).metrics();
-        Look { font, cell: (m.w, m.h), pad, opacity }
+        Look {
+            font,
+            cell: (m.w, m.h),
+            pad,
+            opacity,
+        }
     }
 
     /// Recompute the window look, every profile's and every zoomed pane's from the config; drop unused fonts.
     pub(crate) fn rebuild_looks(&mut self) {
         let window = self.look_for(None, 0.0);
-        let names: Vec<String> = self.spawn_ctx.profiles.iter().map(|p| p.name.clone()).collect();
-        let by_profile = names.into_iter().map(|n| (n.clone(), self.look_for(Some(&n), 0.0))).collect();
+        let names: Vec<String> = self
+            .spawn_ctx
+            .profiles
+            .iter()
+            .map(|p| p.name.clone())
+            .collect();
+        let by_profile = names
+            .into_iter()
+            .map(|n| (n.clone(), self.look_for(Some(&n), 0.0)))
+            .collect();
         let msgs = self.view.set_looks(window, by_profile);
         self.send_all(msgs);
         for (pane, profile, delta) in self.view.zoomed_panes() {
@@ -485,7 +676,10 @@ impl App {
     pub(crate) fn rebuild_fonts(&mut self) {
         let key = self.window_key();
         // Both or neither: a new table reuses ids, so it must never meet the old atlas.
-        match (FontStack::new(&key.families, key.size_pt, self.win.dpi(), &key.features), GlyphAtlas::new(&self.gpu, 2048)) {
+        match (
+            FontStack::new(&key.families, key.size_pt, self.win.dpi(), &key.features),
+            GlyphAtlas::new(&self.gpu, 2048),
+        ) {
             (Ok(f), Ok(a)) => (self.fonts, self.atlas) = (FontTable::new(key, f), a),
             (Err(e), _) => tracing::warn!("font: {e}"),
             (_, Err(e)) => tracing::warn!("atlas: {e}"),
@@ -500,10 +694,14 @@ impl App {
         }
     }
 
-    fn resize(&mut self, w: u32, h: u32) {
-        self.size_px = (w, h);
+    pub(crate) fn refresh_geometry(&mut self) {
         let msgs = self.view.set_geometry(self.geometry());
         self.send_all(msgs);
+    }
+
+    fn resize(&mut self, w: u32, h: u32) {
+        self.size_px = (w, h);
+        self.refresh_geometry();
         if let Err(e) = self.sc.resize(w, h) {
             tracing::warn!("swap chain resize to {w}x{h}: {e}");
         }
@@ -512,7 +710,7 @@ impl App {
 
     fn send_key(&mut self, ev: KeyEvent) {
         if self.server_stopped {
-            if ev.code == KeyCode::Enter && ev.action != wraith_proto::KeyAction::Release {
+            if ev.code == KeyCode::Enter && ev.action != bratan_proto::KeyAction::Release {
                 self.reconnect();
             }
             return;
@@ -521,13 +719,29 @@ impl App {
             self.link.send(m);
             return;
         }
-        if self.view.focused().is_some_and(|p| self.view.pane_exit(p).is_some()) {
+        if self
+            .view
+            .focused()
+            .is_some_and(|p| self.view.pane_exit(p).is_some())
+        {
             return; // an exited shell takes no input
         }
         self.send_focused(PaneCmd::Key(ev));
     }
 
     fn on_key(&mut self, ev: KeyEvent) {
+        if matches!(self.view.tab_popup(), Some(Mode::RenameTab(_)))
+            && ev.mods.has(Mods::CTRL)
+            && key_char(ev.code) == Some('v')
+        {
+            if ev.action == bratan_proto::KeyAction::Press
+                && let Some(Clip::Text(t)) = read_clipboard(self.win.hwnd())
+            {
+                self.view.palette_text(&t);
+                self.request_redraw();
+            }
+            return;
+        }
         if let Some(out) = self.view.palette_key(&ev, &self.spawn_ctx) {
             self.run_out(out);
             self.dirty = true;
@@ -544,7 +758,7 @@ impl App {
             self.dirty = true;
             return;
         }
-        if ev.action == wraith_proto::KeyAction::Release {
+        if ev.action == bratan_proto::KeyAction::Release {
             return self.send_key(ev);
         }
         match self.matcher.feed(&ev, Instant::now()) {
@@ -558,7 +772,7 @@ impl App {
     /// binding just closes it).
     fn menu_key(&mut self, ev: KeyEvent) {
         self.dirty = true;
-        if ev.action != wraith_proto::KeyAction::Release && ev.mods.has(Mods::CTRL) {
+        if ev.action != bratan_proto::KeyAction::Release && ev.mods.has(Mods::CTRL) {
             match self.matcher.feed(&ev, Instant::now()) {
                 Match::Action(a) => {
                     self.view.close_menu();
@@ -592,28 +806,66 @@ impl App {
     /// palette's still run.
     fn settings_key(&mut self, ev: KeyEvent) {
         self.dirty = true;
-        if ev.action != wraith_proto::KeyAction::Release && ev.mods.has(Mods::CTRL) {
+        self.view.cancel_tooltip();
+        if ev.action != bratan_proto::KeyAction::Release && ev.mods.has(Mods::CTRL) {
+            if key_char(ev.code) == Some('v')
+                && let Some(settings) = self.view.settings_mut()
+                && settings.text_edit().is_some()
+            {
+                if ev.action == bratan_proto::KeyAction::Press
+                    && let Some(Clip::Text(value)) = read_clipboard(self.win.hwnd())
+                {
+                    settings.text(value.lines().next().unwrap_or_default());
+                }
+                return;
+            }
             match self.matcher.feed(&ev, Instant::now()) {
-                Match::Action(a @ (Action::OpenSettings | Action::CommandPalette)) => self.action(a),
+                Match::Action(
+                    a @ (Action::OpenSettings
+                    | Action::CommandPalette
+                    | Action::NextTab
+                    | Action::PreviousTab
+                    | Action::GotoTab(_)),
+                ) => self.action(a),
+                Match::Action(Action::CloseTab | Action::CloseSurface) => self.close_settings(),
                 // A sequence prefix must not time out into the terminal later.
                 _ => self.matcher.reset(),
             }
             return;
         }
-        let edit = self.view.settings_mut().and_then(|s| s.key(&ev, &self.config));
+        let edit = self
+            .view
+            .settings_mut()
+            .and_then(|s| s.key(&ev, &self.config));
         if let Some(e) = edit {
             self.apply_edit(e);
         }
     }
 
     fn toggle_settings(&mut self) {
-        if self.view.settings().is_some() {
-            return self.close_settings();
+        // The gear brings the settings tab to the front, as clicking any tab does.
+        if self.view.settings_open() {
+            self.view.show_settings();
+            self.dirty = true;
+            return;
         }
-        let mut themes: Vec<String> =
-            std::fs::read_dir(themes_dir()).map(|d| d.filter_map(|e| e.ok()?.file_name().into_string().ok()).collect()).unwrap_or_default();
+        let mut themes: Vec<String> = std::fs::read_dir(themes_dir())
+            .map(|d| {
+                d.filter_map(|e| e.ok()?.file_name().into_string().ok())
+                    .collect()
+            })
+            .unwrap_or_default();
         themes.sort();
-        let sources = Sources { themes, fonts: crate::font::monospace_families(), profiles: self.spawn_ctx.profiles.iter().map(|p| p.name.clone()).collect() };
+        let sources = Sources {
+            themes,
+            fonts: crate::font::monospace_families(),
+            profiles: self
+                .spawn_ctx
+                .profiles
+                .iter()
+                .map(|p| p.name.clone())
+                .collect(),
+        };
         let rows = crate::reload::row_states(crate::reload::path(self), &self.rs.diags);
         self.matcher.reset();
         self.view.open_settings(SettingsView::new(sources, rows));
@@ -626,6 +878,18 @@ impl App {
         self.dirty = true;
     }
 
+    fn dismiss_settings_list(&mut self) {
+        if let Some(settings) = self.view.settings_mut()
+            && settings.list().is_some()
+        {
+            if let Some(edit) = settings.drop_list() {
+                self.apply_edit(edit);
+            }
+            self.view.cancel_tooltip();
+            self.dirty = true;
+        }
+    }
+
     fn revert_preview(&mut self) {
         if let Some(c) = self.preview_base.take() {
             crate::reload::apply_config(self, c);
@@ -634,30 +898,56 @@ impl App {
 
     /// After any reload, the open panel's read-only rows and warning marks follow the file.
     pub(crate) fn settings_reloaded(&mut self) {
-        if self.view.settings().is_some() {
+        if self.view.settings_open() {
             let rows = crate::reload::row_states(crate::reload::path(self), &self.rs.diags);
-            if let Some(s) = self.view.settings_mut() {
+            if let Some(s) = self.view.settings_mut_any() {
                 s.set_rows(rows);
+                s.set_profiles(
+                    self.spawn_ctx
+                        .profiles
+                        .iter()
+                        .map(|p| p.name.clone())
+                        .collect(),
+                );
             }
         }
     }
 
     fn apply_edit(&mut self, e: Edit) {
-        use wraith_config::edit;
+        use bratan_config::edit;
         let path = crate::reload::path(self).to_path_buf();
         match e {
-            Edit::Set { key, value, which } => self.save(&path, |s| edit::set(s, key, &value, which)),
+            Edit::Set { key, value, which } => {
+                self.save(&path, |s| edit::set(s, key, &value, which))
+            }
+            Edit::Append { key, value } => {
+                let line = edit::append("", key, &value);
+                let (_, diagnostics) = bratan_config::parse_str(&line, &path, &themes_dir());
+                if let Some(error) = diagnostics.first() {
+                    crate::reload::toast_text(self, "settings", error.message.clone());
+                } else {
+                    self.save(&path, |src| edit::append(src, key, &value));
+                }
+            }
             Edit::Unset { key } => self.save(&path, |s| edit::unset(s, key)),
             Edit::Preview { key, value, which } => match edit::read(&path) {
                 // The parser stays the only thing that interprets values, previews included.
                 Ok(src) => {
-                    let (c, _) = wraith_config::parse_str(&edit::set(&src, key, &value, which), &path, &themes_dir());
+                    let (c, _) = bratan_config::parse_str(
+                        &edit::set(&src, key, &value, which),
+                        &path,
+                        &themes_dir(),
+                    );
                     if self.preview_base.is_none() {
                         self.preview_base = Some(self.config.clone());
                     }
                     crate::reload::apply_config(self, c);
                 }
-                Err(e) => crate::reload::toast_text(self, "settings", format!("Couldn't read settings: {e}")),
+                Err(e) => crate::reload::toast_text(
+                    self,
+                    "settings",
+                    format!("Couldn't read settings: {e}"),
+                ),
             },
             Edit::Revert => self.revert_preview(),
             Edit::Close => self.close_settings(),
@@ -667,7 +957,7 @@ impl App {
     }
 
     fn save(&mut self, path: &std::path::Path, f: impl FnOnce(&str) -> String) {
-        match wraith_config::edit::write(path, f) {
+        match bratan_config::edit::write(path, f) {
             Ok(()) => {
                 self.preview_base = None;
                 // Apply now rather than after the watcher's debounce; its reload then changes nothing.
@@ -683,11 +973,16 @@ impl App {
     /// Open `file` in the program registered for `.txt` (the config has no extension), else Notepad.
     fn open_in_editor(&mut self, file: PathBuf) {
         if !file.exists()
-            && let Err(e) = wraith_config::edit::write(&file, str::to_string)
+            && let Err(e) = bratan_config::edit::write(&file, str::to_string)
         {
-            return crate::reload::toast_text(self, "settings", format!("Couldn't create {}: {e}", file.display()));
+            return crate::reload::toast_text(
+                self,
+                "settings",
+                format!("Couldn't create {}: {e}", file.display()),
+            );
         }
-        let spawned = txt_editor().is_some_and(|exe| std::process::Command::new(exe).arg(&file).spawn().is_ok());
+        let spawned = txt_editor()
+            .is_some_and(|exe| std::process::Command::new(exe).arg(&file).spawn().is_ok());
         if !spawned && let Err(e) = std::process::Command::new("notepad.exe").arg(&file).spawn() {
             tracing::warn!("open {}: {e}", file.display());
         }
@@ -714,13 +1009,20 @@ impl App {
             Action::ScrollToTop => self.scroll(ScrollTo::Top),
             Action::ScrollToBottom => self.scroll(ScrollTo::Bottom),
             Action::ClearScreen => self.send_focused(PaneCmd::Text("\x0c".into())),
-            Action::ReloadConfig | Action::ToggleFrameOverlay | Action::Unbind => crate::reload::action(self, a),
+            Action::ReloadConfig | Action::ToggleFrameOverlay | Action::Unbind => {
+                crate::reload::action(self, a)
+            }
             Action::ImportWtProfiles => {
                 // The config watcher reloads the written file.
-                let text = match wraith_config::wt::load() {
-                    None => "Couldn't import: Windows Terminal's settings.json was not found".to_string(),
+                let text = match bratan_config::wt::load() {
+                    None => "Couldn't import: Windows Terminal's settings.json was not found"
+                        .to_string(),
                     Some(Err(e)) => format!("Couldn't import: {e}"),
-                    Some(Ok(wt)) => match wraith_config::wt::import(crate::reload::path(self),&themes_dir(), &wt) {
+                    Some(Ok(wt)) => match bratan_config::wt::import(
+                        crate::reload::path(self),
+                        &themes_dir(),
+                        &wt,
+                    ) {
                         Ok(r) => format!("Imported {} Windows Terminal profiles", r.imported()),
                         Err(e) => format!("Couldn't import: {e}"),
                     },
@@ -737,6 +1039,7 @@ impl App {
 
     /// Carry out what a view action asked for: messages, confirmations, UI.
     fn run_out(&mut self, out: Out) {
+        self.mark_closing(&out.msgs);
         self.send_all(out.msgs);
         if let Some(a) = out.app {
             self.action(a);
@@ -744,6 +1047,7 @@ impl App {
         if let Some(pane) = out.confirm_close
             && self.confirm("A process is still running in this terminal. End it?")
         {
+            self.closing.insert(pane);
             let msgs = self.view.close_pane(pane);
             self.send_all(msgs);
         }
@@ -755,6 +1059,7 @@ impl App {
         }
         match out.ui {
             Some(Ui::NewWindow) => self.new_window(),
+            Some(Ui::CloseTab(id)) => self.close_tab(id),
             Some(Ui::Palette) => self.view.open_palette(Mode::Palette, &self.spawn_ctx),
             Some(Ui::Picker) => self.view.open_palette(Mode::Picker, &self.spawn_ctx),
             Some(Ui::MoveTab) => self.view.open_palette(Mode::MoveTab, &self.spawn_ctx),
@@ -766,7 +1071,14 @@ impl App {
 
     fn confirm(&self, text: &str) -> bool {
         let text = wide(text);
-        unsafe { MessageBoxW(Some(self.win.hwnd()), PCWSTR(text.as_ptr()), windows::core::w!("Wraith"), MB_YESNO | MB_ICONQUESTION) == IDYES }
+        unsafe {
+            MessageBoxW(
+                Some(self.win.hwnd()),
+                PCWSTR(text.as_ptr()),
+                windows::core::w!("Bratan"),
+                MB_YESNO | MB_ICONQUESTION,
+            ) == IDYES
+        }
     }
 
     /// Another window is another client process: it attaches the most recently detached workspace or makes one.
@@ -780,7 +1092,9 @@ impl App {
 
     /// Change the focused pane's zoom delta (spec §3.4); chrome keeps the window font.
     fn zoom(&mut self, delta: impl FnOnce(f32) -> f32) {
-        let Some(pane) = self.view.focused() else { return };
+        let Some(pane) = self.view.focused() else {
+            return;
+        };
         if self.fonts.exhausted() {
             self.rebuild_fonts();
             if self.fonts.exhausted() {
@@ -788,10 +1102,13 @@ impl App {
             }
         }
         let profile = self.view.snapshot().pane(pane).map(|m| m.profile.clone());
-        let p = profile.as_deref().and_then(|n| self.spawn_ctx.profiles.iter().find(|p| p.name == n));
+        let p = profile
+            .as_deref()
+            .and_then(|n| self.spawn_ctx.profiles.iter().find(|p| p.name == n));
         // Keep the delta inside the clamp, so zooming back from a limit takes effect at once.
         let base = appearance(p, &self.config, 0.0, &|_| true).size_pt;
-        let delta = crate::view::round_zoom(clamp_font_size(base + delta(self.view.zoom(pane))) - base);
+        let delta =
+            crate::view::round_zoom(clamp_font_size(base + delta(self.view.zoom(pane))) - base);
         let look = self.look_for(profile.as_deref(), delta);
         let msgs = self.view.set_zoom(pane, delta, look);
         self.send_all(msgs);
@@ -820,20 +1137,32 @@ impl App {
         let clip = read_clipboard(self.win.hwnd())?;
         let meta = self.view.snapshot().pane(pane);
         let agent = meta.is_some_and(|m| m.agent.is_some());
-        let wsl = meta.is_some_and(|m| matches!(self.spawn_ctx.profile(Some(&m.profile)).kind, wraith_server::profile::ShellKind::Wsl { .. }));
+        let wsl = meta.is_some_and(|m| {
+            matches!(
+                self.spawn_ctx.profile(Some(&m.profile)).kind,
+                bratan_server::profile::ShellKind::Wsl { .. }
+            )
+        });
         let toast = |app: &mut Self, text: String| crate::reload::toast_text(app, "paste", text);
         match clip {
             Clip::Text(t) => Some(t),
             Clip::Files(f) => Some(crate::paste::paths_text(&f, wsl)),
             Clip::Image(_) if !agent => {
-                toast(self, "The clipboard holds an image; it pastes only into an agent".into());
+                toast(
+                    self,
+                    "The clipboard holds an image; it pastes only into an agent".into(),
+                );
                 None
             }
             Clip::Image(None) => {
                 toast(self, "Couldn't read the clipboard image".into());
                 None
             }
-            Clip::Image(Some(png)) => match crate::paste::save_png(&std::env::temp_dir().join("wraith"), &png, std::time::SystemTime::now()) {
+            Clip::Image(Some(png)) => match crate::paste::save_png(
+                &std::env::temp_dir().join("bratan"),
+                &png,
+                std::time::SystemTime::now(),
+            ) {
                 Ok(p) => Some(crate::paste::paths_text(&[p.display().to_string()], wsl)),
                 Err(e) => {
                     toast(self, format!("Couldn't save the clipboard image: {e}"));
@@ -857,14 +1186,50 @@ impl App {
     }
 
     fn close_tab(&mut self, tab: TabId) {
-        let running = self.view.snapshot().tab(tab).is_some_and(|t| t.root.leaves().iter().any(|p| self.view.pane_exit(*p).is_none()));
-        if !running || self.confirm("A process is still running in this tab. End it?") {
-            self.link.send(ClientMsg::Model(wraith_proto::model::ModelCmd::CloseTab(tab)));
+        let out = self.view.request_tab_close(tab, &self.spawn_ctx);
+        self.run_out(out);
+        self.request_redraw();
+    }
+
+    fn confirm_tab_close(&mut self, tab: TabId) {
+        if self
+            .view
+            .snapshot()
+            .tab(tab)
+            .is_some_and(|target| Some(target.workspace) == self.view.workspace())
+        {
+            self.view
+                .open_palette(Mode::ConfirmTab(tab), &self.spawn_ctx);
+            self.request_redraw();
+        }
+    }
+
+    /// Remember the panes these messages close, so their exit events are not mistaken for the shell
+    /// exiting on its own: that would close the window when one pane is left.
+    fn mark_closing(&mut self, msgs: &[ClientMsg]) {
+        let snap = self.view.snapshot().clone();
+        for m in msgs {
+            if let ClientMsg::Model(cmd) = m {
+                match cmd {
+                    bratan_proto::model::ModelCmd::ClosePane(p) => {
+                        self.closing.insert(*p);
+                    }
+                    bratan_proto::model::ModelCmd::CloseTab(t) => {
+                        if let Some(tab) = snap.tab(*t) {
+                            self.closing.extend(tab.root.leaves());
+                        }
+                    }
+                    _ => {}
+                }
+            }
         }
     }
 
     /// Window X: close the window, keep the workspace's shells running in the server for the next launch.
     fn detach_and_close(&mut self) {
+        if self.quick.is_none() {
+            self.win.save_placement();
+        }
         if !self.server_stopped {
             self.link.finish(ClientMsg::DetachWindow);
         }
@@ -876,11 +1241,22 @@ impl App {
     fn reconnect(&mut self) {
         match attach_with_restart(self.win.hwnd(), &self.pipe_name) {
             Some(link) => {
-                start_forwarder(&link, self.forward_tx.clone(), self.woken.clone(), self.server_lost.clone(), self.win.hwnd());
+                start_forwarder(
+                    &link,
+                    self.forward_tx.clone(),
+                    self.woken.clone(),
+                    self.server_lost.clone(),
+                    self.win.hwnd(),
+                );
                 match &self.quick {
                     Some(st) if st.attached => _ = link.send(ClientMsg::AttachQuick),
-                    Some(_) => {} // not summoned yet: it attaches on the first show
-                    None => _ = link.send(ClientMsg::AttachWindow { workspace: None }),
+                    Some(_) => _ = link.send(ClientMsg::QuickTerminal), // not summoned yet: it attaches on the first show
+                    None => {
+                        _ = link.send(ClientMsg::AttachWindow { workspace: None });
+                        _ = link.send(ClientMsg::ExitOnLastWindow(
+                            self.config.server_exit_on_last_window,
+                        ));
+                    }
                 }
                 self.link = link;
                 self.foreground = false; // a new server starts at false; resent by the next sync
@@ -896,40 +1272,99 @@ impl App {
     fn mouse(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) {
         let mut x = i32::from((lparam.0 & 0xffff) as i16);
         let mut y = i32::from(((lparam.0 >> 16) & 0xffff) as i16);
+        if let Some(mode) = self.view.tab_popup() {
+            let layout = self.view.palette_layout().unwrap();
+            let y = y - self.popup_offset_y;
+            let row = layout
+                .rows
+                .iter()
+                .find(|(_, r)| r.contains(x, y))
+                .map(|(i, _)| *i);
+            match msg {
+                WM_MOUSEMOVE if matches!(mode, Mode::TabMenu(..)) => {
+                    if let Some(i) = row {
+                        self.view.popup_select(i);
+                        self.dirty = true;
+                    }
+                }
+                WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
+                    if let Some(i) = row.filter(|_| msg == WM_LBUTTONDOWN) {
+                        self.view.popup_select(i);
+                        let out = self.view.accept_palette(&self.spawn_ctx);
+                        self.run_out(out);
+                    } else if !layout.panel.contains(x, y) && matches!(mode, Mode::TabMenu(..)) {
+                        self.view.dismiss_popup();
+                    } else if matches!(mode, Mode::RenameTab(_)) {
+                        self.view.popup_select(0);
+                    }
+                    self.request_redraw();
+                }
+                _ => {}
+            }
+            return;
+        }
         let shift = unsafe { GetKeyState(i32::from(VK_SHIFT.0)) } < 0;
         let alt = unsafe { GetKeyState(i32::from(VK_MENU.0)) } < 0;
         if msg == WM_MOUSEWHEEL {
-            let n = wheel_notches(&mut self.wheel_acc, ((wparam.0 >> 16) & 0xffff) as i16);
+            let delta = ((wparam.0 >> 16) & 0xffff) as i16;
             // Wheel coordinates are screen-relative.
             let mut pt = POINT { x, y };
             unsafe {
                 let _ = ScreenToClient(self.win.hwnd(), &mut pt);
             }
-            match self.view.hit(pt.x, pt.y) {
+            let hit = self.view.hit(pt.x, pt.y);
+            // A popup owns even partial notches, empty results and attempts past either end.
+            if let Hit::Settings(h) = hit
+                && h.in_list()
+                && let Some(settings) = self.view.settings_mut()
+            {
+                settings.list_wheel(delta, Instant::now());
+                self.view.cancel_tooltip();
+                self.dirty = true;
+                return;
+            }
+            let n = wheel_notches(&mut self.wheel_acc, delta);
+            if n == 0 {
+                return;
+            }
+            match hit {
                 Hit::PaletteRow(_) | Hit::Palette => {
                     self.view.scroll_palette(-n);
                     self.dirty = true;
                     return;
                 }
                 Hit::Settings(_) => {
-                    if let Some(s) = self.view.settings_mut() {
-                        s.scroll(-n);
-                    }
+                    self.dismiss_settings_list();
+                    self.view.scroll_settings(-n);
                     self.dirty = true;
                     return;
                 }
                 Hit::Menu(_) => return,
                 _ => {}
             }
-            let pane = match self.view.hit(pt.x, pt.y) {
+            let pane = match hit {
                 Hit::Pane(p) => Some(p),
                 _ => self.view.focused(),
             };
-            let Some((pane, rect)) = pane.and_then(|p| self.view.panes.get(&p).map(|v| (p, v.rect))) else { return };
-            let button = if n > 0 { MouseButton::WheelUp } else { MouseButton::WheelDown };
+            let Some((pane, rect)) =
+                pane.and_then(|p| self.view.panes.get(&p).map(|v| (p, v.rect)))
+            else {
+                return;
+            };
+            let button = if n > 0 {
+                MouseButton::WheelUp
+            } else {
+                MouseButton::WheelDown
+            };
             let pad = self.view.look(pane).pad;
             for _ in 0..n.unsigned_abs() {
-                let ev = MouseEvent { x_px: (pt.x - rect.x - pad.0) as f32, y_px: (pt.y - rect.y - pad.1) as f32, button: Some(button), action: MouseAction::Press, mods: Mods(0) };
+                let ev = MouseEvent {
+                    x_px: (pt.x - rect.x - pad.0) as f32,
+                    y_px: (pt.y - rect.y - pad.1) as f32,
+                    button: Some(button),
+                    action: MouseAction::Press,
+                    mods: Mods(0),
+                };
                 self.send_pane(pane, PaneCmd::Mouse(ev));
             }
             return;
@@ -937,11 +1372,18 @@ impl App {
         if self.view.dragging() || self.view.dragging_tab() {
             match msg {
                 WM_MOUSEMOVE => {
-                    let msgs = if self.view.dragging_tab() { self.view.drag_tab(x, y) } else { self.view.drag_divider(x, y) };
+                    let msgs = if self.view.dragging_tab() {
+                        self.view.drag_tab(x, y)
+                    } else {
+                        self.view.drag_divider(x, y)
+                    };
                     self.send_all(msgs);
                     self.dirty = true;
                 }
                 WM_LBUTTONUP => {
+                    if self.view.dragging_tab() {
+                        self.view.hover_at(x, y);
+                    }
                     let msgs = self.view.drop_tab();
                     self.send_all(msgs);
                     self.view.end_drag();
@@ -957,7 +1399,12 @@ impl App {
         }
         if msg == WM_MOUSEMOVE {
             // Ask for WM_MOUSELEAVE so the hover-revealed sidebar can start its grace when the pointer leaves.
-            let mut track = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: self.win.hwnd(), dwHoverTime: 0 };
+            let mut track = TRACKMOUSEEVENT {
+                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: self.win.hwnd(),
+                dwHoverTime: 0,
+            };
             unsafe {
                 let _ = TrackMouseEvent(&mut track);
             }
@@ -992,26 +1439,73 @@ impl App {
             }
             return;
         }
-        // A press while the settings panel is open: its parts act; anywhere else, the gear included,
-        // closes it (and the press goes no further).
+        if matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN)
+            && self.view.settings().is_some_and(|s| s.list().is_some())
+            && !matches!(hit, Hit::Settings(h) if h.in_list())
+        {
+            self.dismiss_settings_list();
+            return;
+        }
+        if msg == WM_RBUTTONDOWN && self.view.palette().is_none() {
+            match hit {
+                Hit::NewTab => return self.toggle_menu(),
+                Hit::Tab(id) | Hit::TabClose(id) | Hit::SidebarTab(id) => {
+                    self.view
+                        .open_palette(Mode::TabMenu(id, x, y), &self.spawn_ctx);
+                    self.request_redraw();
+                    return;
+                }
+                _ => {}
+            }
+        }
+        // A press while the settings page is open: its parts act; its own tab or the gear closes it;
+        // another tab closes the page and still takes the press; anywhere else the press goes no further.
         if msg == WM_LBUTTONDOWN && self.view.settings().is_some() {
             self.dirty = true;
             match hit {
                 Hit::Settings(h) => {
+                    self.view.cancel_tooltip();
                     if h != SettingsHit::Panel {
                         self.view.press(hit.clone());
                     }
-                    let edit = self.view.settings_mut().and_then(|s| s.click(&h, &self.config));
+                    let edit = self
+                        .view
+                        .settings_mut()
+                        .and_then(|s| s.click(&h, &self.config));
                     if let Some(e) = edit {
                         self.apply_edit(e);
                     }
+                    return;
                 }
-                _ => self.close_settings(),
+                Hit::SettingsTabClose => return self.close_settings(),
+                // A tab like any other: clicking the selected tab or the gear changes nothing.
+                Hit::SettingsTab => {}
+                Hit::Gear => {
+                    self.view.press(hit);
+                    return;
+                }
+                // Another tab takes the window; the settings tab stays open, waiting to be picked again.
+                Hit::Tab(_)
+                | Hit::TabClose(_)
+                | Hit::NewTab
+                | Hit::Workspace(_)
+                | Hit::NewWorkspace
+                | Hit::SidebarTab(_)
+                | Hit::Agent(_) => self.view.hide_settings(),
+                _ => return,
             }
-            return;
         }
         if msg == WM_LBUTTONDOWN {
-            if !matches!(hit, Hit::Pane(_) | Hit::Divider(_) | Hit::Sidebar | Hit::Bar | Hit::None | Hit::PaletteRow(_) | Hit::Palette) {
+            if !matches!(
+                hit,
+                Hit::Pane(_)
+                    | Hit::Divider(_)
+                    | Hit::Sidebar
+                    | Hit::Bar
+                    | Hit::None
+                    | Hit::PaletteRow(_)
+                    | Hit::Palette
+            ) {
                 self.view.press(hit.clone());
                 self.dirty = true;
             }
@@ -1051,17 +1545,24 @@ impl App {
                     return;
                 }
                 Hit::Tab(t) => {
-                    self.link.send(ClientMsg::Model(wraith_proto::model::ModelCmd::SelectTab(t)));
+                    self.send_all(self.view.tab_click(t));
                     // A press on a tab may become a drag along the bar (reorder).
-                    self.view.start_tab_drag(t);
+                    self.view.grab_tab(t, x);
                     unsafe {
                         SetCapture(self.win.hwnd());
                     }
                     return;
                 }
                 Hit::TabClose(t) => return self.close_tab(t),
+                Hit::SettingsTab => {
+                    self.view.grab_settings(x);
+                    unsafe {
+                        SetCapture(self.win.hwnd());
+                    }
+                    return;
+                }
+                Hit::SettingsTabClose => return self.close_settings(),
                 Hit::NewTab => return self.action(Action::NewTab),
-                Hit::NewTabMenu => return self.toggle_menu(),
                 Hit::Pane(p) => {
                     let msgs = self.view.pane_click(p);
                     self.send_all(msgs);
@@ -1069,18 +1570,32 @@ impl App {
                 _ => return,
             }
         }
-        let pane = self.mouse_down.or(if let Hit::Pane(p) = hit { Some(p) } else { None });
+        let pane = self.mouse_down.or(if let Hit::Pane(p) = hit {
+            Some(p)
+        } else {
+            None
+        });
         let Some(pane) = pane else { return };
-        let (copy_on_select, right_paste) = (self.config.copy_on_select, self.config.right_click_action == RightClick::Paste);
+        let (copy_on_select, right_paste) = (
+            self.config.copy_on_select,
+            self.config.right_click_action == RightClick::Paste,
+        );
         let right_menu = self.config.right_click_action == RightClick::Menu;
         let (mut open_menu, mut paste) = (false, false);
         let look = self.view.look(pane);
         let (m, pad) = (self.fonts.get(look.font).metrics(), look.pad);
-        let Some(pv) = self.view.panes.get_mut(&pane) else { return };
+        let Some(pv) = self.view.panes.get_mut(&pane) else {
+            return;
+        };
         let (ox, oy) = (pv.rect.x + pad.0, pv.rect.y + pad.1);
         // Ctrl+click on a URL opens it, even when the program in the pane tracks the mouse.
         if msg == WM_LBUTTONDOWN && unsafe { GetKeyState(i32::from(VK_CONTROL.0)) } < 0 {
-            let (cx, cy) = pixel_to_cell(x.max(ox) as f32, y.max(oy) as f32, (ox as f32, oy as f32), &m);
+            let (cx, cy) = pixel_to_cell(
+                x.max(ox) as f32,
+                y.max(oy) as f32,
+                (ox as f32, oy as f32),
+                &m,
+            );
             if let Some(url) = self.grids.get(&pane).and_then(|g| g.url_at(cx, cy)) {
                 return open_url(&url);
             }
@@ -1095,13 +1610,22 @@ impl App {
                 WM_MBUTTONUP => (Some(MouseButton::Middle), MouseAction::Release),
                 _ => (None, MouseAction::Motion),
             };
-            let ev = MouseEvent { x_px: (x - ox) as f32, y_px: (y - oy) as f32, button, action, mods: Mods(0) };
+            let ev = MouseEvent {
+                x_px: (x - ox) as f32,
+                y_px: (y - oy) as f32,
+                button,
+                action,
+                mods: Mods(0),
+            };
             return self.send_pane(pane, PaneCmd::Mouse(ev));
         }
         x = x.max(ox);
         y = y.max(oy);
         let cell = pixel_to_cell(x as f32, y as f32, (ox as f32, oy as f32), &m);
-        let cell = (cell.0.min(pv.cells.0.saturating_sub(1)), cell.1.min(pv.cells.1.saturating_sub(1)));
+        let cell = (
+            cell.0.min(pv.cells.0.saturating_sub(1)),
+            cell.1.min(pv.cells.1.saturating_sub(1)),
+        );
         let mut out = Vec::new();
         match msg {
             WM_LBUTTONDOWN => {
@@ -1144,28 +1668,60 @@ impl App {
         let msgs = self.view.pane_click(pane);
         self.send_all(msgs);
         self.view.focus_local(pane);
-        let has_selection = self.grids.get(&pane).is_some_and(GridRenderer::has_selection);
+        let has_selection = self
+            .grids
+            .get(&pane)
+            .is_some_and(GridRenderer::has_selection);
         let items = chrome::context_menu(has_selection, &self.config.keybinds);
+        let rows = items.iter().map(|item| {
+            let flags = match item.action {
+                None => MF_SEPARATOR,
+                Some(_) if item.enabled => MF_STRING,
+                Some(_) => MF_STRING | MF_GRAYED,
+            };
+            (item.label.as_str(), flags)
+        });
+        if let Some(a) = self
+            .popup_choice(x, y, rows)
+            .and_then(|i| items.get(i))
+            .and_then(|it| it.action)
+        {
+            self.action(a);
+        }
+    }
+
+    fn popup_choice<'a>(
+        &self,
+        x: i32,
+        y: i32,
+        rows: impl IntoIterator<
+            Item = (
+                &'a str,
+                windows::Win32::UI::WindowsAndMessaging::MENU_ITEM_FLAGS,
+            ),
+        >,
+    ) -> Option<usize> {
         let hwnd = self.win.hwnd();
-        let chosen = unsafe {
-            let Ok(menu) = CreatePopupMenu() else { return };
-            for (i, item) in items.iter().enumerate() {
-                let label = wide(&item.label);
-                let flags = match item.action {
-                    None => MF_SEPARATOR,
-                    Some(_) if item.enabled => MF_STRING,
-                    Some(_) => MF_STRING | MF_GRAYED,
-                };
+        unsafe {
+            let menu = CreatePopupMenu().ok()?;
+            for (i, (text, flags)) in rows.into_iter().enumerate() {
+                let label = wide(text);
                 let _ = AppendMenuW(menu, flags, i + 1, PCWSTR(label.as_ptr()));
             }
             let mut pt = POINT { x, y };
             let _ = ClientToScreen(hwnd, &mut pt);
-            let id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, None, hwnd, None).0 as usize;
+            let id = TrackPopupMenu(
+                menu,
+                TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                pt.x,
+                pt.y,
+                None,
+                hwnd,
+                None,
+            )
+            .0 as usize;
             let _ = DestroyMenu(menu);
-            id.checked_sub(1).and_then(|i| items.get(i)).and_then(|it| it.action)
-        };
-        if let Some(a) = chosen {
-            self.action(a);
+            id.checked_sub(1)
         }
     }
 
@@ -1177,7 +1733,15 @@ impl App {
             }
             WinMsg::DpiChanged { suggested: r, .. } => {
                 unsafe {
-                    let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+                    let _ = SetWindowPos(
+                        hwnd,
+                        None,
+                        r.left,
+                        r.top,
+                        r.right - r.left,
+                        r.bottom - r.top,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
                 }
                 let (w, h) = self.win.client_size();
                 self.size_px = (w, h);
@@ -1192,7 +1756,11 @@ impl App {
                 }
                 return Some(LRESULT(0));
             }
-            WinMsg::Raw { msg, wparam, lparam } => match msg {
+            WinMsg::Raw {
+                msg,
+                wparam,
+                lparam,
+            } => match msg {
                 WM_KEYDOWN | WM_SYSKEYDOWN => {
                     let vk = wparam.0 as u16;
                     let mut state = [0u8; 256];
@@ -1208,14 +1776,24 @@ impl App {
                     }
                     if msg == WM_SYSKEYDOWN && vk == VK_SPACE.0 {
                         // Alt+Space: the window menu. Keys skip TranslateMessage, so no WM_SYSCHAR would open it.
-                        unsafe { DefWindowProcW(hwnd, WM_SYSCOMMAND, WPARAM(SC_KEYMENU as usize), LPARAM(i32::from(b' ') as isize)) };
+                        unsafe {
+                            DefWindowProcW(
+                                hwnd,
+                                WM_SYSCOMMAND,
+                                WPARAM(SC_KEYMENU as usize),
+                                LPARAM(i32::from(b' ') as isize),
+                            )
+                        };
                         return Some(LRESULT(0));
                     }
                     let sc = ((lparam.0 >> 16) & 0xff) as u16;
                     let ext = (lparam.0 >> 24) & 1 == 1;
                     let repeat = (lparam.0 >> 30) & 1 == 1;
                     let hkl = unsafe { GetKeyboardLayout(0) };
-                    if let Some(ev) = self.keys.on_keydown(vk, sc, ext, repeat, &state, hkl) {
+                    if let Some(mut ev) = self.keys.on_keydown(vk, sc, ext, repeat, &state, hkl) {
+                        if let Some(record) = &mut ev.win32 {
+                            record.repeat_count = (lparam.0 as u16).max(1);
+                        }
                         crate::reload::note_input(self);
                         self.on_key(ev);
                     }
@@ -1227,7 +1805,19 @@ impl App {
                         let _ = GetKeyboardState(&mut state);
                     }
                     let hkl = unsafe { GetKeyboardLayout(0) };
-                    let ev = self.keys.on_keyup(wparam.0 as u16, ((lparam.0 >> 16) & 0xff) as u16, (lparam.0 >> 24) & 1 == 1, &state, hkl);
+                    let mut ev = self.keys.on_keyup(
+                        wparam.0 as u16,
+                        ((lparam.0 >> 16) & 0xff) as u16,
+                        (lparam.0 >> 24) & 1 == 1,
+                        &state,
+                        hkl,
+                    );
+                    if let Some(record) = &mut ev.win32 {
+                        record.repeat_count = (lparam.0 as u16).max(1);
+                        if msg == WM_SYSKEYUP {
+                            record.units.clear();
+                        }
+                    }
                     self.on_key(ev);
                     return Some(LRESULT(0));
                 }
@@ -1238,12 +1828,21 @@ impl App {
                     {
                         let look = self.view.look(p);
                         let (m, pad) = (self.fonts.get(look.font).metrics(), look.pad);
-                        Ime::set_candidate_pos(hwnd, v.rect.x + pad.0 + (u32::from(c.0) * m.w) as i32, v.rect.y + pad.1 + (u32::from(c.1) * m.h) as i32, m.h as i32);
+                        Ime::set_candidate_pos(
+                            hwnd,
+                            v.rect.x + pad.0 + (u32::from(c.0) * m.w) as i32,
+                            v.rect.y + pad.1 + (u32::from(c.1) * m.h) as i32,
+                            m.h as i32,
+                        );
                     }
                 }
-                // Wraith draws the composition itself; the IME still shows its candidate list.
+                // Bratan draws the composition itself; the IME still shows its candidate list.
                 WM_IME_SETCONTEXT => {
-                    let lp = LPARAM(lparam.0 & !(windows::Win32::UI::Input::Ime::ISC_SHOWUICOMPOSITIONWINDOW as isize));
+                    let lp = LPARAM(
+                        lparam.0
+                            & !(windows::Win32::UI::Input::Ime::ISC_SHOWUICOMPOSITIONWINDOW
+                                as isize),
+                    );
                     return Some(unsafe { DefWindowProcW(hwnd, msg, wparam, lp) });
                 }
                 WM_IME_ENDCOMPOSITION => {
@@ -1276,17 +1875,23 @@ impl App {
                 }
                 WM_MOUSELEAVE => {
                     self.view.pointer_left(Instant::now());
+                    self.dirty = true;
                 }
                 WM_NCHITTEST => return Some(LRESULT(self.nc_hit_test(lparam))),
                 WM_NCMOUSEMOVE => {
-                    let mut track = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE | TME_NONCLIENT, hwndTrack: hwnd, dwHoverTime: 0 };
+                    let mut track = TRACKMOUSEEVENT {
+                        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE | TME_NONCLIENT,
+                        hwndTrack: hwnd,
+                        dwHoverTime: 0,
+                    };
                     unsafe {
                         let _ = TrackMouseEvent(&mut track);
                     }
-                    self.set_caption_hover(Self::caption_of(wparam.0));
+                    self.dirty |= self.view.set_caption_hover(Self::caption_of(wparam.0));
                 }
                 WM_NCMOUSELEAVE => {
-                    self.set_caption_hover(None);
+                    self.dirty |= self.view.set_caption_hover(None);
                     self.caption_down = None;
                 }
                 WM_NCLBUTTONDOWN if Self::caption_of(wparam.0).is_some() => {
@@ -1311,7 +1916,12 @@ impl App {
                             _ => SC_CLOSE,
                         };
                         unsafe {
-                            let _ = PostMessageW(Some(hwnd), WM_SYSCOMMAND, WPARAM(sc as usize), LPARAM(0));
+                            let _ = PostMessageW(
+                                Some(hwnd),
+                                WM_SYSCOMMAND,
+                                WPARAM(sc as usize),
+                                LPARAM(0),
+                            );
                         }
                     }
                     self.dirty = true;
@@ -1340,7 +1950,7 @@ impl App {
                     return Some(LRESULT(1));
                 }
                 WM_SETTINGCHANGE => {
-                    self.motion.on = crate::window::animations_enabled();
+                    self.refresh_animations();
                 }
                 WM_CAPTURECHANGED => {
                     if self.view.dragging_tab() {
@@ -1353,14 +1963,16 @@ impl App {
                 }
                 WM_SETFOCUS | WM_KILLFOCUS => {
                     if msg == WM_KILLFOCUS {
+                        self.dismiss_settings_list();
                         self.view.release();
                         self.ime.end();
                     }
                     self.focused = msg == WM_SETFOCUS;
                     self.dirty = true;
                 }
-                WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE | WM_MOUSEWHEEL | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MBUTTONDOWN | WM_MBUTTONUP => {
-                    self.set_caption_hover(None);
+                WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE | WM_MOUSEWHEEL | WM_RBUTTONDOWN
+                | WM_RBUTTONUP | WM_MBUTTONDOWN | WM_MBUTTONUP => {
+                    self.dirty |= self.view.set_caption_hover(None);
                     self.mouse(msg, wparam, lparam);
                     return Some(LRESULT(0));
                 }
@@ -1374,7 +1986,10 @@ impl App {
                         return Some(LRESULT(0));
                     }
                     unsafe {
-                        let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(hwnd, windows::Win32::UI::WindowsAndMessaging::SW_RESTORE);
+                        let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
+                            hwnd,
+                            windows::Win32::UI::WindowsAndMessaging::SW_RESTORE,
+                        );
                         let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd);
                     }
                     return Some(LRESULT(0));
@@ -1398,18 +2013,17 @@ impl App {
         None
     }
 
-    fn set_caption_hover(&mut self, c: Option<Caption>) {
-        if self.caption_hover != c {
-            self.caption_hover = c;
-            self.view.restart_tooltip();
-            self.dirty = true;
-        }
-    }
-
     fn set_title(&mut self) {
         let snap = self.view.snapshot();
-        let Some(tab) = self.view.active_tab().map(|t| t.id) else { return };
-        let ws = self.view.workspace().and_then(|w| snap.workspace(w)).map(|w| w.name.clone()).unwrap_or_default();
+        let Some(tab) = self.view.active_tab().map(|t| t.id) else {
+            return;
+        };
+        let ws = self
+            .view
+            .workspace()
+            .and_then(|w| snap.workspace(w))
+            .map(|w| w.name.clone())
+            .unwrap_or_default();
         let title = format!("{} - {ws}", snap.tab_title(tab));
         if title != self.title {
             let w = wide(&title);
@@ -1432,9 +2046,11 @@ impl App {
             ServerMsg::Snapshot(s) => {
                 let msgs = self.view.on_snapshot(s, &self.spawn_ctx);
                 self.send_all(msgs);
-                let live: std::collections::HashSet<PaneId> = self.view.snapshot().panes.iter().map(|p| p.id).collect();
+                let live: std::collections::HashSet<PaneId> =
+                    self.view.snapshot().panes.iter().map(|p| p.id).collect();
                 self.grids.retain(|p, _| live.contains(p));
                 self.images.retain_panes(|p| live.contains(&p));
+                self.closing.retain(|p| live.contains(p));
                 self.set_title();
                 self.dirty = true;
             }
@@ -1451,19 +2067,33 @@ impl App {
                 self.dirty = true;
             }
             ServerMsg::Event { pane, ev } => self.on_pane_event(pane, ev),
+            ServerMsg::ConfirmTabClose(tab) => self.confirm_tab_close(tab),
             ServerMsg::Error(e) => {
                 tracing::warn!("server: {e}");
                 crate::reload::toast_text(self, "server", e);
             }
             ServerMsg::Notify { pane, title, body } => {
-                let visible = self.view.visible().iter().any(|(p, _)| *p == pane);
+                let visible = self.view.settings().is_none()
+                    && self.view.visible().iter().any(|(p, _)| *p == pane);
                 let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
                 self.sync_foreground();
-                let ways = crate::notify::notify_ways(&self.config.agent_notify, self.foreground, visible, u32::from(t.wHour) * 60 + u32::from(t.wMinute));
-                tracing::info!(pane, visible, foreground = self.foreground, ?ways, "agent notify");
+                let ways = crate::notify::notify_ways(
+                    &self.config.agent_notify,
+                    self.foreground,
+                    visible,
+                    u32::from(t.wHour) * 60 + u32::from(t.wMinute),
+                );
+                tracing::info!(
+                    pane,
+                    visible,
+                    foreground = self.foreground,
+                    ?ways,
+                    "agent notify"
+                );
                 self.notifier.show(ways, pane, &title, &body);
             }
-            ServerMsg::Welcome { .. } | ServerMsg::VersionMismatch { .. } | ServerMsg::Panes(_) => {}
+            ServerMsg::Welcome { .. } | ServerMsg::VersionMismatch { .. } | ServerMsg::Panes(_) => {
+            }
         }
     }
 
@@ -1476,25 +2106,54 @@ impl App {
                 let t = Instant::now();
                 let pipe = self.pipe.clone();
                 let fonts = self.fonts.get(self.view.look(pane).font);
-                let seq = f.seq;
-                let rows = f.dirty_rows.len();
-                self.grids.entry(pane).or_insert_with(|| GridRenderer::with_pipeline(pipe)).apply_owned(f, fonts);
-                tracing::debug!(seq, rows, apply_us = t.elapsed().as_micros() as u64, "frame arrived");
+                let (seq, rows) = (f.seq, f.dirty_rows.len());
+                self.grids
+                    .entry(pane)
+                    .or_insert_with(|| GridRenderer::with_pipeline(pipe))
+                    .apply_owned(f, fonts);
+                tracing::debug!(
+                    seq,
+                    rows,
+                    apply_us = t.elapsed().as_micros() as u64,
+                    "frame arrived"
+                );
                 crate::reload::note_frame(self);
                 self.last_seq = Some(seq);
                 self.dirty = true;
             }
-            PaneEvent::Title(_) | PaneEvent::Bell | PaneEvent::InputWritten { .. } | PaneEvent::Cwd(_) | PaneEvent::Agent(_) | PaneEvent::AgentProcess(_) | PaneEvent::ScrollbackSaved => {}
+            // The snapshot carries the unread state, including bells from other tabs.
+            PaneEvent::Title(_)
+            | PaneEvent::Bell
+            | PaneEvent::InputWritten { .. }
+            | PaneEvent::Cwd(_)
+            | PaneEvent::Agent(_)
+            | PaneEvent::AgentProcess(_)
+            | PaneEvent::ScrollbackSaved => {}
             PaneEvent::Clipboard(t) | PaneEvent::Copied(t) => set_clipboard(self.win.hwnd(), &t),
             PaneEvent::PasteNeedsConfirm(t) => {
                 let lines = t.lines().count().max(1);
-                let q = wide(&format!("Paste {lines} line(s) into the terminal?\n\n{}", t.chars().take(400).collect::<String>()));
-                let r = unsafe { MessageBoxW(Some(self.win.hwnd()), PCWSTR(q.as_ptr()), windows::core::w!("Wraith: paste"), MB_YESNO | MB_ICONQUESTION) };
+                let q = wide(&format!(
+                    "Paste {lines} line(s) into the terminal?\n\n{}",
+                    t.chars().take(400).collect::<String>()
+                ));
+                let r = unsafe {
+                    MessageBoxW(
+                        Some(self.win.hwnd()),
+                        PCWSTR(q.as_ptr()),
+                        windows::core::w!("Bratan: paste"),
+                        MB_YESNO | MB_ICONQUESTION,
+                    )
+                };
                 if r == IDYES {
                     self.send_pane(pane, PaneCmd::PasteConfirmed(t));
                 }
             }
             PaneEvent::Exited(code) => {
+                // A pane this window asked to close: its exit is ours to ignore, never a reason to
+                // close the window while other panes are open.
+                if self.closing.remove(&pane) {
+                    return;
+                }
                 match self.view.on_exit(pane, code, self.config.close_on_exit) {
                     ExitOut::Keep => {}
                     ExitOut::ClosePane(msgs) => self.send_all(msgs),
@@ -1517,8 +2176,16 @@ impl App {
                     v.mouse_tracking = on;
                 }
             }
-            PaneEvent::ImageUpload { image_id, width, height, rgba } => {
-                if let Err(e) = self.images.upload(&self.gpu, pane, image_id, width, height, &rgba) {
+            PaneEvent::ImageUpload {
+                image_id,
+                width,
+                height,
+                rgba,
+            } => {
+                if let Err(e) = self
+                    .images
+                    .upload(&self.gpu, pane, image_id, width, height, &rgba)
+                {
                     tracing::warn!(pane, image_id, "image upload: {e}");
                 }
                 self.dirty = true;
@@ -1586,12 +2253,14 @@ impl App {
     fn sync_foreground(&mut self) {
         let hwnd = self.win.hwnd();
         let fg = unsafe {
-            windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() == hwnd && !windows::Win32::UI::WindowsAndMessaging::IsIconic(hwnd).as_bool()
+            windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() == hwnd
+                && !windows::Win32::UI::WindowsAndMessaging::IsIconic(hwnd).as_bool()
         };
         if fg != self.foreground {
             self.foreground = fg;
             self.link.send(ClientMsg::Foreground(fg));
             if fg {
+                self.dirty = true;
                 self.notifier.clear_badge();
             }
         }
@@ -1599,7 +2268,11 @@ impl App {
 
     fn idle(&mut self, signaled: bool) -> Idle {
         if self.quit {
-            return Idle { ctl: LoopControl::Exit, sleep_ms: 0, wait_on: None };
+            return Idle {
+                ctl: LoopControl::Exit,
+                sleep_ms: 0,
+                wait_on: None,
+            };
         }
         // The loop's wait on the frame-latency object acquired a present for us.
         self.present_token |= signaled;
@@ -1609,9 +2282,19 @@ impl App {
             self.sync_foreground();
             self.drain_server_msgs();
             crate::reload::poll(self);
-            let sleep_ms = crate::reload::next_deadline(self).map_or(u32::MAX, |t| t.saturating_duration_since(Instant::now()).as_millis() as u32 + 1);
-            let ctl = if self.quit { LoopControl::Exit } else { LoopControl::Continue };
-            return Idle { ctl, sleep_ms, wait_on: None };
+            let sleep_ms = crate::reload::next_deadline(self).map_or(u32::MAX, |t| {
+                t.saturating_duration_since(Instant::now()).as_millis() as u32 + 1
+            });
+            let ctl = if self.quit {
+                LoopControl::Exit
+            } else {
+                LoopControl::Continue
+            };
+            return Idle {
+                ctl,
+                sleep_ms,
+                wait_on: None,
+            };
         }
         self.sync_foreground();
         self.drain_server_msgs();
@@ -1631,7 +2314,12 @@ impl App {
             self.next_frame = now + self.motion.frame_interval(now).unwrap_or_default();
             self.dirty = true;
         }
-        let spinning = self.view.tab_layout().0.iter().any(|(t, _)| self.view.tab_agent(*t).is_some_and(|a| a.state == AgentState::Working));
+        let spinning = self.motion.on
+            && self.view.tab_layout().0.iter().any(|(t, _)| {
+                self.view
+                    .tab_agent(*t)
+                    .is_some_and(|a| a.state == AgentState::Working)
+            });
         if spinning && now >= self.next_spin {
             self.next_spin = now + Duration::from_millis(SPIN_MS as u64);
             self.dirty = true;
@@ -1639,9 +2327,20 @@ impl App {
         let slide = crate::quick::tick(self, now);
         crate::reload::poll(self);
         self.try_render(false);
-        let until_blink = self.next_blink.saturating_duration_since(Instant::now()).as_millis() as u32;
-        let mut sleep = if self.config.cursor_style_blink { until_blink.max(1) } else { 1000 };
-        if let Some(t) = crate::reload::next_deadline(self).into_iter().chain(self.view.next_deadline()).min() {
+        let until_blink = self
+            .next_blink
+            .saturating_duration_since(Instant::now())
+            .as_millis() as u32;
+        let mut sleep = if self.config.cursor_style_blink {
+            until_blink.max(1)
+        } else {
+            1000
+        };
+        if let Some(t) = crate::reload::next_deadline(self)
+            .into_iter()
+            .chain(self.view.next_deadline())
+            .min()
+        {
             sleep = sleep.min(t.saturating_duration_since(Instant::now()).as_millis() as u32 + 1);
         }
         if spinning {
@@ -1658,20 +2357,38 @@ impl App {
             sleep = sleep.min(w.as_millis() as u32);
         }
         // A pending key sequence must time out even with no other activity.
-        let sleep_ms = if self.matcher.since.is_some() { sleep.min(100) } else { sleep };
+        let sleep_ms = if self.matcher.since.is_some() {
+            sleep.min(100)
+        } else {
+            sleep
+        };
         // Still dirty: wake as soon as the compositor can take the frame.
         let wait_on = (self.dirty && !self.present_token).then(|| self.sc.waitable());
-        Idle { ctl: LoopControl::Continue, sleep_ms, wait_on }
+        Idle {
+            ctl: LoopControl::Continue,
+            sleep_ms,
+            wait_on,
+        }
     }
 
     pub(crate) fn request_redraw(&mut self) {
         self.dirty = true;
     }
 
+    pub(crate) fn refresh_animations(&mut self) {
+        self.motion.set_enabled(
+            self.config
+                .animations
+                .unwrap_or_else(crate::window::animations_enabled),
+        );
+        self.request_redraw();
+    }
+
     /// Re-read keyboard focus from Windows after the window was shown or hidden from inside a message
     /// handler, whose nested WM_SETFOCUS / WM_KILLFOCUS never reach the app (it is borrowed).
     pub(crate) fn sync_focus(&mut self) {
-        let focused = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetFocus() } == self.win.hwnd();
+        let focused =
+            unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetFocus() } == self.win.hwnd();
         if self.focused && !focused {
             self.view.release();
             self.ime.end();
@@ -1682,7 +2399,15 @@ impl App {
 
     /// A plain Windows toast (no pane to focus on click).
     pub(crate) fn notify_text(&mut self, title: &str, body: &str) {
-        self.notifier.show(crate::notify::Ways { toast: true, ..Default::default() }, 0, title, body);
+        self.notifier.show(
+            crate::notify::Ways {
+                toast: true,
+                ..Default::default()
+            },
+            0,
+            title,
+            body,
+        );
     }
 
     /// Catch up after the window was moved from inside a message handler, whose nested WM_SIZE and
@@ -1704,27 +2429,38 @@ impl App {
 
     pub(crate) fn rebuild_spawn_ctx(&mut self) {
         self.spawn_ctx = build_spawn_ctx(&self.config);
-        self.view.set_dim_opacity(self.config.unfocused_split_opacity);
+        self.profile_icons.reload(&self.spawn_ctx.profiles);
+        self.view
+            .set_dim_opacity(self.config.unfocused_split_opacity);
     }
 
     /// Apply a reload's swap chain decision (spec §4.2); `was_wanted` is the answer before it.
     pub(crate) fn sync_swapchain(&mut self, was_wanted: bool) {
         let want = needs_transparency(&self.config, &self.spawn_ctx.profiles);
         if swapchain_change(self.sc.is_composition(), was_wanted, want) == ScChange::KeepAndNotify {
-            crate::reload::toast_text(self, "transparency", "Transparency applies to new windows".into());
+            crate::reload::toast_text(
+                self,
+                "transparency",
+                "Transparency applies to new windows".into(),
+            );
         }
     }
 
     /// Send each pane in view its profile's colors (after a config reload).
     pub(crate) fn resend_colors(&mut self) {
-        for (p, _) in self.view.visible() {
-            let profile = self.view.snapshot().pane(p).map_or("", |m| m.profile.as_str());
-            let cmd = self.spawn_ctx.set_colors(profile);
-            self.send_pane(p, cmd);
-        }
+        let msgs = self.view.refresh_colors(&self.spawn_ctx);
+        self.send_all(msgs);
     }
 
     fn render(&mut self, atlas_retrying: bool) -> RenderAttempt {
+        // Resize and paint messages may render before the next idle foreground check.
+        if self
+            .view
+            .active_tab()
+            .is_some_and(|t| self.view.tab_unread(t.id))
+        {
+            self.sync_foreground();
+        }
         self.dirty = false;
         if self.sc.rtv().is_none() {
             // A resize failed and couldn't go back: nothing to draw on. Keep the present slot (it wasn't
@@ -1737,55 +2473,162 @@ impl App {
         let t0 = Instant::now();
         let m = self.fonts.get(0).metrics();
         let c = &self.config;
-        let rgb = |p: wraith_config::Rgb| (p.0, p.1, p.2);
-        let (bg, fg) = (rgb(c.background), rgb(c.foreground));
-        let accent = c.selection_background.map_or((0x61, 0xaf, 0xef), rgb);
+        let rgb = |p: bratan_config::Rgb| (p.0, p.1, p.2);
+        // Chrome follows the active pane's profile theme so tab switches update the
+        // bar, border, hover washes, and active card in one frame.
+        let active_profile = self
+            .view
+            .active_tab()
+            .and_then(|t| self.view.tab_profile(t.id));
+        let (fg, bg) = active_profile
+            .map(|profile| {
+                let (fg, bg, _) = self.spawn_ctx.colors(profile);
+                (fg, bg)
+            })
+            .unwrap_or((rgb(c.foreground), rgb(c.background)));
+        let accent = c.selection_background.map_or(fg, rgb);
         let col = chrome_colors(bg, fg, accent);
-        // Where this window's focus is: accent while it is the active window, dimmed otherwise.
-        let cue = if self.focused { accent } else { col.bar_fg_dim };
+        // The hairline that outlines the selected tab and the content's top edge.
+        let border = col.divider;
+        let now = Instant::now();
+        // Where this window's focus is: accent while it is the active window, dimmed otherwise, and
+        // easing between the two when the focus changes.
+        self.motion.focus.set(
+            self.focused,
+            now,
+            crate::motion::duration(crate::motion::SLIDE, self.motion.on),
+        );
+        let cue = chrome::mix(col.bar_fg_dim, accent, self.motion.focus.value(now));
         let sel = c.selection_background.map_or((0x3e, 0x44, 0x51), rgb);
         let blink = self.blink_on || !c.cursor_style_blink;
         let regions = self.view.regions();
-        let now = Instant::now();
         let g = self.view.geometry();
-        self.motion.begin(Layout { client: g.client, sidebar_w: regions.tabbar.x, cell: g.cell, workspace: self.view.workspace() });
-        self.motion.hover(self.view.hovered(), now);
+        self.motion.begin(Layout {
+            client: g.client,
+            sidebar_w: regions.tabbar.x,
+            cell: g.cell,
+            workspace: self.view.workspace(),
+        });
+        let dropdown_row = self
+            .view
+            .settings()
+            .and_then(SettingsView::list)
+            .map(|l| l.row);
+        let dropdown_alpha = self.motion.dropdown(dropdown_row, now);
+        if let Some(settings) = self.view.settings_mut() {
+            if dropdown_alpha == 0.0 {
+                settings.finish_close();
+            }
+            settings.list_offset = ((1.0 - dropdown_alpha) * m.h as f32 * 0.4).round() as i32;
+            self.view.rehover();
+        }
+        let hovered = self.view.hovered().cloned();
+        self.motion.hover(hovered.as_ref(), now);
         if self.view.workspace().is_some() {
             // Every attention dot the model lights, drawn or not: a pulse marks only new attention.
             let snap = self.view.snapshot();
-            let tabs = snap.tabs.iter().filter(|t| self.view.tab_agent(t.id).is_some_and(|a| a.attention)).map(|t| Dot::Tab(t.id));
-            let ws = self.view.sidebar_rows().into_iter().filter(|r| r.attention).map(|r| Dot::Workspace(r.id));
-            let agents = self.view.agent_rows().into_iter().filter(|r| r.agent.attention).map(|r| Dot::Agent(r.pane));
-            self.motion.set_lit(tabs.chain(ws).chain(agents).collect(), now);
+            let tabs = snap
+                .tabs
+                .iter()
+                .filter(|t| self.view.tab_agent(t.id).is_some_and(|a| a.attention))
+                .map(|t| Dot::Tab(t.id));
+            let ws = self
+                .view
+                .sidebar_rows()
+                .into_iter()
+                .filter(|r| r.attention)
+                .map(|r| Dot::Workspace(r.id));
+            let agents = self
+                .view
+                .agent_rows()
+                .into_iter()
+                .filter(|r| r.agent.attention)
+                .map(|r| Dot::Agent(r.pane));
+            self.motion
+                .set_lit(tabs.chain(ws).chain(agents).collect(), now);
         }
         // `agent-tab-pulse`: tabs whose agent needs the user breathe until it is answered.
-        let needs_user = self.view.tab_layout().0.iter().any(|(t, _)| self.view.tab_agent(*t).is_some_and(|a| a.attention));
-        self.motion.set_breathing(self.config.agent_tab_pulse && needs_user, now);
+        let needs_user = self
+            .view
+            .tab_layout()
+            .0
+            .iter()
+            .any(|(t, _)| self.view.tab_agent(*t).is_some_and(|a| a.attention));
+        self.motion
+            .set_breathing(self.config.agent_tab_pulse && needs_user, now);
         let breath = self.motion.breathe(now);
         let focused_pane = self.view.focused();
-        let panes = self.view.visible();
+        // The settings tab covers the content: its page is drawn instead of the panes.
+        let panes = if self.view.settings().is_some() {
+            Vec::new()
+        } else {
+            self.view.visible()
+        };
         let split = panes.len() > 1;
+        let (mut tabs, plus) = self.view.bar_slots();
+        let raised = self
+            .motion
+            .position_tabs(&mut tabs, self.view.floating_tab(), now);
+        let active = self.view.active_tab().map(|tab| tab.id);
+        let selected = if self.view.settings().is_some() {
+            Some(Hit::SettingsTab)
+        } else {
+            active.map(Hit::Tab)
+        };
+        let active_bg = bg;
+        let active_opacity = focused_pane.map_or(1.0, |pane| {
+            drawn_opacity(self.sc.is_composition(), self.view.look(pane).opacity)
+        });
+        let transition = self
+            .motion
+            .content_dim(selected.clone(), now, c.tab_transition_duration);
         // Untextured quads are batched in `q`; image placements split it into more batches.
         let mut batches = std::mem::take(&mut self.batches);
         let mut q = batches.take_quads();
-        // Pane grids first, then chrome over and around them.
         for &(id, rect) in &panes {
-            let exit = self.view.pane_exit(id).map(|code| format!("[process exited {code}] Enter: restart · ctrl+shift+w: close"));
+            let exit = self.view.pane_exit(id).map(|code| {
+                format!("[process exited {code}] Enter: restart · ctrl+shift+w: close")
+            });
             let look = self.view.look(id);
             let opacity = drawn_opacity(self.sc.is_composition(), look.opacity);
             let fonts = self.fonts.get(look.font);
-            let opts = DrawOpts { font: look.font, selection: None, selection_color: sel, cursor_blink_on: blink, focused: self.focused && focused_pane == Some(id), opacity };
+            let focused = self.focused && focused_pane == Some(id);
+            let opts = DrawOpts {
+                cursor: c.into(),
+                font: look.font,
+                selection: None,
+                selection_color: sel,
+                cursor_blink_on: blink,
+                focused,
+                opacity,
+            };
             match self.grids.get_mut(&id) {
                 Some(g) => {
                     g.set_overlay(Overlay::Exit, exit.as_deref(), fonts);
                     let origin = ((rect.x + look.pad.0) as f32, (rect.y + look.pad.1) as f32);
-                    g.push_layers(&mut batches, &mut q, &self.images, id, &self.gpu, &mut self.atlas, fonts, origin, &fonts.metrics(), &opts, rect);
+                    g.push_layers(
+                        &mut batches,
+                        &mut q,
+                        &self.images,
+                        id,
+                        &self.gpu,
+                        &mut self.atlas,
+                        fonts,
+                        origin,
+                        &fonts.metrics(),
+                        &opts,
+                        rect,
+                    );
                 }
                 None => Painter { q: &mut q }.rect(rect, bg, opacity),
             }
             let dim = self.view.dim_alpha(id);
             if dim > 0.0 {
                 Painter { q: &mut q }.rect(rect, bg, dim);
+            }
+            if transition > 0.0 {
+                let color = self.grids.get(&id).map_or(bg, GridRenderer::background);
+                Painter { q: &mut q }.rect(rect, color, transition * opacity);
             }
         }
         // IME composition at the focused pane's cursor (the palette and find bar show it in their query).
@@ -1804,21 +2647,66 @@ impl App {
             let width = unicode_width::UnicodeWidthStr::width(preedit.as_str()) as u16;
             let cursor = self.grids.get(&id).and_then(GridRenderer::cursor_pos);
             let (cx, cy) = crate::input::preedit_origin(cursor, v.cells.0, v.cells.1, width);
-            let (x, y) = (rect.x + pad.0 + i32::from(cx) * m.w as i32, rect.y + pad.1 + i32::from(cy) * m.h as i32);
+            let (x, y) = (
+                rect.x + pad.0 + i32::from(cx) * m.w as i32,
+                rect.y + pad.1 + i32::from(cy) * m.h as i32,
+            );
             let w = (i32::from(width) * m.w as i32).min(rect.x + rect.w - x);
             let mut p = Painter { q: &mut q };
-            p.rect(Rect { x, y, w, h: m.h as i32 }, bg, 1.0);
-            p.text_in(&self.gpu, &mut self.atlas, fonts, look.font, x, y, &preedit, fg, 1.0);
-            p.rect(Rect { x, y: y + m.h as i32 - 1, w, h: 1 }, fg, 1.0);
+            p.rect(
+                Rect {
+                    x,
+                    y,
+                    w,
+                    h: m.h as i32,
+                },
+                bg,
+                1.0,
+            );
+            p.text_in(
+                &self.gpu,
+                &mut self.atlas,
+                fonts,
+                look.font,
+                x,
+                y,
+                &preedit,
+                fg,
+                1.0,
+            );
+            p.rect(
+                Rect {
+                    x,
+                    y: y + m.h as i32 - 1,
+                    w,
+                    h: 1,
+                },
+                fg,
+                1.0,
+            );
         }
         // Hover and press washes for clickable chrome.
-        // Hover fades in and out; press is instant. `lit` also brightens dim labels.
-        let (hovered, pressed) = (self.view.hovered().cloned(), self.view.pressed().cloned());
-        let levels = self.motion.hover_levels(now);
-        let level = |h: &Hit| levels.get(h).copied().unwrap_or(0.0);
-        let lit = |h: &Hit| -> f32 { if pressed.as_ref() == Some(h) { 1.0 } else { level(h) } };
+        let pressed = self
+            .view
+            .pressed()
+            .filter(|hit| Some(*hit) == hovered.as_ref());
+        let highlight = self.motion.hover_level(now);
+        let level = |hit: &Hit| {
+            highlight
+                .as_ref()
+                .filter(|(target, _)| target == hit)
+                .map_or(0.0, |(_, value)| *value)
+        };
+        let icon_color = |highlight: f32, active: bool| {
+            if active {
+                accent
+            } else {
+                chrome::mix(col.bar_fg_dim, col.bar_fg, highlight)
+            }
+        };
+        let lit = |h: &Hit| -> f32 { if pressed == Some(h) { 1.0 } else { level(h) } };
         let wash = |h: &Hit| -> Option<(u8, u8, u8)> {
-            if pressed.as_ref() == Some(h) {
+            if pressed == Some(h) {
                 Some(chrome::mix(col.bar_bg, col.bar_fg, 0.16))
             } else {
                 let v = level(h);
@@ -1826,121 +2714,404 @@ impl App {
             }
         };
         let mut p = Painter { q: &mut q };
+        let mut icon_quads: Vec<IconQuad> = Vec::new();
         if split {
             for (i, d) in self.view.dividers().into_iter().enumerate() {
-                let c = if hovered == Some(Hit::Divider(i)) || self.view.dragging() { accent } else { col.divider };
+                let c = if hovered == Some(Hit::Divider(i)) || self.view.dragging() {
+                    accent
+                } else {
+                    col.divider
+                };
                 p.rect(d.line, c, 1.0);
             }
             if let Some((_, r)) = panes.iter().find(|(id, _)| Some(*id) == focused_pane) {
                 for edge in [
-                    Rect { x: r.x, y: r.y, w: r.w, h: 1 },
-                    Rect { x: r.x, y: r.y + r.h - 1, w: r.w, h: 1 },
-                    Rect { x: r.x, y: r.y, w: 1, h: r.h },
-                    Rect { x: r.x + r.w - 1, y: r.y, w: 1, h: r.h },
+                    Rect {
+                        x: r.x,
+                        y: r.y,
+                        w: r.w,
+                        h: 1,
+                    },
+                    Rect {
+                        x: r.x,
+                        y: r.y + r.h - 1,
+                        w: r.w,
+                        h: 1,
+                    },
+                    Rect {
+                        x: r.x,
+                        y: r.y,
+                        w: 1,
+                        h: r.h,
+                    },
+                    Rect {
+                        x: r.x + r.w - 1,
+                        y: r.y,
+                        w: 1,
+                        h: r.h,
+                    },
                 ] {
                     p.rect(edge, cue, 1.0);
                 }
             }
         }
-        // Tab bar.
-        p.rect(regions.tabbar, col.bar_bg, 1.0);
+        // Tab bar. The active tab shows the terminal's own background at its opacity (and so the
+        // window's blur) while the rest of the bar stays opaque: it reads as one with the pane below.
         let spin_frame = self.started.elapsed().as_millis() / SPIN_MS;
-        let (tabs, plus) = self.view.tab_layout();
-        let active = self.view.active_tab().map(|t| t.id);
-        let pad_x = m.w as i32 / 2;
-        for (id, r) in &tabs {
-            let is_active = Some(*id) == active;
-            // Hovering the close button lights its tab too.
-            let tab_wash = wash(&Hit::Tab(*id)).or_else(|| wash(&Hit::TabClose(*id)));
-            let tab_lit = lit(&Hit::Tab(*id)).max(lit(&Hit::TabClose(*id)));
-            if is_active {
-                p.rect(*r, col.tab_active_bg, 1.0);
-            } else if let Some(c) = tab_wash {
-                p.rect(*r, c, 1.0);
+        // The bar is opaque except under the selected tab's card, which shows the terminal's background
+        // (and the window's blur) like the pane below.
+        let selected_slot = tabs
+            .iter()
+            .find(|(id, _)| Some(id.map_or(Hit::SettingsTab, Hit::Tab)) == selected)
+            .map(|slot| slot.1);
+        let sc = self.view.geometry().chrome;
+        let selected_body = selected_slot.map(|r| chrome::tab_body(r, &sc));
+        let bar = regions.tabbar;
+        match selected_body {
+            Some(b) => p.bar_with_hole(bar, b, sc.tab_radius as f32, col.bar_bg, 1.0),
+            None => p.rect(bar, col.bar_bg, 1.0),
+        }
+        self.motion.select_tab(selected.clone(), now);
+        let paint_tab = |p: &mut Painter,
+                         body: Rect,
+                         selected: bool,
+                         level: f32,
+                         hover: f32,
+                         wash: Option<_>| {
+            let radius = sc.tab_radius as f32;
+            if selected {
+                // Fill the cutout throughout the fade, including the first frame.
+                let fill = chrome::mix(col.bar_bg, active_bg, level);
+                p.rounded_top(
+                    body,
+                    fill,
+                    1.0 - level * (1.0 - active_opacity),
+                    (radius - 1.0).max(0.0),
+                );
+                p.rounded_top_border(body, border, level, radius, 1.0);
+                if hover > 0.01 {
+                    p.rounded_top(body, col.bar_fg, 0.06 * hover, radius);
+                }
+            } else {
+                if let Some(c) = wash {
+                    p.rounded_top(body, c, 1.0, radius);
+                }
+                if level > 0.0 {
+                    p.rounded_top(body, active_bg, level, (radius - 1.0).max(0.0));
+                    p.rounded_top_border(body, border, level, radius, 1.0);
+                }
             }
-            // An agent's icon leads the title; its state badge sits before the close button.
-            let agent = self.view.tab_agent(*id).map(|a| (a.icon, a.state, a.attention));
+            chrome::mix(col.bar_fg_dim, col.bar_fg, level.max(hover))
+        };
+        let pad_x = m.w as i32 / 2;
+        for &(id, ref r) in &tabs {
+            let tab = id.map_or(Hit::SettingsTab, Hit::Tab);
+            let close = id.map_or(Hit::SettingsTabClose, Hit::TabClose);
+            let is_active = selected.as_ref() == Some(&tab);
+            let tab_wash = wash(&tab).or_else(|| wash(&close));
+            let tab_lit = lit(&tab).max(lit(&close));
+            let body = chrome::tab_body(*r, &sc);
+            let dragging = raised == Some(id);
+            if dragging {
+                p.rounded_top(
+                    body,
+                    chrome::mix(active_bg, accent, 0.15),
+                    1.0,
+                    sc.tab_radius as f32,
+                );
+            }
+            let tc = paint_tab(
+                &mut p,
+                body,
+                is_active,
+                if dragging {
+                    1.0
+                } else {
+                    self.motion.tab_level(&tab, now)
+                },
+                tab_lit,
+                tab_wash,
+            );
+            if dragging {
+                p.rounded_top_border(body, accent, 1.0, sc.tab_radius as f32, 2.0);
+            }
+            let agent = id
+                .and_then(|id| self.view.tab_agent(id))
+                .map(|agent| (agent.icon, agent.state, agent.attention));
             if breath > 0.0 && agent.is_some_and(|(_, _, attention)| attention) {
                 p.rect(*r, accent, 0.25 * breath);
             }
             let badge = agent.and_then(|(_, state, attention)| match state {
-                AgentState::Working => Some(SPINNER[(spin_frame % SPINNER.len() as u128) as usize]),
+                AgentState::Working if self.motion.on => {
+                    Some(SPINNER[(spin_frame % SPINNER.len() as u128) as usize])
+                }
+                AgentState::Working => Some(SPINNER[0]),
                 AgentState::Asking | AgentState::Done if attention => Some("●"),
                 _ => None,
             });
-            let cells = (((r.w - 2 * pad_x - 2 * m.w as i32) / m.w as i32).max(0) as usize).saturating_sub(usize::from(badge.is_some()) * 2);
-            let title = self.view.snapshot().tab_title(*id);
-            let title = truncate_cells(&agent.map_or(title.clone(), |(icon, ..)| format!("{icon} {title}")), cells);
-            let ty = r.y + (r.h - m.h as i32) / 2;
-            let tc = if is_active { col.bar_fg } else { chrome::mix(col.bar_fg_dim, col.bar_fg, tab_lit) };
-            p.text(&self.gpu, &mut self.atlas, self.fonts.get(0), r.x + pad_x, ty, &title, tc, 1.0);
-            let x = chrome::close_rect(*r, m.w as i32);
-            let close_wash = wash(&Hit::TabClose(*id));
-            if let Some(c) = close_wash {
-                p.rect(x, chrome::mix(c, col.bar_fg, 0.1), 1.0);
+            let profile = id
+                .filter(|_| c.tab_profile_icons)
+                .and_then(|id| self.view.tab_profile(id));
+            let unread =
+                id.is_some_and(|id| self.view.tab_unread(id)) && !(is_active && self.foreground);
+            let parts = chrome::tab_parts(
+                *r,
+                &sc,
+                (m.w as i32, m.h as i32),
+                profile.is_some(),
+                unread,
+                badge,
+            );
+            if let (Some(name), Some(slot)) = (profile, parts.profile) {
+                self.profile_icons.paint(
+                    &mut p,
+                    &mut icon_quads,
+                    &self.gpu,
+                    &mut self.atlas,
+                    self.fonts.get(0),
+                    name,
+                    slot,
+                    tc,
+                );
             }
-            if let Some(b) = badge {
-                if agent.is_some_and(|(_, _, attention)| attention) {
+            let room = parts.title;
+            let cells = room.w as usize / m.w as usize;
+            let title = id.map_or_else(
+                || "Settings".to_owned(),
+                |id| self.view.snapshot().tab_title(id),
+            );
+            let title = truncate_cells(
+                &agent.map_or(title.clone(), |(icon, ..)| format!("{icon} {title}")),
+                cells,
+            );
+            let ty = r.y + (r.h - m.h as i32) / 2;
+            let title_w = text_width(self.fonts.get(0), &title);
+            let tx = room.x + (room.w - title_w).max(0) / 2;
+            p.text(
+                &self.gpu,
+                &mut self.atlas,
+                self.fonts.get(0),
+                tx,
+                ty,
+                &title,
+                tc,
+                1.0,
+            );
+            let x = parts.close;
+            if !dragging
+                && raised.is_some()
+                && selected_body.is_some_and(|card| x.x < card.x + card.w && x.x + x.w > card.x)
+            {
+                continue;
+            }
+            let close_wash = wash(&close);
+            if x.w > 0
+                && let Some(c) = close_wash
+            {
+                p.button_highlight(x, chrome::mix(c, col.bar_fg, 0.1));
+            }
+            if let Some((chrome::TabBadge::Bell, slot)) = parts.badge {
+                if let Some((srv, _)) = &self.bell_icon {
+                    icon_quads.push((srv.clone(), tinted_icon_quad(slot, slot.w, accent)));
+                } else {
+                    let side = slot.w.min(sc.pad);
+                    p.rect(
+                        Rect {
+                            x: slot.x + (slot.w - side) / 2,
+                            y: slot.y + (slot.h - side) / 2,
+                            w: side,
+                            h: side,
+                        },
+                        accent,
+                        1.0,
+                    );
+                }
+            } else if let Some((chrome::TabBadge::Agent(b), slot)) = parts.badge {
+                if let Some(id) = id
+                    && agent.is_some_and(|(_, _, attention)| attention)
+                {
                     // A dot that just lit up flares once.
-                    let v = self.motion.dot(Dot::Tab(*id), now);
+                    let v = self.motion.dot(Dot::Tab(id), now);
                     if v > 0.0 {
                         let halo = (m.w as f32 * (1.0 + v)) as i32;
-                        p.rect(Rect { x: x.x - m.w as i32 / 2 - halo / 2, y: r.y + (r.h - halo) / 2, w: halo, h: halo }, accent, 0.35 * v);
+                        p.rect(
+                            Rect {
+                                x: slot.x + (slot.w - halo) / 2,
+                                y: r.y + (r.h - halo) / 2,
+                                w: halo,
+                                h: halo,
+                            },
+                            accent,
+                            0.35 * v,
+                        );
                     }
                 }
-                p.text(&self.gpu, &mut self.atlas, self.fonts.get(0), x.x - m.w as i32, ty, b, accent, 1.0);
+                p.text(
+                    &self.gpu,
+                    &mut self.atlas,
+                    self.fonts.get(0),
+                    slot.x,
+                    ty,
+                    b,
+                    accent,
+                    1.0,
+                );
             }
-            let xc = chrome::mix(col.bar_fg_dim, col.bar_fg, lit(&Hit::TabClose(*id)));
-            p.text(&self.gpu, &mut self.atlas, self.fonts.get(0), x.x + (x.w - m.w as i32) / 2, ty, "×", xc, 1.0);
-        }
-        let under = tabs.iter().find(|(t, _)| Some(*t) == active).map(|(_, r)| Rect { x: r.x, y: r.y + r.h - 2, w: r.w, h: 2 });
-        if let Some(u) = self.motion.slide(SlideSlot::Underline, under, None, now) {
-            p.rect(u, cue, 1.0);
+            if x.w == 0 {
+                continue;
+            }
+            let xc = icon_color(lit(&close), false);
+            if let Some((srv, _)) = &self.close_icon {
+                let size = (12 * self.win.dpi() as i32 / 96).max(8);
+                icon_quads.push((srv.clone(), tinted_icon_quad(x, size, xc)));
+            } else {
+                p.text(
+                    &self.gpu,
+                    &mut self.atlas,
+                    self.fonts.get(0),
+                    x.x + (x.w - m.w as i32) / 2,
+                    ty,
+                    "×",
+                    xc,
+                    1.0,
+                );
+            }
         }
         if let Some(c) = wash(&Hit::NewTab) {
             p.rect(plus, c, 1.0);
         }
+        let plus_color = icon_color(lit(&Hit::NewTab), self.view.menu().is_some());
         let ty = plus.y + (plus.h - m.h as i32) / 2;
-        p.text(&self.gpu, &mut self.atlas, self.fonts.get(0), plus.x + (plus.w - m.w as i32) / 2, ty, "+", col.bar_fg_dim, 1.0);
-        let chevron = chrome::chevron_rect(plus, m.w as i32);
-        if let Some(c) = wash(&Hit::NewTabMenu) {
-            p.rect(chevron, c, 1.0);
+        if let Some((srv, _)) = &self.plus_icon {
+            let size = (14 * self.win.dpi() as i32 / 96).max(9);
+            icon_quads.push((srv.clone(), tinted_icon_quad(plus, size, plus_color)));
+        } else {
+            p.text(
+                &self.gpu,
+                &mut self.atlas,
+                self.fonts.get(0),
+                plus.x + (plus.w - m.w as i32) / 2,
+                ty,
+                "+",
+                plus_color,
+                1.0,
+            );
         }
-        let cc = if self.view.menu().is_some() { accent } else { col.bar_fg_dim };
-        p.text(&self.gpu, &mut self.atlas, self.fonts.get(0), chevron.x + (chevron.w - m.w as i32) / 2, ty, "⌄", cc, 1.0);
         let gear = self.view.gear_rect();
         if let Some(c) = wash(&Hit::Gear) {
             p.rect(gear, c, 1.0);
         }
-        let gc = if self.view.settings().is_some() { accent } else { chrome::mix(col.bar_fg_dim, col.bar_fg, lit(&Hit::Gear)) };
-        p.icon(&self.gpu, &mut self.atlas, self.fonts.get(0), gear, "⚙", gc, 1.0);
+        let gc = icon_color(lit(&Hit::Gear), self.view.settings().is_some());
+        if let Some((srv, _)) = &self.settings_icon {
+            let size = (16 * self.win.dpi() as i32 / 96).max(12);
+            icon_quads.push((srv.clone(), tinted_icon_quad(gear, size, gc)));
+        } else {
+            p.icon(
+                &self.gpu,
+                &mut self.atlas,
+                self.fonts.get(0),
+                gear,
+                "⚙",
+                gc,
+                1.0,
+            );
+        }
         // Caption buttons, drawn like Windows 11's: a light wash on hover, red behind close.
         let glyph = (10 * self.win.dpi() / 96) as i32;
         let maximized = self.win.is_maximized();
         for (cap, r) in self.caption_rects() {
-            let lit = self.caption_hover == Some(cap) || self.caption_down == Some(cap);
+            let lit = self.view.caption_hover() == Some(cap) || self.caption_down == Some(cap);
             if lit {
-                let wash = if cap == Caption::Close { (0xc4, 0x2b, 0x1c) } else { chrome::mix(col.bar_bg, col.bar_fg, 0.12) };
+                let wash = if cap == Caption::Close {
+                    (0xc4, 0x2b, 0x1c)
+                } else {
+                    chrome::mix(col.bar_bg, col.bar_fg, 0.12)
+                };
                 p.rect(r, wash, 1.0);
             }
-            let fg = if lit && cap == Caption::Close { (255, 255, 255) } else { col.bar_fg };
+            let fg = if lit && cap == Caption::Close {
+                (255, 255, 255)
+            } else {
+                icon_color(f32::from(lit), false)
+            };
             let (gx, gy) = (r.x + (r.w - glyph) / 2, r.y + (r.h - glyph) / 2);
             let outline = |p: &mut Painter, x: i32, y: i32| {
-                for e in [Rect { x, y, w: glyph, h: 1 }, Rect { x, y: y + glyph - 1, w: glyph, h: 1 }, Rect { x, y, w: 1, h: glyph }, Rect { x: x + glyph - 1, y, w: 1, h: glyph }] {
+                for e in [
+                    Rect {
+                        x,
+                        y,
+                        w: glyph,
+                        h: 1,
+                    },
+                    Rect {
+                        x,
+                        y: y + glyph - 1,
+                        w: glyph,
+                        h: 1,
+                    },
+                    Rect {
+                        x,
+                        y,
+                        w: 1,
+                        h: glyph,
+                    },
+                    Rect {
+                        x: x + glyph - 1,
+                        y,
+                        w: 1,
+                        h: glyph,
+                    },
+                ] {
                     p.rect(e, fg, 1.0);
                 }
             };
             match cap {
-                Caption::Minimize => p.rect(Rect { x: gx, y: gy + glyph / 2, w: glyph, h: 1 }, fg, 1.0),
+                Caption::Minimize => p.rect(
+                    Rect {
+                        x: gx,
+                        y: gy + glyph / 2,
+                        w: glyph,
+                        h: 1,
+                    },
+                    fg,
+                    1.0,
+                ),
                 Caption::Maximize if maximized => {
                     let o = (2 * self.win.dpi() / 96) as i32;
-                    p.rect(Rect { x: gx + o, y: gy - o, w: glyph, h: 1 }, fg, 1.0);
-                    p.rect(Rect { x: gx + o + glyph - 1, y: gy - o, w: 1, h: glyph }, fg, 1.0);
+                    p.rect(
+                        Rect {
+                            x: gx + o,
+                            y: gy - o,
+                            w: glyph,
+                            h: 1,
+                        },
+                        fg,
+                        1.0,
+                    );
+                    p.rect(
+                        Rect {
+                            x: gx + o + glyph - 1,
+                            y: gy - o,
+                            w: 1,
+                            h: glyph,
+                        },
+                        fg,
+                        1.0,
+                    );
                     outline(&mut p, gx, gy);
                 }
                 Caption::Maximize => outline(&mut p, gx, gy),
                 Caption::Close => {
-                    p.text(&self.gpu, &mut self.atlas, self.fonts.get(0), r.x + (r.w - m.w as i32) / 2, r.y + (r.h - m.h as i32) / 2, "✕", fg, 1.0);
+                    p.text(
+                        &self.gpu,
+                        &mut self.atlas,
+                        self.fonts.get(0),
+                        r.x + (r.w - m.w as i32) / 2,
+                        r.y + (r.h - m.h as i32) / 2,
+                        "✕",
+                        fg,
+                        1.0,
+                    );
                 }
             }
         }
@@ -1948,13 +3119,36 @@ impl App {
         let sidebar_start = p.q.len();
         let floating = self.view.floating_sidebar();
         // The floating sidebar slides in from the left edge; the docked one never moves (panes would resize).
-        let slid = self.motion.slide(SlideSlot::Sidebar, floating, floating.map(|f| Rect { x: f.x - f.w, ..f }), now);
+        let slid = self.motion.slide(
+            SlideSlot::Sidebar,
+            floating,
+            floating.map(|f| Rect { x: f.x - f.w, ..f }),
+            now,
+        );
         if let Some(s) = self.view.sidebar_rect() {
             p.rect(s, col.bar_bg, 1.0);
             if self.view.floating_sidebar().is_some() {
-                p.rect(Rect { x: s.x + s.w - 1, y: s.y, w: 1, h: s.h }, col.divider, 1.0);
+                p.rect(
+                    Rect {
+                        x: s.x + s.w - 1,
+                        y: s.y,
+                        w: 1,
+                        h: s.h,
+                    },
+                    col.divider,
+                    1.0,
+                );
             }
-            p.text(&self.gpu, &mut self.atlas, self.fonts.get(0), s.x + pad_x, 6, "WORKSPACES", col.bar_fg_dim, 1.0);
+            p.text(
+                &self.gpu,
+                &mut self.atlas,
+                self.fonts.get(0),
+                s.x + pad_x,
+                6,
+                "WORKSPACES",
+                col.bar_fg_dim,
+                1.0,
+            );
             let (rects, new_row) = self.view.workspace_rects();
             let rows = self.view.sidebar_rows();
             let chip = m.h as i32 / 2;
@@ -1968,19 +3162,64 @@ impl App {
                 if drop == Some(TabDrop::Workspace(row.id)) {
                     p.rect(*r, accent, 0.3);
                 }
-                let c = ((row.color >> 16) as u8, (row.color >> 8) as u8, row.color as u8);
-                p.rect(Rect { x: r.x + pad_x, y: r.y + (r.h - chip) / 2, w: chip, h: chip }, c, 1.0);
+                let c = (
+                    (row.color >> 16) as u8,
+                    (row.color >> 8) as u8,
+                    row.color as u8,
+                );
+                p.rect(
+                    Rect {
+                        x: r.x + pad_x,
+                        y: r.y + (r.h - chip) / 2,
+                        w: chip,
+                        h: chip,
+                    },
+                    c,
+                    1.0,
+                );
                 let tx = r.x + pad_x + chip + pad_x;
                 let cells = ((r.w - (tx - r.x) - pad_x) / m.w as i32).max(0) as usize;
-                let tc = if row.current { col.bar_fg } else { chrome::mix(col.bar_fg_dim, col.bar_fg, lit(&Hit::Workspace(row.id))) };
+                let tc = if row.current {
+                    col.bar_fg
+                } else {
+                    chrome::mix(col.bar_fg_dim, col.bar_fg, lit(&Hit::Workspace(row.id)))
+                };
                 let name = truncate_cells(&row.name, cells);
-                p.text(&self.gpu, &mut self.atlas, self.fonts.get(0), tx, r.y + (r.h - m.h as i32) / 2, &name, tc, if row.elsewhere { 0.6 } else { 1.0 });
+                p.text(
+                    &self.gpu,
+                    &mut self.atlas,
+                    self.fonts.get(0),
+                    tx,
+                    r.y + (r.h - m.h as i32) / 2,
+                    &name,
+                    tc,
+                    if row.elsewhere { 0.6 } else { 1.0 },
+                );
                 if row.attention {
                     let v = self.motion.dot(Dot::Workspace(row.id), now);
-                    attention_dot(&mut p, Rect { x: r.x + r.w - pad_x - chip, y: r.y + (r.h - chip) / 2, w: chip, h: chip }, accent, v);
+                    attention_dot(
+                        &mut p,
+                        Rect {
+                            x: r.x + r.w - pad_x - chip,
+                            y: r.y + (r.h - chip) / 2,
+                            w: chip,
+                            h: chip,
+                        },
+                        accent,
+                        v,
+                    );
                 }
             }
-            let bar = rects.iter().zip(&rows).find(|(_, row)| row.current).map(|((_, r), _)| Rect { x: r.x, y: r.y, w: 2, h: r.h });
+            let bar = rects
+                .iter()
+                .zip(&rows)
+                .find(|(_, row)| row.current)
+                .map(|((_, r), _)| Rect {
+                    x: r.x,
+                    y: r.y,
+                    w: 2,
+                    h: r.h,
+                });
             if let Some(b) = self.motion.slide(SlideSlot::WsBar, bar, None, now) {
                 p.rect(b, cue, 1.0);
             }
@@ -1996,29 +3235,79 @@ impl App {
                     p.rect(r, c, 1.0);
                 }
                 if drop == Some(TabDrop::Before(t)) {
-                    p.rect(Rect { x: r.x, y: r.y - 1, w: r.w, h: 2 }, accent, 1.0);
+                    p.rect(
+                        Rect {
+                            x: r.x,
+                            y: r.y - 1,
+                            w: r.w,
+                            h: 2,
+                        },
+                        accent,
+                        1.0,
+                    );
                 }
                 let title = snap.tab_title(t);
                 let label = agent.map_or(title.clone(), |(icon, _)| format!("{icon} {title}"));
                 let cells = ((r.w - 2 * pad_x - chip - pad_x) / m.w as i32).max(0) as usize;
-                let tc = if current { col.bar_fg } else { chrome::mix(col.bar_fg_dim, col.bar_fg, lit(&Hit::SidebarTab(t))) };
-                p.text(&self.gpu, &mut self.atlas, self.fonts.get(0), r.x + pad_x, r.y + (r.h - m.h as i32) / 2, &truncate_cells(&label, cells), tc, 1.0);
+                let tc = if current {
+                    col.bar_fg
+                } else {
+                    chrome::mix(col.bar_fg_dim, col.bar_fg, lit(&Hit::SidebarTab(t)))
+                };
+                p.text(
+                    &self.gpu,
+                    &mut self.atlas,
+                    self.fonts.get(0),
+                    r.x + pad_x,
+                    r.y + (r.h - m.h as i32) / 2,
+                    &truncate_cells(&label, cells),
+                    tc,
+                    1.0,
+                );
                 if agent.is_some_and(|(_, attention)| attention) {
                     let v = self.motion.dot(Dot::Tab(t), now);
-                    attention_dot(&mut p, Rect { x: r.x + r.w - pad_x - chip, y: r.y + (r.h - chip) / 2, w: chip, h: chip }, accent, v);
+                    attention_dot(
+                        &mut p,
+                        Rect {
+                            x: r.x + r.w - pad_x - chip,
+                            y: r.y + (r.h - chip) / 2,
+                            w: chip,
+                            h: chip,
+                        },
+                        accent,
+                        v,
+                    );
                 }
             }
             let new_wash = wash(&Hit::NewWorkspace);
             if let Some(c) = new_wash {
                 p.rect(new_row, c, 1.0);
             }
-            let nc = chrome::mix(col.bar_fg_dim, col.bar_fg, lit(&Hit::NewWorkspace));
-            p.text(&self.gpu, &mut self.atlas, self.fonts.get(0), new_row.x + pad_x, new_row.y + (new_row.h - m.h as i32) / 2, "+ New workspace", nc, 1.0);
+            let nc = icon_color(lit(&Hit::NewWorkspace), false);
+            p.text(
+                &self.gpu,
+                &mut self.atlas,
+                self.fonts.get(0),
+                new_row.x + pad_x,
+                new_row.y + (new_row.h - m.h as i32) / 2,
+                "+ New workspace",
+                nc,
+                1.0,
+            );
             // Agents: waiting first (oldest first), then working, then idle (spec §4.2).
             let agents = self.view.agent_rects();
             if !agents.is_empty() {
                 let hy = agents[0].1.y - new_row.h + (new_row.h - m.h as i32) / 2;
-                p.text(&self.gpu, &mut self.atlas, self.fonts.get(0), s.x + pad_x, hy, "AGENTS", col.bar_fg_dim, 1.0);
+                p.text(
+                    &self.gpu,
+                    &mut self.atlas,
+                    self.fonts.get(0),
+                    s.x + pad_x,
+                    hy,
+                    "AGENTS",
+                    col.bar_fg_dim,
+                    1.0,
+                );
             }
             let rows = self.view.agent_rows();
             let snap = self.view.snapshot();
@@ -2033,13 +3322,35 @@ impl App {
                 if let Some(c) = wash(&Hit::Agent(row.pane)) {
                     p.rect(*r, c, 1.0);
                 }
-                let ws = snap.workspace(row.workspace).map_or("", |w| w.name.as_str());
+                let ws = snap
+                    .workspace(row.workspace)
+                    .map_or("", |w| w.name.as_str());
                 let cells = ((r.w - 2 * pad_x - chip - pad_x) / m.w as i32).max(0) as usize;
-                let text = truncate_cells(&format!("{} {} · {state} · {ws}", a.icon, a.name), cells);
-                p.text(&self.gpu, &mut self.atlas, self.fonts.get(0), r.x + pad_x, r.y + (r.h - m.h as i32) / 2, &text, color, 1.0);
+                let text =
+                    truncate_cells(&format!("{} {} · {state} · {ws}", a.icon, a.name), cells);
+                p.text(
+                    &self.gpu,
+                    &mut self.atlas,
+                    self.fonts.get(0),
+                    r.x + pad_x,
+                    r.y + (r.h - m.h as i32) / 2,
+                    &text,
+                    color,
+                    1.0,
+                );
                 if a.attention {
                     let v = self.motion.dot(Dot::Agent(row.pane), now);
-                    attention_dot(&mut p, Rect { x: r.x + r.w - pad_x - chip, y: r.y + (r.h - chip) / 2, w: chip, h: chip }, accent, v);
+                    attention_dot(
+                        &mut p,
+                        Rect {
+                            x: r.x + r.w - pad_x - chip,
+                            y: r.y + (r.h - chip) / 2,
+                            w: chip,
+                            h: chip,
+                        },
+                        accent,
+                        v,
+                    );
                 }
             }
         }
@@ -2049,123 +3360,438 @@ impl App {
         }
         // Find bar: top right of the pane it searches, with the match count. It fades in, rising 8 px.
         let find_start = p.q.len();
-        let find_a = self.motion.overlay(|m| &mut m.find, self.view.find().is_some(), now);
+        let find_a = self
+            .motion
+            .overlay(|m| &mut m.find, self.view.find().is_some(), now);
         if let Some(f) = self.view.find()
             && let Some((_, r)) = panes.iter().find(|(id, _)| *id == f.pane)
         {
-            let count = self.grids.get(&f.pane).and_then(GridRenderer::search).map_or(String::new(), |s| match s.selected {
-                Some(i) => format!("{}/{}", i + 1, s.total),
-                None => format!("{}", s.total),
-            });
+            let count = self
+                .grids
+                .get(&f.pane)
+                .and_then(GridRenderer::search)
+                .map_or(String::new(), |s| match s.selected {
+                    Some(i) => format!("{}/{}", i + 1, s.total),
+                    None => format!("{}", s.total),
+                });
             let (cw, row_h) = (m.w as i32, m.h as i32 + 8);
             let w = (34 * cw).min(r.w - 2 * cw).max(12 * cw);
-            let bar = Rect { x: r.x + r.w - w - cw, y: r.y + 4, w, h: row_h };
-            p.rect(Rect { x: bar.x - 1, y: bar.y - 1, w: bar.w + 2, h: bar.h + 2 }, accent, 1.0);
+            let bar = Rect {
+                x: r.x + r.w - w - cw,
+                y: r.y + 4,
+                w,
+                h: row_h,
+            };
+            p.rect(
+                Rect {
+                    x: bar.x - 1,
+                    y: bar.y - 1,
+                    w: bar.w + 2,
+                    h: bar.h + 2,
+                },
+                accent,
+                1.0,
+            );
             p.rect(bar, col.bar_bg, 1.0);
             let ty = bar.y + (bar.h - m.h as i32) / 2;
             let count_w = crate::paint::text_width(self.fonts.get(0), &count);
             let room = ((bar.w - count_w - 3 * pad_x) / cw).max(0) as usize;
-            p.text(&self.gpu, &mut self.atlas, self.fonts.get(0), bar.x + pad_x, ty, &truncate_cells(&format!("Find: {}{}▏", f.query, preedit), room), col.bar_fg, 1.0);
-            p.text(&self.gpu, &mut self.atlas, self.fonts.get(0), bar.x + bar.w - pad_x - count_w, ty, &count, col.bar_fg_dim, 1.0);
+            p.text(
+                &self.gpu,
+                &mut self.atlas,
+                self.fonts.get(0),
+                bar.x + pad_x,
+                ty,
+                &truncate_cells(&format!("Find: {}{}▏", f.query, preedit), room),
+                col.bar_fg,
+                1.0,
+            );
+            p.text(
+                &self.gpu,
+                &mut self.atlas,
+                self.fonts.get(0),
+                bar.x + bar.w - pad_x - count_w,
+                ty,
+                &count,
+                col.bar_fg_dim,
+                1.0,
+            );
         }
         let n = p.q.len();
-        crate::paint::shift(&mut p.q[find_start..n], 0.0, (8.0 * (1.0 - find_a)).round(), find_a);
-        // Settings panel, under the palette. It fades in, rising 8 px; closed, it draws nothing.
-        let set_start = p.q.len();
-        let set_a = self.motion.overlay(|m| &mut m.settings, self.view.settings().is_some(), now);
-        if let (Some(s), Some(l)) = (self.view.settings(), self.view.settings_layout()) {
-            use wraith_config::edit::Origin;
-            use wraith_config::settings::{Kind, all};
+        crate::paint::shift(
+            &mut p.q[find_start..n],
+            0.0,
+            (8.0 * (1.0 - find_a)).round(),
+            find_a,
+        );
+        let mut draw_profile_icon = |p: &mut Painter,
+                                     atlas: &mut GlyphAtlas,
+                                     icons: &mut Vec<IconQuad>,
+                                     name: &str,
+                                     x: i32,
+                                     y: i32| {
+            let slot = Rect {
+                x,
+                y,
+                w: 2 * m.w as i32,
+                h: m.h as i32,
+            };
+            self.profile_icons.paint(
+                p,
+                icons,
+                &self.gpu,
+                atlas,
+                self.fonts.get(0),
+                name,
+                slot,
+                col.bar_fg,
+            );
+        };
+        let settings_layout = self.view.settings_layout();
+        if let (Some(s), Some(l)) = (self.view.settings(), &settings_layout) {
+            use bratan_config::edit::Origin;
+            use bratan_config::settings::{Kind, ListSource, all};
             let (cw, panel) = (m.w as i32, l.panel);
             let defaults = Config::default();
             let mid = |r: Rect| r.y + (r.h - m.h as i32) / 2;
-            p.rect(Rect { x: panel.x - 1, y: panel.y - 1, w: panel.w + 2, h: panel.h + 2 }, accent, 1.0);
-            p.rect(panel, col.bar_bg, 1.0);
+            let radius = (m.h as f32 * 0.3).round();
+            let outline = chrome::mix(accent, col.bar_fg, 0.45);
+            let mut chevron = |icon: &Option<Icon>, slot: Rect, lit: bool| {
+                if let Some((srv, _)) = icon {
+                    let color = if lit { col.bar_fg } else { col.bar_fg_dim };
+                    icon_quads.push((srv.clone(), tinted_icon_quad(slot, m.h as i32, color)));
+                }
+            };
+            // The page wears the terminal's own theme: the background and opacity of the active tab.
+            p.rect(panel, active_bg, active_opacity);
+            p.rect(l.divider, col.divider, 1.0);
+            let settings_hover = |painter: &mut Painter, rect: Rect, hit: SettingsHit| {
+                let target = Hit::Settings(hit);
+                let alpha = if pressed == Some(&target) {
+                    0.16
+                } else {
+                    0.08 * level(&target)
+                };
+                if alpha > 0.0 {
+                    painter.rect(rect, col.bar_fg, alpha);
+                }
+            };
             for &(pg, r) in &l.pages {
                 let on = pg == s.page;
-                if on {
-                    p.rect(r, col.tab_active_bg, 1.0);
+                settings_hover(&mut p, r, SettingsHit::Page(pg));
+                if on && r.w >= 2 {
                     p.rect(Rect { w: 2, ..r }, accent, 1.0);
-                } else if let Some(w) = wash(&Hit::Settings(SettingsHit::Page(pg))) {
-                    p.rect(r, w, 1.0);
                 }
-                p.text(&self.gpu, &mut self.atlas, self.fonts.get(0), r.x + pad_x, mid(r), pg.label(), if on { col.bar_fg } else { col.bar_fg_dim }, 1.0);
+                p.text(
+                    &self.gpu,
+                    &mut self.atlas,
+                    self.fonts.get(0),
+                    r.x + pad_x,
+                    mid(r),
+                    &truncate_cells(pg.label(), ((r.w - pad_x) / cw).max(0) as usize),
+                    if on { col.bar_fg } else { col.bar_fg_dim },
+                    1.0,
+                );
             }
             for &(i, r) in &l.rows {
                 let st = &all()[i];
                 let row = &s.rows()[i];
                 let ro = s.read_only(i);
-                if i == s.focus {
-                    p.rect(r, chrome::mix(col.bar_bg, col.bar_fg, 0.08), 1.0);
+                settings_hover(&mut p, r, SettingsHit::Row(i));
+                if i == s.focus && r.w >= 2 {
                     p.rect(Rect { w: 2, ..r }, accent, 1.0);
-                } else if let Some(w) = wash(&Hit::Settings(SettingsHit::Row(i))) {
-                    p.rect(r, w, 1.0);
                 }
                 let ty = mid(r);
-                let reset_w = (2 * cw).min(r.w);
-                let ctl_w = (24 * cw).min(r.w / 2);
-                let ctl_x = r.x + r.w - reset_w - ctl_w;
-                // Long labels give way to the control (and its warning mark).
-                let label_room = ((ctl_x - r.x - pad_x - 2 * cw) / cw).max(0) as usize;
-                p.text(&self.gpu, &mut self.atlas, self.fonts.get(0), r.x + pad_x, ty, &truncate_cells(st.label, label_room), col.bar_fg, 1.0);
+                let parts = s.row_parts(i, r, cw);
+                let value = parts.value;
+                p.text(
+                    &self.gpu,
+                    &mut self.atlas,
+                    self.fonts.get(0),
+                    parts.label.x,
+                    ty,
+                    &truncate_cells(st.label, (parts.label.w / cw) as usize),
+                    col.bar_fg,
+                    1.0,
+                );
                 let cur = (st.get)(c);
-                let text = match (&row.origin, s.list().filter(|l| l.row == i)) {
+                let room = (value.w / cw).max(0) as usize;
+                let text = match (&row.origin, s.text_edit().filter(|t| t.row == i)) {
                     (Origin::Included { file, .. }, _) => {
-                        format!("Set in {} · Open", file.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned()))
+                        format!(
+                            "Set in {} · Open",
+                            file.file_name()
+                                .map_or(String::new(), |n| n.to_string_lossy().into_owned())
+                        )
                     }
-                    (_, Some(list)) => format!("{}{preedit}▏", list.query),
-                    _ => crate::settings::control_text(st, &cur, s.time().filter(|t| t.row == i)),
+                    (_, Some(t)) => {
+                        let value = format!("{}{preedit}▏", t.value);
+                        let mut remaining = room;
+                        let mut start = value.len();
+                        for (offset, ch) in value.char_indices().rev() {
+                            let Some(left) = remaining.checked_sub(
+                                unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0),
+                            ) else {
+                                break;
+                            };
+                            remaining = left;
+                            start = offset;
+                        }
+                        value[start..].to_owned()
+                    }
+                    _ => match s.list().filter(|l| l.row == i) {
+                        Some(list) => format!("{}{preedit}▏", list.query),
+                        None => {
+                            crate::settings::control_text(st, &cur, s.time().filter(|t| t.row == i))
+                        }
+                    },
                 };
-                let room = (ctl_w / cw).max(0) as usize;
-                p.text(&self.gpu, &mut self.atlas, self.fonts.get(0), ctl_x, ty, &truncate_cells(&text, room), if ro { col.bar_fg_dim } else { col.bar_fg }, 1.0);
+                let label = truncate_cells(&text, room);
+                let mut text_x = value.x;
+                if let Some((left, right)) = parts.arrows {
+                    for (button, hit, icon) in [
+                        (left, SettingsHit::Dec(i), &self.chevrons.left),
+                        (right, SettingsHit::Inc(i), &self.chevrons.right),
+                    ] {
+                        let target = Hit::Settings(hit);
+                        let lit = hovered.as_ref() == Some(&target);
+                        if lit {
+                            let amount = if pressed == Some(&target) { 0.28 } else { 0.16 };
+                            p.button_highlight(button, chrome::mix(active_bg, col.bar_fg, amount));
+                        }
+                        chevron(icon, button, lit);
+                    }
+                    text_x += (value.w - text_width(self.fonts.get(0), &label)).max(0) / 2;
+                }
+                if let Some(button) = parts.dropdown {
+                    let open = s.list().is_some_and(|list| list.row == i);
+                    let field = Rect {
+                        y: parts.control.y + 2,
+                        h: parts.control.h - 4,
+                        ..parts.control
+                    };
+                    let lit = open || hovered == Some(Hit::Settings(SettingsHit::Row(i)));
+                    let fill = chrome::mix(col.bar_bg, col.bar_fg, if lit { 0.12 } else { 0.05 });
+                    let corner = radius.min(field.w as f32 / 2.0);
+                    p.rounded_box(field, fill, corner, 0.0);
+                    p.rounded_box(field, if open { outline } else { col.divider }, corner, 1.0);
+                    chevron(
+                        if open {
+                            &self.chevrons.up
+                        } else {
+                            &self.chevrons.down
+                        },
+                        button,
+                        lit,
+                    );
+                }
+                p.text(
+                    &self.gpu,
+                    &mut self.atlas,
+                    self.fonts.get(0),
+                    text_x,
+                    ty,
+                    &label,
+                    if ro { col.bar_fg_dim } else { col.bar_fg },
+                    1.0,
+                );
                 if let Kind::Slider { min, max, .. } = st.kind
                     && !ro
                     && let Ok(v) = cur.parse::<f32>()
                 {
-                    let bar = Rect { x: ctl_x + 2 * cw, y: r.y + r.h - 4, w: (ctl_w - 4 * cw).max(0), h: 2 };
+                    let bar = Rect {
+                        x: value.x,
+                        y: r.y + r.h - 4,
+                        w: value.w,
+                        h: 2,
+                    };
                     p.rect(bar, col.divider, 1.0);
-                    p.rect(Rect { w: (bar.w as f32 * ((v - min) / (max - min)).clamp(0.0, 1.0)) as i32, ..bar }, accent, 1.0);
+                    p.rect(
+                        Rect {
+                            w: (bar.w as f32 * ((v - min) / (max - min)).clamp(0.0, 1.0)) as i32,
+                            ..bar
+                        },
+                        accent,
+                        1.0,
+                    );
                 }
-                if !ro && cur != (st.get)(&defaults) {
-                    let dot = if wash(&Hit::Settings(SettingsHit::Reset(i))).is_some() { col.bar_fg } else { accent };
-                    p.text(&self.gpu, &mut self.atlas, self.fonts.get(0), r.x + r.w - reset_w + (reset_w - cw) / 2, ty, "●", dot, 1.0);
+                if !ro && parts.reset.w >= cw && cur != (st.get)(&defaults) {
+                    let dot = if hovered == Some(Hit::Settings(SettingsHit::Reset(i))) {
+                        col.bar_fg
+                    } else {
+                        accent
+                    };
+                    p.text(
+                        &self.gpu,
+                        &mut self.atlas,
+                        self.fonts.get(0),
+                        parts.reset.x + (parts.reset.w - cw) / 2,
+                        ty,
+                        "●",
+                        dot,
+                        1.0,
+                    );
                 }
-                if row.warning.is_some() {
-                    p.text(&self.gpu, &mut self.atlas, self.fonts.get(0), ctl_x - 2 * cw, ty, "⚠", (0xe5, 0xc0, 0x7b), 1.0);
+                if let Some(mark) = parts.warning {
+                    p.text(
+                        &self.gpu,
+                        &mut self.atlas,
+                        self.fonts.get(0),
+                        mark.x,
+                        ty,
+                        "⚠",
+                        (0xe5, 0xc0, 0x7b),
+                        1.0,
+                    );
                 }
+            }
+            if let Some((track, thumb)) = l.scrollbar {
+                p.rect(track, col.divider, 1.0);
+                p.rect(thumb, col.bar_fg_dim, 1.0);
             }
             let f = l.open_file;
-            if let Some(w) = wash(&Hit::Settings(SettingsHit::OpenFile)) {
-                p.rect(f, w, 1.0);
-            }
-            p.text(&self.gpu, &mut self.atlas, self.fonts.get(0), f.x + pad_x, mid(f), "Open config file", col.bar_fg_dim, 1.0);
-            if let (Some(list), Some((drop, items))) = (s.list(), &l.list) {
-                let names = list.items();
-                p.rect(Rect { x: drop.x - 1, y: drop.y - 1, w: drop.w + 2, h: drop.h + 2 }, accent, 1.0);
-                p.rect(*drop, col.bar_bg, 1.0);
-                for &(k, r) in items {
-                    if k == list.selected {
-                        p.rect(r, col.tab_active_bg, 1.0);
-                        p.rect(Rect { w: 2, ..r }, accent, 1.0);
-                    } else if let Some(w) = wash(&Hit::Settings(SettingsHit::ListItem(k))) {
-                        p.rect(r, w, 1.0);
-                    }
-                    let name = names.get(k).copied().unwrap_or_default();
-                    p.text(&self.gpu, &mut self.atlas, self.fonts.get(0), r.x + pad_x, mid(r), &truncate_cells(name, ((r.w - 2 * pad_x) / cw).max(0) as usize), col.bar_fg, 1.0);
+            settings_hover(&mut p, f, SettingsHit::OpenFile);
+            p.text(
+                &self.gpu,
+                &mut self.atlas,
+                self.fonts.get(0),
+                f.x + pad_x,
+                mid(f),
+                &truncate_cells("Open config file", ((f.w - pad_x) / cw).max(0) as usize),
+                col.bar_fg_dim,
+                1.0,
+            );
+            let closing = s
+                .closing_list()
+                .and_then(|list| s.dropdown_layout(list, &l.rows, panel, cw));
+            if let (Some(list), Some(drop)) = (
+                s.list().or(s.closing_list()),
+                l.list.as_ref().or(closing.as_ref()),
+            ) {
+                // Submit the controls first so their textures cannot cover the list. Profile
+                // icons inside the popup share its animated geometry and opacity.
+                flush_icons(&mut batches, p.q, &mut icon_quads, 0.0, 1.0);
+                let start = p.q.len();
+                let profiles = matches!(all()[list.row].kind, Kind::List(ListSource::Profiles));
+                let bounds = drop.bounds;
+                let corner = radius.min(bounds.w as f32 / 2.0);
+                p.rounded_box(bounds, col.bar_bg, corner, 0.0);
+                p.rounded_box(bounds, col.divider, corner, 1.0);
+                if drop.items.is_empty() {
+                    p.text(
+                        &self.gpu,
+                        &mut self.atlas,
+                        self.fonts.get(0),
+                        bounds.x + cw,
+                        mid(bounds),
+                        &truncate_cells("No matches", (bounds.w / cw - 2).max(0) as usize),
+                        col.bar_fg_dim,
+                        1.0,
+                    );
                 }
+                for &(k, r) in &drop.items {
+                    let name = list.item(k).unwrap_or_default();
+                    if k == list.selected {
+                        let item = Rect {
+                            y: r.y + 2,
+                            h: r.h - 4,
+                            ..r
+                        };
+                        let fill = chrome::mix(col.bar_bg, col.bar_fg, 0.18);
+                        p.rounded_box(item, fill, (corner * 0.7).min(item.w as f32 / 2.0), 0.0);
+                    }
+                    if name == list.current && r.w >= cw {
+                        let marker = Rect {
+                            x: r.x + 2,
+                            y: r.y + 5,
+                            w: 3,
+                            h: r.h - 10,
+                        };
+                        p.rounded_box(marker, outline, 1.5, 0.0);
+                    }
+                    // Filtering can change the order, so use the visible name, never the row index.
+                    let mut x = r.x + cw.max(6);
+                    if profiles && r.x + r.w - x - cw >= 4 * cw {
+                        draw_profile_icon(
+                            &mut p,
+                            &mut self.atlas,
+                            &mut icon_quads,
+                            name,
+                            x,
+                            mid(r),
+                        );
+                        x += 3 * cw;
+                    }
+                    p.text(
+                        &self.gpu,
+                        &mut self.atlas,
+                        self.fonts.get(0),
+                        x,
+                        mid(r),
+                        &truncate_cells(name, ((r.x + r.w - cw - x) / cw).max(0) as usize),
+                        col.bar_fg,
+                        1.0,
+                    );
+                }
+                if let Some(thumb) = drop.thumb
+                    && list.scrollbar_until().is_some_and(|until| until > now)
+                {
+                    p.rounded_box(thumb, col.bar_fg_dim, 1.5, 0.0);
+                }
+                crate::paint::shift(&mut p.q[start..], 0.0, 0.0, dropdown_alpha);
+                flush_icons(&mut batches, p.q, &mut icon_quads, 0.0, dropdown_alpha);
+            }
+            if transition > 0.0 {
+                flush_icons(&mut batches, p.q, &mut icon_quads, 0.0, 1.0);
+                p.rect(panel, active_bg, transition * active_opacity);
             }
         }
-        let n = p.q.len();
-        crate::paint::shift(&mut p.q[set_start..n], 0.0, (8.0 * (1.0 - set_a)).round(), set_a);
+        // The content's top edge: a 1px line on the tab bar's last row (so it never covers the terminal's
+        // first row), broken where the selected tab joins the content.
+        let content = regions.content;
+        if content.h > 0 && content.w > 0 {
+            let y = (content.y - 1).max(regions.tabbar.y);
+            let line = |p: &mut Painter, x: i32, w: i32| {
+                if w > 0 {
+                    p.rect(Rect { x, y, w, h: 1 }, border, 1.0);
+                }
+            };
+            match selected_slot.filter(|b| b.x + b.w > content.x && b.x < content.x + content.w) {
+                Some(slot) => {
+                    let body = chrome::tab_body(slot, &sc);
+                    let left_end = body.x.max(content.x);
+                    let right_start = (body.x + body.w).min(content.x + content.w);
+                    line(&mut p, content.x, (left_end - content.x).max(0));
+                    line(
+                        &mut p,
+                        right_start,
+                        (content.x + content.w - right_start).max(0),
+                    );
+                }
+                None => line(&mut p, content.x, content.w),
+            }
+        }
+        // Submit textured chrome icons before the menu and other overlays.
+        flush_icons(&mut batches, p.q, &mut icon_quads, 0.0, 1.0);
         // The new-tab menu, under its button. It fades in like the palette.
         let menu_start = p.q.len();
-        let menu_a = self.motion.overlay(|m| &mut m.menu, self.view.menu().is_some(), now);
-        // Image icons are separate texture batches, drawn after the chrome.
-        let mut icon_quads: Vec<(ID3D11ShaderResourceView, crate::grid::Quad)> = Vec::new();
+        let menu_a = self
+            .motion
+            .overlay(|m| &mut m.menu, self.view.menu().is_some(), now);
         if let (Some(menu), Some(l)) = (self.view.menu(), self.view.menu_layout()) {
             let (cw, panel) = (m.w as i32, l.panel);
-            p.rect(Rect { x: panel.x - 1, y: panel.y - 1, w: panel.w + 2, h: panel.h + 2 }, col.divider, 1.0);
-            p.rect(panel, col.bar_bg, 1.0);
+            p.rect(
+                Rect {
+                    x: panel.x - 1,
+                    y: panel.y - 1,
+                    w: panel.w + 2,
+                    h: panel.h + 2,
+                },
+                col.divider,
+                1.0,
+            );
+            // The page wears the terminal's own theme: the background and opacity of the active tab.
+            p.rect(panel, active_bg, active_opacity);
             let hovered = match self.view.hovered() {
                 Some(Hit::Menu(MenuHit::Row(i))) => Some(*i),
                 _ => None,
@@ -2173,172 +3799,547 @@ impl App {
             for &(i, r) in &l.rows {
                 let row = &menu.rows[i];
                 if *row == MenuRow::Separator {
-                    p.rect(Rect { x: r.x + pad_x, y: r.y + r.h / 2, w: r.w - 2 * pad_x, h: 1 }, col.divider, 1.0);
+                    p.rect(
+                        Rect {
+                            x: r.x + pad_x,
+                            y: r.y + r.h / 2,
+                            w: r.w - 2 * pad_x,
+                            h: 1,
+                        },
+                        col.divider,
+                        1.0,
+                    );
                     continue;
                 }
                 if i == menu.selected || hovered == Some(i) {
                     p.rect(r, col.tab_active_bg, 1.0);
                 }
                 if i == menu.selected {
-                    p.rect(Rect { x: r.x, y: r.y, w: 2, h: r.h }, accent, 1.0);
+                    p.rect(
+                        Rect {
+                            x: r.x,
+                            y: r.y,
+                            w: 2,
+                            h: r.h,
+                        },
+                        accent,
+                        1.0,
+                    );
                 }
                 let ty = r.y + (r.h - m.h as i32) / 2;
                 let ix = r.x + pad_x;
+                let menu_icon =
+                    icon_color(f32::from(i == menu.selected || hovered == Some(i)), false);
                 let (label, binding, lc) = match row {
-                    MenuRow::Profile { name, icon, binding, default, .. } => {
-                        let side = (m.h as i32).min(2 * cw);
-                        let image = icon.as_deref().and_then(|i| wraith_config::wt::resolve_icon(i, None)).and_then(|f| {
-                            let gpu = &self.gpu;
-                            self.icons.entry(f).or_insert_with_key(|f| icon_texture(gpu, f)).clone()
-                        });
-                        match (icon.as_deref().filter(|t| t.chars().count() <= 2), image) {
-                            (Some(t), _) => {
-                                p.text(&self.gpu, &mut self.atlas, self.fonts.get(0), ix, ty, t, col.bar_fg, 1.0);
-                            }
-                            (None, Some((srv, _))) => {
-                                let quad = crate::grid::Quad {
-                                    pos: [ix as f32, (ty + (m.h as i32 - side) / 2) as f32],
-                                    size: [side as f32, side as f32],
-                                    uv: [0.0, 0.0, 1.0, 1.0],
-                                    color: [1.0, 1.0, 1.0, 1.0],
-                                    kind: crate::images::KIND_IMAGE,
-                                };
-                                icon_quads.push((srv, quad));
-                            }
-                            (None, None) => {
-                                let (c, tile) = letter_tile(name);
-                                p.rect(Rect { x: ix, y: ty, w: side, h: m.h as i32 }, tile, 1.0);
-                                p.text(&self.gpu, &mut self.atlas, self.fonts.get(0), ix + (side - cw) / 2, ty, &c.to_string(), (255, 255, 255), 1.0);
-                            }
-                        }
+                    MenuRow::Profile {
+                        name,
+                        binding,
+                        default,
+                        ..
+                    } => {
+                        draw_profile_icon(&mut p, &mut self.atlas, &mut icon_quads, name, ix, ty);
                         // The default profile's name is in the accent colour (the UI font has no bold).
-                        (name.as_str(), binding.as_deref(), if *default { accent } else { col.bar_fg })
+                        (
+                            name.as_str(),
+                            binding.as_deref(),
+                            if *default { accent } else { col.bar_fg },
+                        )
                     }
                     MenuRow::Settings(b) => {
-                        p.text(&self.gpu, &mut self.atlas, self.fonts.get(0), ix, ty, "⚙", col.bar_fg_dim, 1.0);
+                        if let Some((srv, _)) = &self.settings_icon {
+                            let side = (m.h as i32).min(2 * cw);
+                            icon_quads.push((
+                                srv.clone(),
+                                tinted_icon_quad(
+                                    Rect {
+                                        x: ix,
+                                        y: ty,
+                                        w: side,
+                                        h: m.h as i32,
+                                    },
+                                    side,
+                                    menu_icon,
+                                ),
+                            ));
+                        } else {
+                            p.text(
+                                &self.gpu,
+                                &mut self.atlas,
+                                self.fonts.get(0),
+                                ix,
+                                ty,
+                                "⚙",
+                                menu_icon,
+                                1.0,
+                            );
+                        }
                         ("Settings", b.as_deref(), col.bar_fg)
                     }
                     MenuRow::Palette(b) => {
-                        p.text(&self.gpu, &mut self.atlas, self.fonts.get(0), ix, ty, "›", col.bar_fg_dim, 1.0);
+                        p.text(
+                            &self.gpu,
+                            &mut self.atlas,
+                            self.fonts.get(0),
+                            ix,
+                            ty,
+                            "›",
+                            menu_icon,
+                            1.0,
+                        );
                         ("Command palette", b.as_deref(), col.bar_fg)
                     }
                     MenuRow::Separator => continue,
                 };
                 let bw = binding.map_or(0, |b| crate::paint::text_width(self.fonts.get(0), b));
                 let room = ((r.w - 3 * cw - bw - 3 * pad_x) / cw).max(0) as usize;
-                p.text(&self.gpu, &mut self.atlas, self.fonts.get(0), ix + 3 * cw, ty, &truncate_cells(label, room), lc, 1.0);
+                p.text(
+                    &self.gpu,
+                    &mut self.atlas,
+                    self.fonts.get(0),
+                    ix + 3 * cw,
+                    ty,
+                    &truncate_cells(label, room),
+                    lc,
+                    1.0,
+                );
                 if let Some(b) = binding {
-                    p.text(&self.gpu, &mut self.atlas, self.fonts.get(0), r.x + r.w - pad_x - bw, ty, b, col.bar_fg_dim, 1.0);
+                    p.text(
+                        &self.gpu,
+                        &mut self.atlas,
+                        self.fonts.get(0),
+                        r.x + r.w - pad_x - bw,
+                        ty,
+                        b,
+                        col.bar_fg_dim,
+                        1.0,
+                    );
                 }
             }
         }
         let n = p.q.len();
         let menu_dy = (8.0 * (1.0 - menu_a)).round();
         crate::paint::shift(&mut p.q[menu_start..n], 0.0, menu_dy, menu_a);
-        for (_, q) in &mut icon_quads {
-            q.pos[1] += menu_dy;
-            q.color[3] = menu_a;
-        }
+        flush_icons(&mut batches, p.q, &mut icon_quads, menu_dy, menu_a);
         // Command palette / picker, centered over everything. It fades in, rising 8 px.
         let pal_start = p.q.len();
-        let pal_a = self.motion.overlay(|m| &mut m.palette, self.view.palette().is_some(), now);
-        if let (Some(pal), Some(layout)) = (self.view.palette(), self.view.palette_layout()) {
+        let popup_mode = self.view.tab_popup();
+        let pal_a = self.motion.overlay(
+            |m| &mut m.palette,
+            popup_mode.is_none() && self.view.palette().is_some(),
+            now,
+        );
+        let popup_a = self.motion.tab_popup(popup_mode, now);
+        self.popup_offset_y = if popup_mode.is_some() {
+            (24.0 * (1.0 - popup_a)).round() as i32
+        } else {
+            0
+        };
+        if popup_mode.is_none()
+            && let (Some(pal), Some(layout)) = (self.view.palette(), self.view.palette_layout())
+        {
             let (cw, panel) = (m.w as i32, layout.panel);
             let items = pal.visible();
-            p.rect(Rect { x: panel.x - 1, y: panel.y - 1, w: panel.w + 2, h: panel.h + 2 }, accent, 1.0);
-            p.rect(panel, col.bar_bg, 1.0);
+            p.rect(
+                Rect {
+                    x: panel.x - 1,
+                    y: panel.y - 1,
+                    w: panel.w + 2,
+                    h: panel.h + 2,
+                },
+                accent,
+                1.0,
+            );
+            // The page wears the terminal's own theme: the background and opacity of the active tab.
+            p.rect(panel, active_bg, active_opacity);
             let title = match pal.mode {
                 Mode::Palette => "› ",
                 Mode::Picker => "Workspace › ",
                 Mode::MoveTab => "Move tab to › ",
+                Mode::RenameTab(_) | Mode::ConfirmTab(_) | Mode::TabMenu(..) => unreachable!(),
                 Mode::Rename(_) => "Rename workspace › ",
             };
-            p.text(&self.gpu, &mut self.atlas, self.fonts.get(0), panel.x + pad_x, panel.y + 5, &format!("{title}{}{preedit}▏", pal.query), col.bar_fg, 1.0);
+            p.text(
+                &self.gpu,
+                &mut self.atlas,
+                self.fonts.get(0),
+                panel.x + pad_x,
+                panel.y + 5,
+                &format!("{title}{}{preedit}▏", pal.query),
+                col.bar_fg,
+                1.0,
+            );
             for &(i, r) in &layout.rows {
                 let Some(item) = items.get(i) else { continue };
                 if i == pal.selected {
                     p.rect(r, col.tab_active_bg, 1.0);
-                    p.rect(Rect { x: r.x, y: r.y, w: 2, h: r.h }, accent, 1.0);
+                    p.rect(
+                        Rect {
+                            x: r.x,
+                            y: r.y,
+                            w: 2,
+                            h: r.h,
+                        },
+                        accent,
+                        1.0,
+                    );
                 }
                 let ty = r.y + (r.h - m.h as i32) / 2;
                 let group = format!("{} › ", item.group);
-                let gw = p.text(&self.gpu, &mut self.atlas, self.fonts.get(0), r.x + pad_x, ty, &group, col.bar_fg_dim, 1.0);
+                let mut gw = p.text(
+                    &self.gpu,
+                    &mut self.atlas,
+                    self.fonts.get(0),
+                    r.x + pad_x,
+                    ty,
+                    &group,
+                    col.bar_fg_dim,
+                    1.0,
+                );
                 let detail_w = crate::paint::text_width(self.fonts.get(0), &item.detail);
+                if let Choice::Action(Action::NewTabProfile(n)) = &item.choice
+                    && let Some(profile) = self
+                        .spawn_ctx
+                        .profiles
+                        .get(usize::from(*n).saturating_sub(1))
+                    && r.w - gw - detail_w - 3 * pad_x >= 4 * cw
+                {
+                    draw_profile_icon(
+                        &mut p,
+                        &mut self.atlas,
+                        &mut icon_quads,
+                        &profile.name,
+                        r.x + pad_x + gw,
+                        ty,
+                    );
+                    gw += 3 * cw;
+                }
                 let room = ((r.w - gw - detail_w - 3 * pad_x) / cw).max(0) as usize;
-                p.text(&self.gpu, &mut self.atlas, self.fonts.get(0), r.x + pad_x + gw, ty, &truncate_cells(&item.label, room), col.bar_fg, 1.0);
-                p.text(&self.gpu, &mut self.atlas, self.fonts.get(0), r.x + r.w - pad_x - detail_w, ty, &item.detail, col.bar_fg_dim, 1.0);
+                p.text(
+                    &self.gpu,
+                    &mut self.atlas,
+                    self.fonts.get(0),
+                    r.x + pad_x + gw,
+                    ty,
+                    &truncate_cells(&item.label, room),
+                    col.bar_fg,
+                    1.0,
+                );
+                p.text(
+                    &self.gpu,
+                    &mut self.atlas,
+                    self.fonts.get(0),
+                    r.x + r.w - pad_x - detail_w,
+                    ty,
+                    &item.detail,
+                    col.bar_fg_dim,
+                    1.0,
+                );
             }
         }
         let n = p.q.len();
-        crate::paint::shift(&mut p.q[pal_start..n], 0.0, (8.0 * (1.0 - pal_a)).round(), pal_a);
+        let pal_dy = (8.0 * (1.0 - pal_a)).round();
+        crate::paint::shift(&mut p.q[pal_start..n], 0.0, pal_dy, pal_a);
+        flush_icons(&mut batches, p.q, &mut icon_quads, pal_dy, pal_a);
         // Notices.
-        let notice = |p: &mut Painter, gpu: &Gpu, atlas: &mut GlyphAtlas, fonts: &FontStack, text: &str, at_bottom: bool, left: bool| {
+        let notice = |p: &mut Painter,
+                      gpu: &Gpu,
+                      atlas: &mut GlyphAtlas,
+                      fonts: &FontStack,
+                      text: &str,
+                      at_bottom: bool,
+                      left: bool| {
             let w = crate::paint::text_width(fonts, text);
             let c = regions.content;
             let x = if left { c.x } else { (c.x + c.w - w).max(c.x) };
-            let y = if at_bottom { c.y + c.h - m.h as i32 } else { c.y };
-            p.rect(Rect { x, y, w, h: m.h as i32 }, fg, 1.0);
+            let y = if at_bottom {
+                c.y + c.h - m.h as i32
+            } else {
+                c.y
+            };
+            p.rect(
+                Rect {
+                    x,
+                    y,
+                    w,
+                    h: m.h as i32,
+                },
+                fg,
+                1.0,
+            );
             p.text(gpu, atlas, fonts, x, y, text, bg, 1.0);
         };
         if self.server_stopped {
-            notice(&mut p, &self.gpu, &mut self.atlas, self.fonts.get(0), "[server stopped] Enter: reconnect", true, true);
+            notice(
+                &mut p,
+                &self.gpu,
+                &mut self.atlas,
+                self.fonts.get(0),
+                "[server stopped] Enter: reconnect",
+                true,
+                true,
+            );
         }
-        let toast_a = self.motion.overlay(|m| &mut m.toast, self.toast.is_some(), now);
+        let toast_a = self
+            .motion
+            .overlay(|m| &mut m.toast, self.toast.is_some(), now);
         if let Some(t) = &self.toast {
             let start = p.q.len();
-            notice(&mut p, &self.gpu, &mut self.atlas, self.fonts.get(0), t, true, false);
+            notice(
+                &mut p,
+                &self.gpu,
+                &mut self.atlas,
+                self.fonts.get(0),
+                t,
+                true,
+                false,
+            );
             let n = p.q.len();
             crate::paint::shift(&mut p.q[start..n], 0.0, 0.0, toast_a);
         }
         if let Some(t) = &self.stats {
-            notice(&mut p, &self.gpu, &mut self.atlas, self.fonts.get(0), t, false, false);
+            notice(
+                &mut p,
+                &self.gpu,
+                &mut self.atlas,
+                self.fonts.get(0),
+                t,
+                false,
+                false,
+            );
         }
-        // Tooltip for an icon-only button the pointer rests on, below it and inside the window.
+        // Settings, chrome and caption buttons share the hover delay and popup placement.
         if self.view.tooltip_due(now) {
-            let caption = self.caption_hover.and_then(|c| self.caption_rects().into_iter().find(|(k, _)| *k == c)).map(|(c, r)| {
-                let name = match c {
-                    Caption::Minimize => "Minimize",
-                    Caption::Maximize if self.win.is_maximized() => "Restore",
-                    Caption::Maximize => "Maximize",
-                    Caption::Close => "Close",
-                };
-                (name.to_string(), r)
-            });
+            let caption = self
+                .view
+                .caption_hover()
+                .and_then(|c| self.caption_rects().into_iter().find(|(k, _)| *k == c))
+                .map(|(c, r)| {
+                    let name = match c {
+                        Caption::Minimize => "Minimize",
+                        Caption::Maximize if self.win.is_maximized() => "Restore",
+                        Caption::Maximize => "Maximize",
+                        Caption::Close => "Close",
+                    };
+                    (name.to_string(), r)
+                });
             let button = self.view.hovered().and_then(|h| {
+                if matches!(h, Hit::Settings(_)) {
+                    return self.view.settings_tooltip(settings_layout.as_ref()?);
+                }
                 let text = chrome::tooltip_for(h, &self.config.keybinds)?;
                 let r = match h {
                     Hit::NewTab => plus,
-                    Hit::NewTabMenu => chrome::chevron_rect(plus, m.w as i32),
-                    Hit::TabClose(t) => chrome::close_rect(tabs.iter().find(|(id, _)| id == t)?.1, m.w as i32),
+                    Hit::TabClose(t) => {
+                        chrome::close_rect(tabs.iter().find(|(id, _)| *id == Some(*t))?.1, &sc)
+                    }
                     Hit::NewWorkspace => self.view.workspace_rects().1,
                     Hit::Gear => self.view.gear_rect(),
                     _ => return None,
                 };
                 Some((text, r))
             });
-            // A settings row the parser complained about shows the complaint.
-            let warning = match self.view.hovered() {
-                Some(Hit::Settings(SettingsHit::Row(i))) => self.view.settings().and_then(|s| s.rows()[*i].warning.clone()).zip(
-                    self.view.settings_layout().and_then(|l| l.rows.iter().find(|(j, _)| j == i).map(|(_, r)| *r)),
-                ),
-                _ => None,
-            };
-            let button = button.or(warning);
-            if let Some((text, r)) = caption.or(button) {
-                let w = crate::paint::text_width(self.fonts.get(0), &text) + 2 * pad_x;
-                let h = m.h as i32 + 6;
-                let x = (r.x + r.w / 2 - w / 2).clamp(0, (self.size_px.0 as i32 - w).max(0));
-                let tip = Rect { x, y: r.y + r.h + 4, w, h };
-                p.rect(Rect { x: tip.x - 1, y: tip.y - 1, w: tip.w + 2, h: tip.h + 2 }, col.divider, 1.0);
+            if let Some((text, r)) = caption.or(button)
+                && let Some(popup) =
+                    crate::tooltip::layout(&text, r, g.client, (m.w as i32, m.h as i32))
+            {
+                let tip = popup.rect;
+                p.rect(
+                    Rect {
+                        x: tip.x - 1,
+                        y: tip.y - 1,
+                        w: tip.w + 2,
+                        h: tip.h + 2,
+                    },
+                    col.divider,
+                    1.0,
+                );
                 p.rect(tip, col.bar_bg, 1.0);
-                p.text(&self.gpu, &mut self.atlas, self.fonts.get(0), tip.x + pad_x, tip.y + 3, &text, col.bar_fg, 1.0);
+                for (i, line) in popup.lines.iter().enumerate() {
+                    p.text(
+                        &self.gpu,
+                        &mut self.atlas,
+                        self.fonts.get(0),
+                        tip.x + popup.padding.0,
+                        tip.y + popup.padding.1 + i as i32 * m.h as i32,
+                        line,
+                        col.bar_fg,
+                        1.0,
+                    );
+                }
             }
         }
         self.motion.end(now);
+        self.dirty |= self.motion.active(now);
+        if !self.win.is_maximized() {
+            let (width, height) = (self.size_px.0 as i32, self.size_px.1 as i32);
+            for edge in [
+                Rect {
+                    x: 0,
+                    y: 0,
+                    w: width,
+                    h: 1,
+                },
+                Rect {
+                    x: 0,
+                    y: height - 1,
+                    w: width,
+                    h: 1,
+                },
+                Rect {
+                    x: 0,
+                    y: 0,
+                    w: 1,
+                    h: height,
+                },
+                Rect {
+                    x: width - 1,
+                    y: 0,
+                    w: 1,
+                    h: height,
+                },
+            ] {
+                p.rect(edge, (96, 96, 96), 1.0);
+            }
+        }
         batches.flush(&mut q);
-        // Chrome icons follow the untextured chrome batch.
-        for (srv, quad) in icon_quads {
-            batches.textured(quad, srv);
+        // Draw tab popups last, above the textured chrome buttons.
+        if let Some(mode) = popup_mode
+            && let (Some(pal), Some(layout)) = (self.view.palette(), self.view.palette_layout())
+        {
+            let mut p = Painter { q: &mut q };
+            let panel = layout.panel;
+            let menu = matches!(mode, Mode::TabMenu(..));
+            let rename = matches!(mode, Mode::RenameTab(_));
+            let cw = m.w.max(1) as i32;
+            let row = m.h as i32 + 6;
+            let radius = sc.tab_radius as f32 * if menu { 1.0 } else { 0.5 };
+            let fonts = self.fonts.get(0);
+            if !menu {
+                p.rect(
+                    Rect {
+                        x: 0,
+                        y: 0,
+                        w: self.size_px.0 as i32,
+                        h: self.size_px.1 as i32,
+                    },
+                    (0, 0, 0),
+                    0.42 * popup_a,
+                );
+            }
+            let panel_start = p.q.len();
+            p.rounded_box(panel, col.bar_bg, radius, 0.0);
+            p.rounded_box(panel, col.divider, radius, 1.0);
+            let labels = if menu {
+                ["Rename tab", "Close tab"]
+            } else if rename {
+                ["Rename", "Cancel"]
+            } else {
+                ["Close tab", "Cancel"]
+            };
+            if !menu {
+                let title = if rename { "Rename tab" } else { "Close tab?" };
+                let left = panel.x + cw;
+                let top = panel.y + 8;
+                let width = panel.w - 2 * cw;
+                let cells = (width / cw).max(0) as usize;
+                p.text(
+                    &self.gpu,
+                    &mut self.atlas,
+                    fonts,
+                    left,
+                    top + 3,
+                    &truncate_cells(title, cells),
+                    col.bar_fg,
+                    1.0,
+                );
+                if rename {
+                    use unicode_width::UnicodeWidthStr;
+                    let field = Rect {
+                        x: left,
+                        y: top + row,
+                        w: width,
+                        h: row + 4,
+                    };
+                    p.rounded_box(field, active_bg, radius, 0.0);
+                    p.rounded_box(field, chrome::mix(accent, col.bar_fg, 0.5), radius, 1.0);
+                    let value = format!("{}{preedit}", pal.query);
+                    let mut visible = value.as_str();
+                    while visible.width() > cells.saturating_sub(3) {
+                        visible = &visible[visible.chars().next().unwrap().len_utf8()..];
+                    }
+                    let advance = p.text(
+                        &self.gpu,
+                        &mut self.atlas,
+                        fonts,
+                        left + cw,
+                        field.y + 5,
+                        visible,
+                        col.bar_fg,
+                        1.0,
+                    );
+                    p.rect(
+                        Rect {
+                            x: left + cw + advance,
+                            y: field.y + 5,
+                            w: 2,
+                            h: m.h as i32,
+                        },
+                        col.bar_fg,
+                        1.0,
+                    );
+                } else if let Mode::ConfirmTab(id) = mode {
+                    let name = self.view.snapshot().tab_title(id);
+                    for (line, text) in [name.as_str(), "Closing this tab ends running processes."]
+                        .iter()
+                        .enumerate()
+                    {
+                        p.text(
+                            &self.gpu,
+                            &mut self.atlas,
+                            fonts,
+                            left,
+                            top + (line as i32 + 1) * row + 3,
+                            &truncate_cells(text, cells),
+                            col.bar_fg,
+                            1.0,
+                        );
+                    }
+                }
+            }
+            for (i, r) in layout.rows {
+                let selected = pal.selected == i;
+                if selected || !menu {
+                    let fill =
+                        chrome::mix(col.bar_bg, col.bar_fg, if selected { 0.20 } else { 0.07 });
+                    p.rounded_box(r, fill, radius * 0.7, 0.0);
+                    if selected {
+                        p.rounded_box(r, chrome::mix(accent, col.bar_fg, 0.45), radius * 0.7, 1.0);
+                    }
+                }
+                let label = truncate_cells(labels[i], (r.w / cw - 1).max(0) as usize);
+                let dx = if menu {
+                    cw
+                } else {
+                    (r.w - text_width(fonts, &label)) / 2
+                };
+                p.text(
+                    &self.gpu,
+                    &mut self.atlas,
+                    fonts,
+                    r.x + dx,
+                    r.y + 3,
+                    &label,
+                    col.bar_fg,
+                    1.0,
+                );
+            }
+            crate::paint::shift(
+                &mut p.q[panel_start..],
+                0.0,
+                self.popup_offset_y as f32,
+                popup_a,
+            );
+            batches.flush(&mut q);
         }
         let attempt = if self.atlas.generation != atlas_generation {
             RenderAttempt::AtlasReset
@@ -2353,7 +4354,11 @@ impl App {
                     [0.0; 4],
                 );
                 self.present_token = false;
-                let _ = self.sc.present();
+                if self.sc.present().is_ok()
+                    && let Some(seen) = self.view.presented_tab(self.foreground)
+                {
+                    self.link.send(seen);
+                }
                 tracing::debug!(seq = ?self.last_seq, total_us = t0.elapsed().as_micros() as u64, "presented");
                 crate::reload::presented(self);
             }
@@ -2369,7 +4374,16 @@ impl App {
 fn attention_dot(p: &mut Painter, r: Rect, accent: (u8, u8, u8), pulse: f32) {
     if pulse > 0.0 {
         let g = (r.w as f32 * 0.6 * pulse).round() as i32;
-        p.rect(Rect { x: r.x - g, y: r.y - g, w: r.w + 2 * g, h: r.h + 2 * g }, accent, 0.35 * pulse);
+        p.rect(
+            Rect {
+                x: r.x - g,
+                y: r.y - g,
+                w: r.w + 2 * g,
+                h: r.h + 2 * g,
+            },
+            accent,
+            0.35 * pulse,
+        );
     }
     p.rect(r, accent, 1.0);
 }
@@ -2382,7 +4396,9 @@ fn truncate_cells(s: &str, cells: usize) -> String {
     }
     let mut out = String::new();
     for ch in s.chars() {
-        if (out.as_str().width() + 1 + unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0)) > cells {
+        if (out.as_str().width() + 1 + unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0))
+            > cells
+        {
             break;
         }
         out.push(ch);
@@ -2397,7 +4413,7 @@ pub fn clamp_font_size(pt: f32) -> f32 {
     pt.clamp(4.0, 72.0)
 }
 
-/// `wraith.exe -e <command...>` (Ghostty's flag): run that instead of the configured shell.
+/// `bratan.exe -e <command...>` (Ghostty's flag): run that instead of the configured shell.
 pub fn command_from_args(args: &[String]) -> Option<String> {
     let i = args.iter().position(|a| a == "-e")?;
     let rest = &args[i + 1..];
@@ -2446,27 +4462,34 @@ fn start_forwarder(
     let wake = move || unsafe {
         let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_APP, WPARAM(0), LPARAM(0));
     };
-    let _ = std::thread::Builder::new().name("wraith-wake".into()).spawn(move || {
-        while let Ok(m) = msgs.recv() {
-            if tx.send(m).is_err() {
-                return;
+    let _ = std::thread::Builder::new()
+        .name("bratan-wake".into())
+        .spawn(move || {
+            while let Ok(m) = msgs.recv() {
+                if tx.send(m).is_err() {
+                    return;
+                }
+                if !woken.swap(true, Ordering::AcqRel) {
+                    wake();
+                }
             }
-            if !woken.swap(true, Ordering::AcqRel) {
-                wake();
-            }
-        }
-        server_lost.store(true, Ordering::Release);
-        wake();
-    });
+            server_lost.store(true, Ordering::Release);
+            wake();
+        });
 }
 
 /// Connect to the server, starting it if needed. On a protocol mismatch, offer to restart it.
 /// `None` means the user gave up (or was told why it can't work); the app should exit.
 fn attach_with_restart(hwnd: HWND, pipe: &str) -> Option<ServerLink> {
-    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("wraith.exe"));
+    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("bratan.exe"));
     let ask = |text: &str, flags| unsafe {
         let w = wide(text);
-        MessageBoxW(Some(hwnd), PCWSTR(w.as_ptr()), windows::core::w!("Wraith"), flags)
+        MessageBoxW(
+            Some(hwnd),
+            PCWSTR(w.as_ptr()),
+            windows::core::w!("Bratan"),
+            flags,
+        )
     };
     // Any other failure offers Retry (spec §8); the error text names the log folder.
     let connect = || {
@@ -2474,7 +4497,10 @@ fn attach_with_restart(hwnd: HWND, pipe: &str) -> Option<ServerLink> {
             || ServerLink::connect(pipe, &exe),
             |e| {
                 tracing::error!("attach: {e}");
-                ask(&format!("{e}\n\nRetry starts the server again."), MB_RETRYCANCEL | MB_ICONERROR) == IDRETRY
+                ask(
+                    &format!("{e}\n\nRetry starts the server again."),
+                    MB_RETRYCANCEL | MB_ICONERROR,
+                ) == IDRETRY
             },
         )
     };
@@ -2486,7 +4512,10 @@ fn attach_with_restart(hwnd: HWND, pipe: &str) -> Option<ServerLink> {
                 return None;
             }
             if let Err(err) = kill_server(pipe) {
-                ask(&format!("Could not stop the old server: {err}"), MB_OK | MB_ICONERROR);
+                ask(
+                    &format!("Could not stop the old server: {err}"),
+                    MB_OK | MB_ICONERROR,
+                );
                 return None;
             }
             match connect() {
@@ -2505,7 +4534,9 @@ fn attach_with_restart(hwnd: HWND, pipe: &str) -> Option<ServerLink> {
 /// The installed folder of the package family `family` (Windows Terminal's, for its icons).
 fn package_dir(family: &str) -> Option<PathBuf> {
     use windows::Win32::Foundation::ERROR_SUCCESS;
-    use windows::Win32::Storage::Packaging::Appx::{GetPackagePathByFullName, GetPackagesByPackageFamily};
+    use windows::Win32::Storage::Packaging::Appx::{
+        GetPackagePathByFullName, GetPackagesByPackageFamily,
+    };
     use windows::core::PWSTR;
     let fam = wide(family);
     let (mut count, mut len) = (0u32, 0u32);
@@ -2516,17 +4547,29 @@ fn package_dir(family: &str) -> Option<PathBuf> {
         }
         let mut names = vec![PWSTR::null(); count as usize];
         let mut buf = vec![0u16; len as usize];
-        if GetPackagesByPackageFamily(PCWSTR(fam.as_ptr()), &mut count, Some(names.as_mut_ptr()), &mut len, Some(PWSTR(buf.as_mut_ptr()))) != ERROR_SUCCESS {
+        if GetPackagesByPackageFamily(
+            PCWSTR(fam.as_ptr()),
+            &mut count,
+            Some(names.as_mut_ptr()),
+            &mut len,
+            Some(PWSTR(buf.as_mut_ptr())),
+        ) != ERROR_SUCCESS
+        {
             return None;
         }
         let full = PCWSTR(names.first()?.0);
         let mut plen = 0u32;
         let _ = GetPackagePathByFullName(full, &mut plen, None);
         let mut path = vec![0u16; plen as usize];
-        if plen == 0 || GetPackagePathByFullName(full, &mut plen, Some(PWSTR(path.as_mut_ptr()))) != ERROR_SUCCESS {
+        if plen == 0
+            || GetPackagePathByFullName(full, &mut plen, Some(PWSTR(path.as_mut_ptr())))
+                != ERROR_SUCCESS
+        {
             return None;
         }
-        Some(PathBuf::from(String::from_utf16_lossy(&path[..(plen as usize).saturating_sub(1)])))
+        Some(PathBuf::from(String::from_utf16_lossy(
+            &path[..(plen as usize).saturating_sub(1)],
+        )))
     }
 }
 
@@ -2536,26 +4579,99 @@ fn existing_icon(p: PathBuf) -> Option<PathBuf> {
         return Some(p);
     }
     let stem = p.file_stem()?.to_string_lossy().into_owned();
-    ["scale-100", "scale-200", "scale-150", "scale-125"].iter().map(|s| p.with_file_name(format!("{stem}.{s}.png"))).find(|c| c.is_file())
+    ["scale-200", "scale-150", "scale-125", "scale-100"]
+        .iter()
+        .map(|s| p.with_file_name(format!("{stem}.{s}.png")))
+        .find(|c| c.is_file())
 }
 
-/// A profile icon's texture and its pixel size.
+/// Submit a layer's textures above its background and below the next overlay.
+fn flush_icons(
+    batches: &mut FrameBatches,
+    q: &mut Vec<crate::grid::Quad>,
+    icons: &mut Vec<IconQuad>,
+    dy: f32,
+    alpha: f32,
+) {
+    if !icons.is_empty() {
+        batches.flush(q);
+        for (srv, mut quad) in icons.drain(..) {
+            quad.pos[1] += dy;
+            quad.color[3] *= alpha;
+            batches.textured(quad, srv);
+        }
+    }
+}
+
+/// A chrome icon's texture and its pixel size.
 type Icon = (ID3D11ShaderResourceView, (u32, u32));
 
-/// A PNG icon file as a texture; files over 1 MiB are not read.
-fn icon_texture(gpu: &Gpu, path: &Path) -> Option<Icon> {
-    if std::fs::metadata(path).ok()?.len() > 1 << 20 {
-        return None;
+struct Chevrons {
+    left: Option<Icon>,
+    right: Option<Icon>,
+    down: Option<Icon>,
+    up: Option<Icon>,
+}
+
+impl Chevrons {
+    fn new(gpu: &Gpu) -> Self {
+        macro_rules! chevron {
+            ($direction:literal) => {
+                embedded_icon_texture(
+                    gpu,
+                    include_bytes!(concat!(env!("OUT_DIR"), "/chevron-", $direction, ".png")),
+                )
+            };
+        }
+        Self {
+            left: chevron!("left"),
+            right: chevron!("right"),
+            down: chevron!("down"),
+            up: chevron!("up"),
+        }
     }
-    let (w, h, rgba) = crate::new_tab_menu::decode_icon(&std::fs::read(path).ok()?)?;
+}
+
+/// Decode and upload a built-in PNG icon.
+fn embedded_icon_texture(gpu: &Gpu, bytes: &[u8]) -> Option<Icon> {
+    let (w, h, mut rgba) = crate::profile_icons::decode_icon(bytes)?;
+    // The image shader multiplies RGB by the tint. Only use the embedded icon's alpha.
+    let (pixels, _) = rgba.as_chunks_mut::<4>();
+    for pixel in pixels {
+        pixel[..3].fill(255);
+    }
     Some((crate::images::texture(gpu, w, h, &rgba).ok()?, (w, h)))
+}
+
+/// Tint a centered square icon quad with a UI color.
+fn tinted_icon_quad(r: Rect, size: i32, rgb: (u8, u8, u8)) -> crate::grid::Quad {
+    let size = size.min(r.w).min(r.h).max(0);
+    crate::grid::Quad {
+        pos: [
+            (r.x + (r.w - size) / 2) as f32,
+            (r.y + (r.h - size) / 2) as f32,
+        ],
+        size: [size as f32, size as f32],
+        uv: [0.0, 0.0, 1.0, 1.0],
+        color: [
+            f32::from(rgb.0) / 255.0,
+            f32::from(rgb.1) / 255.0,
+            f32::from(rgb.2) / 255.0,
+            1.0,
+        ],
+        kind: crate::images::KIND_IMAGE,
+    }
 }
 
 /// Windows Terminal's or the detected profiles, plus the configured ones (wt-profiles spec §3);
 /// `-e <command>` or `command =` becomes the default.
 fn build_spawn_ctx(config: &Config) -> SpawnCtx {
-    let wt = if config.windows_terminal_profiles { wraith_config::wt::load() } else { None };
-    let merged = crate::profiles::merge(wt.as_ref(), wraith_server::profile::detect, config);
+    let wt = if config.windows_terminal_profiles {
+        bratan_config::wt::load()
+    } else {
+        None
+    };
+    let merged = crate::profiles::merge(wt.as_ref(), bratan_server::profile::detect, config);
     for w in &merged.warnings {
         tracing::warn!("{w}");
     }
@@ -2567,7 +4683,9 @@ fn build_spawn_ctx(config: &Config) -> SpawnCtx {
     };
     for p in &mut profiles {
         if let Some(i) = p.icon.as_deref().filter(|i| i.starts_with("ms-appx:")) {
-            p.icon = wraith_config::wt::resolve_icon(i, package.as_deref()).and_then(existing_icon).map(|f| f.display().to_string());
+            p.icon = bratan_config::wt::resolve_icon(i, package.as_deref())
+                .and_then(existing_icon)
+                .map(|f| f.display().to_string());
         }
     }
     let themes = themes_dir();
@@ -2575,7 +4693,7 @@ fn build_spawn_ctx(config: &Config) -> SpawnCtx {
     for name in profiles.iter().filter_map(|p| p.scheme.clone()) {
         let found = match &wt {
             Some(Ok(s)) => s.scheme(&name, &themes),
-            _ => wraith_config::wt::scheme_from_theme(&themes, &name),
+            _ => bratan_config::wt::scheme_from_theme(&themes, &name),
         };
         match found {
             Some(s) => {
@@ -2586,23 +4704,37 @@ fn build_spawn_ctx(config: &Config) -> SpawnCtx {
     }
     let mut config = config.clone();
     config.default_profile = merged.default;
-    if let Some(cmd) = command_from_args(&std::env::args().collect::<Vec<_>>()).or_else(|| config.command.clone()) {
+    if let Some(cmd) =
+        command_from_args(&std::env::args().collect::<Vec<_>>()).or_else(|| config.command.clone())
+    {
         profiles.retain(|p| p.name != "command");
-        profiles.push(wraith_server::profile::from_config("command", &cmd));
+        profiles.push(bratan_server::profile::from_config("command", &cmd));
         config.default_profile = Some("command".into());
     }
-    let scripts = wraith_server::shell::ensure_scripts().unwrap_or_else(|e| {
+    let scripts = bratan_server::shell::ensure_scripts().unwrap_or_else(|e| {
         tracing::warn!("shell integration scripts: {e}");
         PathBuf::new()
     });
-    SpawnCtx { config, profiles, schemes, scripts, env: spawn_env() }
+    SpawnCtx {
+        config,
+        profiles,
+        schemes,
+        scripts,
+        env: spawn_env(),
+    }
 }
 
 /// Open a window, or with `quick` the hidden quick terminal (quick-terminal spec §3).
 pub fn run(quick: bool) -> Result<()> {
-    let path = wraith_config::default_path();
-    let (config, diags) = wraith_config::load(&path, &themes_dir());
-    let pipe_name = wraith_ipc::pipe_name();
+    if let Err(e) = bratan_config::migration::settings() {
+        tracing::warn!("could not import Wraith settings: {e}");
+    }
+    if let Err(e) = bratan_config::migration::window_state() {
+        tracing::warn!("could not import Wraith window placement: {e}");
+    }
+    let path = bratan_config::default_path();
+    let (config, diags) = bratan_config::load(&path, &themes_dir());
+    let pipe_name = bratan_ipc::pipe_name();
     let mutex = match quick.then(|| crate::quick::take_instance(&pipe_name)) {
         Some(None) => {
             tracing::info!("quick terminal already running");
@@ -2612,13 +4744,20 @@ pub fn run(quick: bool) -> Result<()> {
     };
     // COM for the taskbar and toasts; the app id groups windows and names toasts. Both before the window.
     unsafe {
-        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+        let _ = windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+        );
     }
     crate::notify::set_app_id();
-    let win = Window::create_ex("Wraith", 1000, 640, quick)?;
+    let win = Window::create_ex("Bratan", 1000, 640, quick)?;
+    let maximized = !quick && win.restore_placement().unwrap_or(false);
     let notifier = crate::notify::Notifier::new(win.hwnd());
     let gpu = Gpu::new()?;
-    let font = FontStack::new(&config.font_family, config.font_size, win.dpi(), &config.font_feature)?;
+    // Entry 0 is the chrome's font (ui-font-size), not the terminal's.
+    let ui_size = clamp_font_size(config.ui_font_size);
+    let ui_families = config.ui_families();
+    let font = FontStack::new(&ui_families, ui_size, win.dpi(), &config.font_feature)?;
     let atlas = GlyphAtlas::new(&gpu, 2048)?;
     let pipe = Rc::new(Pipeline::new(&gpu)?);
     let (w, h) = win.client_size();
@@ -2632,15 +4771,32 @@ pub fn run(quick: bool) -> Result<()> {
         }
         Err(e) => return Err(e),
     };
-    let Some(link) = attach_with_restart(win.hwnd(), &pipe_name) else { return Ok(()) };
+    if sc.is_composition() && config.background_blur != 0 {
+        crate::window::set_blur(win.hwnd(), config.background_blur);
+    }
+    let Some(link) = attach_with_restart(win.hwnd(), &pipe_name) else {
+        return Ok(());
+    };
 
     let (tx, rx) = crossbeam_channel::unbounded();
     let woken = Arc::new(AtomicBool::new(false));
     let server_lost = Arc::new(AtomicBool::new(false));
-    start_forwarder(&link, tx.clone(), woken.clone(), server_lost.clone(), win.hwnd());
+    start_forwarder(
+        &link,
+        tx.clone(),
+        woken.clone(),
+        server_lost.clone(),
+        win.hwnd(),
+    );
     // The quick terminal attaches on its first summon (quick::show), so "Quick" appears only once used.
-    if !quick {
+    // It says what it is now, so `server-exit-on-last-window` never counts it as a window.
+    if quick {
+        link.send(ClientMsg::QuickTerminal);
+    } else {
         link.send(ClientMsg::AttachWindow { workspace: None });
+        link.send(ClientMsg::ExitOnLastWindow(
+            config.server_exit_on_last_window,
+        ));
     }
     if !quick && config.quick_terminal_hotkey.is_some() {
         crate::quick::ensure_running(&pipe_name);
@@ -2650,19 +4806,42 @@ pub fn run(quick: bool) -> Result<()> {
     let double_click = Duration::from_millis(u64::from(unsafe { GetDoubleClickTime() }));
     let matcher = KeybindMatcher::new(&config.keybinds);
     let m = font.metrics();
-    let fonts = FontTable::new(FontKey { families: config.font_family.clone(), size_pt: config.font_size, features: config.font_feature.clone() }, font);
+    let fonts = FontTable::new(
+        FontKey {
+            families: ui_families,
+            size_pt: ui_size,
+            features: config.font_feature.clone(),
+        },
+        font,
+    );
     let s = win.dpi() as f32 / 96.0;
+    let chrome = chrome::sizes_with_tab_width(win.dpi(), config.tab_width);
     let geom = Geometry {
         client: (w as i32, h as i32),
         cell: (m.w, m.h),
-        pad: ((f32::from(config.window_padding_x) * s).round() as i32, (f32::from(config.window_padding_y) * s).round() as i32),
-        bar_h: m.h as i32 + 10,
+        pad: (
+            (f32::from(config.window_padding_x) * s).round() as i32,
+            (f32::from(config.window_padding_y) * s).round() as i32,
+        ),
+        bar_h: chrome.bar_h,
         sidebar_cols: None,
         caption_w: titlebar::caption_width(win.dpi()),
+        chrome,
     };
     let mut view = WindowView::new(geom, double_click);
+    view.set_tooltips(config.tooltips);
     view.set_dim_opacity(config.unfocused_split_opacity);
     view.set_sidebar(config.sidebar_visible, config.sidebar_width);
+    let settings_icon =
+        embedded_icon_texture(&gpu, include_bytes!("../../../assets/icons/settings.png"));
+    let plus_icon = embedded_icon_texture(&gpu, include_bytes!("../../../assets/icons/plus.png"));
+    let close_icon = embedded_icon_texture(&gpu, include_bytes!("../../../assets/icons/x.png"));
+    let bell_icon =
+        embedded_icon_texture(&gpu, include_bytes!(concat!(env!("OUT_DIR"), "/bell.png")));
+    let chevrons = Chevrons::new(&gpu);
+    let animations = config
+        .animations
+        .unwrap_or_else(crate::window::animations_enabled);
     let app = Rc::new(RefCell::new(App {
         win,
         gpu,
@@ -2674,7 +4853,12 @@ pub fn run(quick: bool) -> Result<()> {
         grids: HashMap::new(),
         batches: FrameBatches::default(),
         images: ImageStore::default(),
-        icons: HashMap::new(),
+        profile_icons: ProfileIcons::new(&spawn_ctx.profiles),
+        settings_icon,
+        plus_icon,
+        close_icon,
+        bell_icon,
+        chevrons,
         link,
         view,
         spawn_ctx,
@@ -2707,10 +4891,11 @@ pub fn run(quick: bool) -> Result<()> {
         toast: None,
         stats: None,
         quit: false,
-        caption_hover: None,
         caption_down: None,
         notifier,
-        motion: Motion::new(crate::window::animations_enabled()),
+        motion: Motion::new(animations),
+        popup_offset_y: 0,
+        closing: HashSet::new(),
         preview_base: None,
         quick: quick_state,
     }));
@@ -2723,12 +4908,23 @@ pub fn run(quick: bool) -> Result<()> {
     }
     if quick {
         crate::quick::register(&mut app.borrow_mut());
+    } else if maximized {
+        let mut state = app.borrow_mut();
+        let dpi = state.win.dpi();
+        state.win.show_maximized();
+        let size = state.win.client_size();
+        let dpi_changed = state.win.dpi() != dpi;
+        state.sync_window_size(size, dpi_changed);
     } else {
         app.borrow().win.show();
     }
     let a = app.clone();
     run_message_loop(
-        move |hwnd, msg| a.try_borrow_mut().ok().and_then(|mut a| a.on_msg(hwnd, msg)),
+        move |hwnd, msg| {
+            a.try_borrow_mut()
+                .ok()
+                .and_then(|mut a| a.on_msg(hwnd, msg))
+        },
         move |signaled| app.borrow_mut().idle(signaled),
     );
     Ok(())
@@ -2737,18 +4933,27 @@ pub fn run(quick: bool) -> Result<()> {
 /// The environment for a new shell: this window's own (the long-lived server's would be stale,
 /// e.g. missing PATH entries added since it started), plus TERM_PROGRAM.
 pub fn spawn_env() -> Vec<(String, String)> {
-    let mut env: Vec<(String, String)> = std::env::vars().filter(|(k, _)| k != "TERM_PROGRAM").collect();
-    env.push(("TERM_PROGRAM".into(), "wraith".into()));
+    let mut env: Vec<(String, String)> = std::env::vars()
+        .filter(|(k, _)| k != "TERM_PROGRAM")
+        .collect();
+    env.push(("TERM_PROGRAM".into(), "bratan".into()));
     env
 }
 
 /// `old` with every variable `fresh` defines replaced; names compare case-insensitively, as on Windows.
 /// shortcut: a variable deleted from the registry stays until the window restarts; drop it if that matters.
 pub fn merge_env(old: &[(String, String)], fresh: Vec<(String, String)>) -> Vec<(String, String)> {
-    let fresh: Vec<_> = fresh.into_iter().filter(|(k, _)| !k.eq_ignore_ascii_case("TERM_PROGRAM")).collect();
-    let mut env: Vec<_> = old.iter().filter(|(k, _)| !fresh.iter().any(|(f, _)| f.eq_ignore_ascii_case(k))).cloned().collect();
+    let fresh: Vec<_> = fresh
+        .into_iter()
+        .filter(|(k, _)| !k.eq_ignore_ascii_case("TERM_PROGRAM"))
+        .collect();
+    let mut env: Vec<_> = old
+        .iter()
+        .filter(|(k, _)| !fresh.iter().any(|(f, _)| f.eq_ignore_ascii_case(k)))
+        .cloned()
+        .collect();
     env.extend(fresh);
     env
 }
 
-pub use wraith_server::pty::registry_env;
+pub use bratan_server::pty::registry_env;

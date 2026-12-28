@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Wraith — a native Windows terminal</title>
+<title>Bratan — a native Windows terminal</title>
 <meta name="description" content="A fast, native Windows terminal built on libghostty-vt. Shells that outlive the window, workspaces, splits, inline images, and coding agents that ask for you.">
-<link rel="icon" href="wraith.svg" type="image/svg+xml">
-<meta property="og:title" content="Wraith — a native Windows terminal">
+<link rel="icon" href="bratan-256.png" type="image/png">
+<meta property="og:title" content="Bratan — a native Windows terminal">
 <meta property="og:description" content="Ghostty's terminal core in a native Win32 window. Shells that outlive the window, and agents that ask for you.">
-<meta property="og:image" content="wraith-256.png">
+<meta property="og:image" content="bratan-256.png">
 <style>
   :root {
     --bg: #0b0d10;
@@ -37,7 +37,7 @@
   nav { position: sticky; top: 0; z-index: 10; background: rgba(11,13,16,.82); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
   nav .wrap { display: flex; align-items: center; gap: 24px; height: 56px; }
   .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; color: var(--fg); font-size: 17px; }
-  .brand img { width: 26px; height: 26px; image-rendering: pixelated; }
+  .brand img { width: 26px; height: 26px; }
   nav .links { margin-left: auto; display: flex; gap: 22px; font-size: 14.5px; }
   nav .links a { color: var(--dim); }
   nav .links a:hover { color: var(--fg); text-decoration: none; }
@@ -45,7 +45,7 @@
   /* hero */
   .hero { padding: 72px 0 40px; text-align: center; position: relative; overflow: hidden; }
   .hero::before { content: ""; position: absolute; inset: -40% -10% auto; height: 620px; background: radial-gradient(closest-side, rgba(0,120,212,.28), transparent 70%); pointer-events: none; }
-  .mascot { width: 128px; height: 128px; image-rendering: pixelated; position: relative; animation: float 4.5s ease-in-out infinite; filter: drop-shadow(0 18px 30px rgba(0,120,212,.35)); }
+  .logo { width: 128px; height: 128px; position: relative; animation: float 4.5s ease-in-out infinite; filter: drop-shadow(0 18px 30px rgba(0,120,212,.35)); }
   @keyframes float { 50% { transform: translateY(-8px); } }
   h1 { font-size: clamp(36px, 6vw, 60px); line-height: 1.08; letter-spacing: -.02em; margin: 26px auto 14px; max-width: 14ch; position: relative; }
   h1 em { font-style: normal; background: linear-gradient(90deg, var(--blue-hi), #8fd3ff); -webkit-background-clip: text; background-clip: text; color: transparent; }
@@ -131,7 +131,7 @@
 
   footer { margin-top: 96px; border-top: 1px solid var(--line); padding: 28px 0 40px; color: var(--dim); font-size: 14px; }
   footer .wrap { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
-  footer img { width: 20px; height: 20px; image-rendering: pixelated; }
+  footer img { width: 20px; height: 20px; }
   footer .r { margin-left: auto; }
 
   @media (max-width: 860px) {
@@ -161,28 +161,28 @@
 
 <nav>
   <div class="wrap">
-    <a class="brand" href="#"><img src="wraith.svg" alt="">Wraith</a>
+    <a class="brand" href="#"><img src="bratan-256.png" alt="">Bratan</a>
     <div class="links">
       <a class="hide-s" href="#features">Features</a>
       <a class="hide-s" href="#agents">Agents</a>
       <a href="#install">Install</a>
-      <a href="https://github.com/tigwyk/wraith">GitHub</a>
+      <a href="https://github.com/idxbhe/xraith">GitHub</a>
     </div>
   </div>
 </nav>
 
 <header class="hero">
   <div class="wrap">
-    <img class="mascot" src="wraith.svg" alt="Wraith's mascot: a ghost made of four window panes">
-    <h1>A terminal that <em>haunts</em> your session, not your CPU.</h1>
-    <p class="lede">Wraith is a fast, native Windows terminal built on Ghostty's <code>libghostty-vt</code>. Shells outlive the window, workspaces keep your tabs apart, and coding agents tap you on the shoulder when they need you.</p>
+    <img class="logo" src="bratan-256.png" alt="Bratan logo">
+    <h1>Close the window. <em>Keep your shells.</em></h1>
+    <p class="lede">Bratan is a fast, native Windows terminal built on Ghostty's <code>libghostty-vt</code>. Shells outlive the window, workspaces keep your tabs apart, and coding agents tap you on the shoulder when they need you.</p>
     <div class="cta">
-      <a class="btn primary" href="https://github.com/tigwyk/wraith/releases/latest">Download for Windows</a>
-      <a class="btn" href="https://github.com/tigwyk/wraith">View on GitHub</a>
+      <a class="btn primary" href="https://github.com/idxbhe/xraith/releases/latest">Download for Windows</a>
+      <a class="btn" href="https://github.com/idxbhe/xraith">View on GitHub</a>
     </div>
     <div class="meta">Windows 10 1809+ and Windows 11 · x64 · per-user install, no admin</div>
 
-    <div class="window" role="img" aria-label="A Wraith window: a sidebar of workspaces and agents, three tabs, and three split panes, with a toast saying Claude needs input">
+    <div class="window" role="img" aria-label="A Bratan window: a sidebar of workspaces and agents, three tabs, and three split panes, with a toast saying Claude needs input">
       <div class="bar">
         <div class="side-h">WORKSPACES</div>
         <div class="tab"><span class="b">◆</span> claude <span class="dot"></span> <span class="x">×</span></div>
@@ -206,11 +206,11 @@
         <div class="panes">
           <div class="pane a">
             <div><span class="p">PS C:\src\api&gt;</span> cargo test --workspace</div>
-            <div class="d">   Compiling wraith-server v0.6.10</div>
+            <div class="d">   Compiling bratan-server v0.6.10</div>
             <div class="d">    Finished test profile in 4.21s</div>
             <div>test result: <span class="p">ok</span>. 453 passed; 0 failed</div>
             <div>&nbsp;</div>
-            <div><span class="p">PS C:\src\api&gt;</span> wr events --json</div>
+            <div><span class="p">PS C:\src\api&gt;</span> bratan-cli events --json</div>
             <div class="y">{"event":"agent","pane":3,"state":"asking"}</div>
             <div>&nbsp;</div>
             <div><span class="p">PS C:\src\api&gt;</span> <span class="cur-blk"></span></div>
@@ -221,8 +221,8 @@
             <div class="d">nothing to commit, working tree clean</div>
           </div>
           <div class="pane c">
-            <div><span class="p">PS C:\src\api&gt;</span> kitten icat mascot.png</div>
-            <div style="margin-top:8px"><img src="wraith.svg" alt="" width="56" height="56" style="image-rendering:pixelated"></div>
+            <div><span class="p">PS C:\src\api&gt;</span> kitten icat bratan-256.png</div>
+            <div style="margin-top:8px"><img src="bratan-256.png" alt="" width="56" height="56"></div>
           </div>
         </div>
       </div>
@@ -233,7 +233,7 @@
 
 <section id="features">
   <div class="wrap">
-    <div class="kicker">Why Wraith</div>
+    <div class="kicker">Why Bratan</div>
     <h2>Ghostty's fidelity. Windows' own window.</h2>
     <p class="sub">The terminal core is Ghostty's. Everything around it is written in Rust on raw Win32, Direct3D 11 and DirectWrite, with no web view and no runtime.</p>
     <div class="grid">
@@ -243,7 +243,7 @@
       <div class="card"><div class="ico">◩</div><h3>Inline images</h3><p>Photos and agent screenshots render in place through the Kitty graphics protocol: <code>kitten icat</code>, <code>chafa</code>, <code>yazi</code>.</p></div>
       <div class="card"><div class="ico">⌘</div><h3>Command palette</h3><p>Every action, fuzzy-searchable, with its current key. A workspace picker, scrollback search, and hover feedback on every button.</p></div>
       <div class="card"><div class="ico">≡</div><h3>Ghostty-style config</h3><p>The same file syntax and key names, the whole Ghostty theme set, keybind sequences like <code>ctrl+a&gt;c</code>, hot reload on save, and a live settings panel (<kbd>Ctrl</kbd> <kbd>,</kbd>) that rewrites only its own lines.</p></div>
-      <div class="card"><div class="ico">⌄</div><h3>Your Windows Terminal profiles</h3><p>Wraith reads Windows Terminal's settings live: the same shells, in the same order, one click away under <code>+ ⌄</code>. <code>wr import-wt</code> copies them over if you'd rather not depend on it.</p></div>
+      <div class="card"><div class="ico">⌄</div><h3>Your Windows Terminal profiles</h3><p>Bratan reads Windows Terminal's settings live: the same shells, in the same order, one click away under <code>+ ⌄</code>. <code>bratan-cli import-wt</code> copies them over if you'd rather not depend on it.</p></div>
       <div class="card"><div class="ico">Aa</div><h3>Each pane its own look</h3><p>Every profile keeps its colour scheme, font, size, padding and opacity, even in split panes side by side. Background opacity really shows what's behind the window, and zoom changes just the pane you're in.</p></div>
       <div class="card"><div class="ico">▾</div><h3>Quick terminal</h3><p><kbd>Win</kbd> <kbd>`</kbd> slides a terminal down from the top of the screen, from any app, and hides it again. Its shells keep running while it's away.</p></div>
     </div>
@@ -254,27 +254,27 @@
   <div class="wrap split">
     <div>
       <div class="kicker">Coding agents</div>
-      <h2>Your agent asks. Wraith finds you.</h2>
+      <h2>Your agent asks. Bratan finds you.</h2>
       <p class="sub" style="margin-bottom:20px">Run Claude Code in one tab and Codex in another, then go do something else. When an agent in a hidden tab needs an answer, you know within a second.</p>
       <ul class="ticks">
         <li>Harness icon and a working spinner on each agent's tab</li>
         <li>A toast that opens straight to the pane, plus a taskbar flash and badge</li>
         <li>An Agents list in the sidebar: waiting first, oldest first</li>
         <li>Hooks for exact state, with passive detection as the fallback</li>
-        <li><code>wr events --json</code> to script on top of it all</li>
+        <li><code>bratan-cli events --json</code> to script on top of it all</li>
       </ul>
       <div class="harness"><span>claude</span><span>codex</span><span>gemini</span><span>aider</span><span>opencode</span><span>copilot</span><span>cursor-agent</span><span>amp</span><span>goose</span></div>
     </div>
-    <pre class="code"><button class="copy" data-copy="wr install-hooks claude&#10;wr install-hooks codex">Copy</button><span class="d"># exact state from the agents themselves</span>
-<span class="p">PS&gt;</span> wr install-hooks claude
-<span class="p">PS&gt;</span> wr install-hooks codex
+    <pre class="code"><button class="copy" data-copy="bratan-cli install-hooks claude&#10;bratan-cli install-hooks codex">Copy</button><span class="d"># exact state from the agents themselves</span>
+<span class="p">PS&gt;</span> bratan-cli install-hooks claude
+<span class="p">PS&gt;</span> bratan-cli install-hooks codex
 
 <span class="d"># any other tool or script</span>
-<span class="p">PS&gt;</span> wr hook generic --state ask \
+<span class="p">PS&gt;</span> bratan-cli hook generic --state ask `
       --name deploy --message "Ship it?"
 
 <span class="d"># watch everything as JSON lines</span>
-<span class="p">PS&gt;</span> wr events --json
+<span class="p">PS&gt;</span> bratan-cli events --json
 <span class="y">{"event":"agent","pane":3,"harness":"claude",
  "state":"asking","attention":true}</span></pre>
   </div>
@@ -285,11 +285,12 @@
     <div>
       <div class="kicker">Install</div>
       <h2>Two minutes, no admin.</h2>
-      <p class="sub" style="margin-bottom:20px">One line in PowerShell installs the <a href="https://github.com/tigwyk/wraith/releases/latest">latest release</a>. It copies Wraith to <code>%LOCALAPPDATA%\Programs\Wraith</code>, puts <code>wr</code> on your <code>PATH</code>, and adds the Start Menu shortcut toasts need. Prefer the zip? Unpack it and run <code>.\install.ps1</code>.</p>
-      <pre class="code"><button class="copy" data-copy="irm https://tigwyk.github.io/wraith/install.ps1 | iex">Copy</button><span class="p">PS&gt;</span> irm https://tigwyk.github.io/wraith/install.ps1 | iex
-<span class="p">PS&gt;</span> wr config check          <span class="d"># %APPDATA%\wraith\config</span>
-<span class="p">PS&gt;</span> wr import-wt            <span class="d"># copy WT's profiles</span>
-<span class="p">PS&gt;</span> wr update              <span class="d"># tabs survive it</span></pre>
+      <p class="sub" style="margin-bottom:20px">One line in PowerShell installs the <a href="https://github.com/idxbhe/xraith/releases/latest">latest release</a>. It copies Bratan to <code>%LOCALAPPDATA%\Programs\Bratan</code>, puts <code>bratan-cli</code> on your <code>PATH</code>, and adds the Start Menu shortcut toasts need. Prefer the zip? Unpack it and run <code>.\install.ps1</code>.</p>
+      <pre class="code"><button class="copy" data-copy="irm https://idxbhe.github.io/xraith/install.ps1 | iex">Copy</button><span class="p">PS&gt;</span> irm https://idxbhe.github.io/xraith/install.ps1 | iex
+<span class="p">PS&gt;</span> bratan-cli config check  <span class="d"># %APPDATA%\bratan\config</span>
+<span class="p">PS&gt;</span> bratan-cli import-wt     <span class="d"># copy WT's profiles</span>
+<span class="p">PS&gt;</span> bratan-cli update        <span class="d"># tabs survive it</span></pre>
+      <p class="sub">Moving from Wraith? Save your session with the old <code>wr.exe ctl server-stop</code> before first launch. See the <a href="https://github.com/idxbhe/xraith#moving-from-wraith">migration guide</a> for profiles, history and hooks.</p>
     </div>
     <div>
       <table>
@@ -321,8 +322,8 @@
       <div class="ms"><div class="n">M4 ✓</div><p>Coding-agent awareness</p></div>
       <div class="ms"><div class="n">M5 ✓</div><p>Search, persistence, packaging</p></div>
       <div class="ms"><div class="n">M6 ✓</div><p>Hover feedback and motion</p></div>
-      <div class="ms"><div class="n">M7 ✓</div><p>wr events, right-click menu, inline IME</p></div>
-      <div class="ms"><div class="n">0.3 ✓</div><p>Settings panel, wr update</p></div>
+      <div class="ms"><div class="n">M7 ✓</div><p>bratan-cli events, right-click menu, inline IME</p></div>
+      <div class="ms"><div class="n">0.3 ✓</div><p>Settings panel, bratan-cli update</p></div>
       <div class="ms"><div class="n">0.4 ✓</div><p>Windows Terminal profiles, per-pane looks, transparency</p></div>
       <div class="ms"><div class="n">0.5 ✓</div><p>Quick terminal (drop-down window)</p></div>
       <div class="ms todo"><div class="n">Next</div><p>Auto-update, ARM64</p></div>
@@ -332,9 +333,9 @@
 
 <footer>
   <div class="wrap">
-    <img src="wraith.svg" alt="">
-    <span>Wraith · built on <a href="https://github.com/ghostty-org/ghostty">Ghostty</a>'s libghostty-vt</span>
-    <span class="r"><a href="https://github.com/tigwyk/wraith">GitHub</a> · <a href="https://github.com/tigwyk/wraith/releases">Releases</a></span>
+    <img src="bratan-256.png" alt="">
+    <span>Bratan · built on <a href="https://github.com/ghostty-org/ghostty">Ghostty</a>'s libghostty-vt</span>
+    <span class="r"><a href="https://github.com/idxbhe/xraith">GitHub</a> · <a href="https://github.com/idxbhe/xraith/releases">Releases</a></span>
   </div>
 </footer>
 

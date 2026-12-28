@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -16,11 +17,14 @@ use libghostty_vt::screen::Screen;
 use libghostty_vt::selection::{FormatOptions, SelectLineOptions, SelectWordOptions, Selection};
 use libghostty_vt::style::{Palette, RgbColor};
 use libghostty_vt::terminal::{
-    ConformanceLevel, DeviceAttributeFeature, DeviceAttributes, DeviceType, Mode, Point, PointCoordinate,
-    PrimaryDeviceAttributes, ProgramStatusState, ProgressState, ScrollViewport, SecondaryDeviceAttributes, SemanticPromptKind, Terminal,
+    ConformanceLevel, DeviceAttributeFeature, DeviceAttributes, DeviceType, Mode, Point,
+    PointCoordinate, PrimaryDeviceAttributes, ProgramStatusState, ProgressState, ScrollViewport,
+    SecondaryDeviceAttributes, SemanticPromptKind, Terminal,
 };
-pub use wraith_proto::pane::{AgentSignal, PaneCmd, PaneEvent, ScrollTo, SearchCmd};
-use wraith_proto::{KeyAction, KeyCode, KeyEvent, Mods, MouseAction, MouseButton, MouseEvent, SelRange};
+pub use bratan_proto::pane::{AgentSignal, PaneCmd, PaneEvent, ScrollTo, SearchCmd};
+use bratan_proto::{
+    KeyAction, KeyCode, KeyEvent, Mods, MouseAction, MouseButton, MouseEvent, SelRange,
+};
 
 use crate::frame_build::build_frame;
 use crate::keymap::{self, to_ghostty_key};
@@ -49,18 +53,47 @@ pub struct PaneOptions {
 pub struct PaneHandle {
     cmd: Sender<(Instant, PaneCmd)>,
     pub events: Receiver<PaneEvent>,
+    activity: Arc<Mutex<PaneActivity>>,
+}
+
+struct PaneActivity {
+    job: Arc<std::os::windows::io::OwnedHandle>,
     pid: u32,
+    shell: bool,
+    at_prompt: Option<bool>,
+}
+
+impl PaneActivity {
+    fn new(pty: &Pty, command: &str) -> Self {
+        Self {
+            job: pty.job.clone(),
+            pid: pty.pid(),
+            shell: crate::profile::interactive_shell(command),
+            at_prompt: None,
+        }
+    }
 }
 
 impl PaneHandle {
-    /// Queue a command; the send time is recorded for input-latency reporting.
-    /// Process id of the shell started with the pane (not updated by `Restart`).
     pub fn pid(&self) -> u32 {
-        self.pid
+        self.activity.lock().unwrap().pid
+    }
+
+    pub(crate) fn busy(&self) -> bool {
+        let Ok(state) = self.activity.lock() else {
+            return true;
+        };
+        let Ok(pids) = Pty::query_job(&state.job) else {
+            return true;
+        };
+        pids.iter()
+            .any(|pid| *pid != state.pid || !state.shell || state.at_prompt == Some(false))
     }
 
     pub fn send(&self, cmd: PaneCmd) -> Result<(), PaneCmd> {
-        self.cmd.send((Instant::now(), cmd)).map_err(|e| e.into_inner().1)
+        self.cmd
+            .send((Instant::now(), cmd))
+            .map_err(|e| e.into_inner().1)
     }
 }
 
@@ -87,7 +120,11 @@ pub fn wheel_action(alt_screen: bool, mouse_tracking: bool, up: bool) -> WheelAc
     } else if alt_screen {
         WheelAction::Arrows { up, count: NOTCH }
     } else {
-        WheelAction::Scroll(if up { -(NOTCH as isize) } else { NOTCH as isize })
+        WheelAction::Scroll(if up {
+            -(NOTCH as isize)
+        } else {
+            NOTCH as isize
+        })
     }
 }
 
@@ -139,20 +176,28 @@ impl FramePacer {
 pub fn spawn_pane(opts: PaneOptions) -> io::Result<PaneHandle> {
     let (cmd_tx, cmd_rx) = unbounded();
     let (ev_tx, ev_rx) = unbounded();
-    let (init_tx, init_rx) = bounded::<io::Result<u32>>(1);
-    thread::Builder::new().name("wraith-pane".into()).spawn(move || {
-        let mut pane = match Pane::new(opts, ev_tx) {
-            Ok(p) => p,
-            Err(e) => {
-                let _ = init_tx.send(Err(e));
-                return;
-            }
-        };
-        let _ = init_tx.send(Ok(pane.pty.pid()));
-        pane.run(&cmd_rx);
-    })?;
-    let pid = init_rx.recv().map_err(|_| io::Error::other("pane thread died during init"))??;
-    Ok(PaneHandle { cmd: cmd_tx, events: ev_rx, pid })
+    let (init_tx, init_rx) = bounded(1);
+    thread::Builder::new()
+        .name("bratan-pane".into())
+        .spawn(move || {
+            let mut pane = match Pane::new(opts, ev_tx) {
+                Ok(p) => p,
+                Err(e) => {
+                    let _ = init_tx.send(Err(e));
+                    return;
+                }
+            };
+            let _ = init_tx.send(Ok(pane.activity.clone()));
+            pane.run(&cmd_rx);
+        })?;
+    let activity = init_rx
+        .recv()
+        .map_err(|_| io::Error::other("pane thread died during init"))??;
+    Ok(PaneHandle {
+        cmd: cmd_tx,
+        events: ev_rx,
+        activity,
+    })
 }
 
 /// Side effects raised inside libghostty callbacks, drained after each `vt_write`.
@@ -175,10 +220,12 @@ const HOLD_MAX: Duration = Duration::from_secs(1);
 
 struct Pane {
     opts: PaneOptions,
+    activity: Arc<Mutex<PaneActivity>>,
     pty: Pty,
-    chunks: Receiver<Vec<u8>>,
+    chunks: Receiver<PtyChunk>,
     term: Terminal<'static, 'static>,
     rs: Rc<RefCell<RenderState<'static>>>,
+    input_mode: keymap::InputMode,
     keys: key::Encoder<'static>,
     key_ev: key::Event<'static>,
     mice: mouse::Encoder<'static>,
@@ -225,11 +272,13 @@ impl Pane {
             Some(t) => t,
             None => Terminal::new(cols, rows).map_err(io_err)?,
         };
-        // Wraith's scrollback limit is in lines (from `scrollback-limit`); libghostty's default ~10 KB
+        // Bratan's scrollback limit is in lines (from `scrollback-limit`); libghostty's default ~10 KB
         // byte cap would cut history to about a page, so it is removed.
         term.set_scrollback_max_bytes(None).map_err(io_err)?;
-        term.set_scrollback_max_lines(Some(opts.scrollback_lines)).map_err(io_err)?;
-        term.resize(cols, rows, opts.cell_w_px, opts.cell_h_px).map_err(io_err)?;
+        term.set_scrollback_max_lines(Some(opts.scrollback_lines))
+            .map_err(io_err)?;
+        term.resize(cols, rows, opts.cell_w_px, opts.cell_h_px)
+            .map_err(io_err)?;
         if was_restored {
             // Undo what the old program may have left on (alternate screen, mouse reporting, bracketed
             // paste, hidden cursor, application cursor keys) without moving the cursor (a soft reset
@@ -238,7 +287,11 @@ impl Pane {
             // Leave the alternate screen only if in it: 1049l also restores the saved cursor.
             // The final home keeps the cursor off the bottom row: there, a taller window pulls history
             // back down and the first resize flashes the old screen and the marker.
-            let leave_alt = if matches!(term.active_screen(), Ok(Screen::Alternate)) { "\x1b[?1049l" } else { "" };
+            let leave_alt = if matches!(term.active_screen(), Ok(Screen::Alternate)) {
+                "\x1b[?1049l"
+            } else {
+                ""
+            };
             let restored = format!(
                 "{leave_alt}\x1b[0m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?1l\x1b[?25h\r\n\x1b[2m── restored {} ──\x1b[0m{}\x1b[H",
                 local_time(),
@@ -246,17 +299,21 @@ impl Pane {
             );
             term.vt_write(restored.as_bytes());
         }
-        term.set_kitty_image_storage_limit(opts.image_storage_limit).map_err(io_err)?;
+        term.set_kitty_image_storage_limit(opts.image_storage_limit)
+            .map_err(io_err)?;
         let outbox = Rc::new(RefCell::new(Outbox::default()));
         let rs = Rc::new(RefCell::new(RenderState::new().map_err(io_err)?));
-        install_callbacks(&mut term, &outbox, &rs).map_err(io_err)?;
+        let activity = Arc::new(Mutex::new(PaneActivity::new(&pty, &opts.cmdline)));
+        install_callbacks(&mut term, &outbox, &rs, activity.clone()).map_err(io_err)?;
         let mut pane = Pane {
+            activity,
             size: (cols, rows, opts.cell_w_px, opts.cell_h_px),
             opts,
             pty,
             chunks,
             term,
             rs,
+            input_mode: keymap::InputMode::default(),
             keys: key::Encoder::new().map_err(io_err)?,
             key_ev: key::Event::new().map_err(io_err)?,
             mice: mouse::Encoder::new().map_err(io_err)?,
@@ -278,7 +335,11 @@ impl Pane {
             search: None,
         };
         pane.detect = crate::agentscan::compile(&pane.opts.agent_detect);
-        let (fg, bg, pal) = (pane.opts.default_fg, pane.opts.default_bg, pane.opts.palette.clone());
+        let (fg, bg, pal) = (
+            pane.opts.default_fg,
+            pane.opts.default_bg,
+            pane.opts.palette.clone(),
+        );
         pane.set_colors(fg, bg, &pal);
         Ok(pane)
     }
@@ -295,8 +356,9 @@ impl Pane {
                     Err(_) => return,
                 },
                 recv(self.chunks) -> c => {
-                    if let Ok(c) = c {
+                    if let Ok((c, mode)) = c {
                         tracing::trace!(bytes = c.len(), text = %String::from_utf8_lossy(&c[..c.len().min(200)]), "chunk");
+                        self.input_mode = mode;
                         self.term.vt_write(&c);
                         self.changed = true;
                         if self.output_since.is_none() {
@@ -369,6 +431,10 @@ impl Pane {
     fn handle(&mut self, sent: Instant, cmd: PaneCmd) -> bool {
         match cmd {
             PaneCmd::Key(e) => {
+                if let Some(bytes) = self.input_mode.encode(&self.term, &e) {
+                    self.write_input(sent, &bytes);
+                    return true;
+                }
                 self.keys.set_options_from_terminal(&self.term);
                 to_ghostty_key(&e, &mut self.key_ev);
                 let mut out = Vec::new();
@@ -386,7 +452,12 @@ impl Pane {
             }
             PaneCmd::PasteConfirmed(t) => self.write_paste(sent, t),
             PaneCmd::Mouse(m) => self.mouse(sent, m),
-            PaneCmd::Resize { cols, rows, cell_w_px, cell_h_px } => {
+            PaneCmd::Resize {
+                cols,
+                rows,
+                cell_w_px,
+                cell_h_px,
+            } => {
                 let (cols, rows) = clamp_size(cols, rows);
                 if (cols, rows, cell_w_px, cell_h_px) != self.size {
                     self.size = (cols, rows, cell_w_px, cell_h_px);
@@ -432,8 +503,12 @@ impl Pane {
                 self.selection_changed();
             }
             PaneCmd::CopySelection => {
-                if let Ok(Some(bytes)) = self.term.format_selection_alloc(None, FormatOptions::new()) {
-                    let _ = self.events.send(PaneEvent::Copied(String::from_utf8_lossy(&bytes).into_owned()));
+                if let Ok(Some(bytes)) =
+                    self.term.format_selection_alloc(None, FormatOptions::new())
+                {
+                    let _ = self.events.send(PaneEvent::Copied(
+                        String::from_utf8_lossy(&bytes).into_owned(),
+                    ));
                 }
             }
             PaneCmd::SetColors { fg, bg, palette } => {
@@ -451,7 +526,9 @@ impl Pane {
                 self.force_full = true;
                 self.changed = true;
                 // A new view starts with mouse tracking off; tell it what is true now.
-                let _ = self.events.send(PaneEvent::MouseTracking(self.mouse_tracking));
+                let _ = self
+                    .events
+                    .send(PaneEvent::MouseTracking(self.mouse_tracking));
             }
             PaneCmd::Search(c) => {
                 match c {
@@ -487,8 +564,15 @@ impl Pane {
     fn write_input(&mut self, sent: Instant, bytes: &[u8]) {
         // Typing returns the viewport to the live screen.
         self.term.scroll_viewport(ScrollViewport::Bottom);
-        let _ = self.pty.write(bytes);
-        let _ = self.events.send(PaneEvent::InputWritten { waited: sent.elapsed() });
+        if self.pty.write(bytes).is_ok() && bytes.contains(&b'\r') {
+            let mut state = self.activity.lock().unwrap();
+            if state.at_prompt.is_some() {
+                state.at_prompt = Some(false);
+            }
+        }
+        let _ = self.events.send(PaneEvent::InputWritten {
+            waited: sent.elapsed(),
+        });
     }
 
     fn write_paste(&mut self, sent: Instant, text: String) {
@@ -511,9 +595,21 @@ impl Pane {
             match wheel_action(alt, self.mouse_tracking, up) {
                 WheelAction::Scroll(n) => return self.scroll(ScrollViewport::Delta(n)),
                 WheelAction::Arrows { up, count } => {
-                    let code = if up { KeyCode::ArrowUp } else { KeyCode::ArrowDown };
+                    let code = if up {
+                        KeyCode::ArrowUp
+                    } else {
+                        KeyCode::ArrowDown
+                    };
                     for _ in 0..count {
-                        let ev = KeyEvent { code, mods: Mods(0), text: None, action: KeyAction::Press, composing: false, unshifted: None };
+                        let ev = KeyEvent {
+                            code,
+                            mods: Mods(0),
+                            text: None,
+                            action: KeyAction::Press,
+                            composing: false,
+                            unshifted: None,
+                            win32: None,
+                        };
                         self.handle(sent, PaneCmd::Key(ev));
                     }
                     return;
@@ -525,16 +621,18 @@ impl Pane {
             return;
         }
         let (cols, rows, cw, ch) = self.size;
-        self.mice.set_options_from_terminal(&self.term).set_size(mouse::EncoderSize {
-            screen_width: u32::from(cols) * cw,
-            screen_height: u32::from(rows) * ch,
-            cell_width: cw,
-            cell_height: ch,
-            padding_top: 0,
-            padding_bottom: 0,
-            padding_right: 0,
-            padding_left: 0,
-        });
+        self.mice
+            .set_options_from_terminal(&self.term)
+            .set_size(mouse::EncoderSize {
+                screen_width: u32::from(cols) * cw,
+                screen_height: u32::from(rows) * ch,
+                cell_width: cw,
+                cell_height: ch,
+                padding_top: 0,
+                padding_bottom: 0,
+                padding_right: 0,
+                padding_left: 0,
+            });
         self.mouse_ev
             .set_action(match m.action {
                 MouseAction::Press => mouse::Action::Press,
@@ -553,11 +651,16 @@ impl Pane {
                 MouseButton::X2 => mouse::Button::Nine,
             }))
             .set_mods(keymap::mods(m.mods))
-            .set_position(mouse::Position { x: m.x_px, y: m.y_px });
+            .set_position(mouse::Position {
+                x: m.x_px,
+                y: m.y_px,
+            });
         let mut out = Vec::new();
         if self.mice.encode_to_vec(&self.mouse_ev, &mut out).is_ok() && !out.is_empty() {
             let _ = self.pty.write(&out);
-            let _ = self.events.send(PaneEvent::InputWritten { waited: sent.elapsed() });
+            let _ = self.events.send(PaneEvent::InputWritten {
+                waited: sent.elapsed(),
+            });
         }
     }
 
@@ -577,7 +680,10 @@ impl Pane {
             let _ = self.term.set_selection(None);
             return;
         };
-        if let (Ok(a), Ok(b)) = (self.term.grid_ref(viewport(r.start.0, r.start.1)), self.term.grid_ref(viewport(r.end.0, r.end.1))) {
+        if let (Ok(a), Ok(b)) = (
+            self.term.grid_ref(viewport(r.start.0, r.start.1)),
+            self.term.grid_ref(viewport(r.end.0, r.end.1)),
+        ) {
             let sel = Selection::new(a, b, r.rectangle);
             let _ = self.term.set_selection(Some(&sel));
         }
@@ -599,8 +705,10 @@ impl Pane {
         let (cols, rows, _, _) = self.size;
         match start_pty(&self.opts, cols, rows) {
             Ok((pty, chunks)) => {
+                *self.activity.lock().unwrap() = PaneActivity::new(&pty, &self.opts.cmdline);
                 self.pty = pty;
                 self.chunks = chunks;
+                self.input_mode = keymap::InputMode::default();
                 self.term.reset();
                 self.exited = false;
                 self.force_full = true;
@@ -637,7 +745,9 @@ impl Pane {
         if std::mem::take(&mut ob.title)
             && let Ok(t) = self.term.title()
         {
-            let _ = self.events.send(PaneEvent::Title(String::from_utf8_lossy(t).into_owned()));
+            let _ = self
+                .events
+                .send(PaneEvent::Title(String::from_utf8_lossy(t).into_owned()));
         }
         if std::mem::take(&mut ob.bell) {
             let _ = self.events.send(PaneEvent::Bell);
@@ -686,18 +796,23 @@ impl Pane {
         let frame = if held {
             build_frame(&rs.snapshot(), self.seq + 1, self.force_full)
         } else {
-            rs.update(&self.term).and_then(|snap| build_frame(&snap, self.seq + 1, self.force_full))
+            rs.update(&self.term)
+                .and_then(|snap| build_frame(&snap, self.seq + 1, self.force_full))
         };
         drop(rs);
         let Ok(mut frame) = frame else { return };
         if let Ok(sb) = self.term.scrollbar() {
-            frame.scrollbar = wraith_proto::Scrollbar { total: sb.total, offset: sb.offset, len: sb.len };
+            frame.scrollbar = bratan_proto::Scrollbar {
+                total: sb.total,
+                offset: sb.offset,
+                len: sb.len,
+            };
         }
         self.seq += 1;
         self.force_full = false;
         self.outstanding = true;
         // Pixels go ahead of the frame that places them; 1 MiB of the frame cap is left for the rest.
-        let max_image = (wraith_proto::wire::MAX_FRAME as usize).saturating_sub(1 << 20);
+        let max_image = (bratan_proto::wire::MAX_FRAME as usize).saturating_sub(1 << 20);
         let (uploads, images) = self.images.sync(&self.term, max_image);
         for ev in uploads {
             let _ = self.events.send(ev);
@@ -762,19 +877,29 @@ fn viewport(x: u16, y: u16) -> Point {
     Point::Viewport(PointCoordinate { x, y: u32::from(y) })
 }
 
-fn start_pty(opts: &PaneOptions, cols: u16, rows: u16) -> io::Result<(Pty, Receiver<Vec<u8>>)> {
-    let mut pty = Pty::spawn(&opts.cmdline, opts.cwd.as_deref(), &opts.env, cols, rows).map_err(io_err)?;
+// Apply the reader's mode snapshot only when the pane consumes the
+// matching output, keeping the transport and Kitty flags in sync.
+type PtyChunk = (Vec<u8>, keymap::InputMode);
+
+fn start_pty(opts: &PaneOptions, cols: u16, rows: u16) -> io::Result<(Pty, Receiver<PtyChunk>)> {
+    let mut pty =
+        Pty::spawn(&opts.cmdline, opts.cwd.as_deref(), &opts.env, cols, rows).map_err(io_err)?;
     let mut reader = pty.take_reader();
     // Bounded: when the pane falls behind, ConPTY backpressures the child instead of buffering here.
-    let (tx, rx) = bounded::<Vec<u8>>(4);
-    thread::Builder::new().name("wraith-pty-read".into()).spawn(move || {
-        let mut buf = vec![0u8; CHUNK];
-        while let Ok(n) = reader.read(&mut buf) {
-            if n == 0 || tx.send(buf[..n].to_vec()).is_err() {
-                break;
+    let (tx, rx) = bounded::<PtyChunk>(4);
+    thread::Builder::new()
+        .name("bratan-pty-read".into())
+        .spawn(move || {
+            let mut parser: vte::Parser = Default::default();
+            let mut mode = keymap::InputMode::default();
+            let mut buf = vec![0u8; CHUNK];
+            while let Ok(n) = reader.read(&mut buf) {
+                parser.advance(&mut mode, &buf[..n]);
+                if n == 0 || tx.send((buf[..n].to_vec(), mode)).is_err() {
+                    break;
+                }
             }
-        }
-    })?;
+        })?;
     Ok((pty, rx))
 }
 
@@ -782,6 +907,7 @@ fn install_callbacks(
     term: &mut Terminal<'static, 'static>,
     outbox: &Rc<RefCell<Outbox>>,
     rs: &Rc<RefCell<RenderState<'static>>>,
+    activity: Arc<Mutex<PaneActivity>>,
 ) -> libghostty_vt::error::Result<()> {
     let (ob, rs) = (outbox.clone(), rs.clone());
     term.on_render_hold(move |t, held| {
@@ -802,18 +928,33 @@ fn install_callbacks(
     term.on_bell(move |_t| {
         let mut ob = ob.borrow_mut();
         ob.bell = true;
-        ob.agent.push(AgentSignal::Ask { message: String::new() });
+        ob.agent.push(AgentSignal::Ask {
+            message: String::new(),
+        });
     })?;
     // Agent signals (spec §5.2): notifications, progress, program status (OSC 7501), command end.
     let ob = outbox.clone();
     term.on_desktop_notification(move |_t, n| {
-        let (title, body) = (String::from_utf8_lossy(n.title()), String::from_utf8_lossy(n.body()));
-        let message = if title.is_empty() { body.into_owned() } else { format!("{title}: {body}") };
-        ob.borrow_mut().agent.push(AgentSignal::Ask { message });
+        let (title, body) = (
+            String::from_utf8_lossy(n.title()),
+            String::from_utf8_lossy(n.body()),
+        );
+        let message = if title.is_empty() {
+            body.into_owned()
+        } else {
+            format!("{title}: {body}")
+        };
+        // OSC 9/777 are terminal notifications even without a detected agent.
+        let mut ob = ob.borrow_mut();
+        ob.bell = true;
+        ob.agent.push(AgentSignal::Ask { message });
     })?;
     let ob = outbox.clone();
     term.on_progress_report(move |_t, p| {
-        if matches!(p.state(), Ok(ProgressState::Set | ProgressState::Indeterminate)) {
+        if matches!(
+            p.state(),
+            Ok(ProgressState::Set | ProgressState::Indeterminate)
+        ) {
             ob.borrow_mut().agent.push(AgentSignal::Working);
         }
     })?;
@@ -830,6 +971,10 @@ fn install_callbacks(
     })?;
     let ob = outbox.clone();
     term.on_semantic_prompt(move |_t, e| {
+        if let Ok(kind) = e.kind() {
+            activity.lock().unwrap().at_prompt =
+                Some(!matches!(kind, SemanticPromptKind::OutputStart));
+        }
         // The shell's command ended (OSC 133;D): an agent run as that command is gone.
         if matches!(e.kind(), Ok(SemanticPromptKind::CommandEnd)) {
             ob.borrow_mut().agent.push(AgentSignal::Detached);
@@ -846,9 +991,17 @@ fn install_callbacks(
         Some(DeviceAttributes {
             primary: PrimaryDeviceAttributes::new(
                 ConformanceLevel::VT220,
-                &[DeviceAttributeFeature::COLUMNS_132, DeviceAttributeFeature::SELECTIVE_ERASE, DeviceAttributeFeature::ANSI_COLOR],
+                &[
+                    DeviceAttributeFeature::COLUMNS_132,
+                    DeviceAttributeFeature::SELECTIVE_ERASE,
+                    DeviceAttributeFeature::ANSI_COLOR,
+                ],
             ),
-            secondary: SecondaryDeviceAttributes { device_type: DeviceType::VT220, firmware_version: 1, rom_cartridge: 0 },
+            secondary: SecondaryDeviceAttributes {
+                device_type: DeviceType::VT220,
+                firmware_version: 1,
+                rom_cartridge: 0,
+            },
             tertiary: Default::default(),
         })
     })?;
@@ -876,7 +1029,10 @@ fn restore_terminal(path: &Path) -> Option<Terminal<'static, 'static>> {
     match libghostty_vt::snapshot::Decoder::new_buf(&bytes).and_then(|d| d.decode()) {
         Ok(t) => Some(t),
         Err(e) => {
-            tracing::warn!("history in {} could not be restored ({e}); starting fresh", path.display());
+            tracing::warn!(
+                "history in {} could not be restored ({e}); starting fresh",
+                path.display()
+            );
             None
         }
     }
@@ -884,7 +1040,10 @@ fn restore_terminal(path: &Path) -> Option<Terminal<'static, 'static>> {
 
 fn local_time() -> String {
     let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
-    format!("{:04}-{:02}-{:02} {:02}:{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute)
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}",
+        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute
+    )
 }
 
 #[cfg(test)]

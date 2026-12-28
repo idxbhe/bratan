@@ -6,8 +6,10 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
-use wraith_ipc::connect;
-use wraith_proto::wire::{ClientKind, ClientMsg, PROTO_VERSION, ServerMsg, read_frame, write_frame};
+use bratan_ipc::connect;
+use bratan_proto::wire::{
+    ClientKind, ClientMsg, PROTO_VERSION, ServerMsg, read_frame, write_frame,
+};
 
 /// How long a client keeps trying to reach a server it just started (spec §8).
 const START_TIMEOUT: Duration = Duration::from_secs(2);
@@ -15,9 +17,13 @@ const START_TIMEOUT: Duration = Duration::from_secs(2);
 #[derive(Debug)]
 pub enum AttachError {
     /// No server answered within 2 s, even after trying to start one.
-    NoServer { log_dir: PathBuf },
+    NoServer {
+        log_dir: PathBuf,
+    },
     /// The running server speaks another protocol version.
-    VersionMismatch { server_version: String },
+    VersionMismatch {
+        server_version: String,
+    },
     /// The pipe is served by a process owned by another user.
     Denied,
     Io(io::Error),
@@ -27,13 +33,23 @@ impl std::fmt::Display for AttachError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             AttachError::NoServer { log_dir } => {
-                write!(f, "The Wraith server did not start. Logs: {}", log_dir.display())
+                write!(
+                    f,
+                    "The Bratan server did not start. Logs: {}",
+                    log_dir.display()
+                )
             }
             AttachError::VersionMismatch { server_version } => {
-                write!(f, "The running Wraith server is version {server_version}, which this window can't talk to.")
+                write!(
+                    f,
+                    "The running Bratan server is version {server_version}, which this window can't talk to."
+                )
             }
-            AttachError::Denied => write!(f, "Wraith's pipe is held by a process belonging to another user."),
-            AttachError::Io(e) => write!(f, "Could not attach to the Wraith server: {e}"),
+            AttachError::Denied => write!(
+                f,
+                "Bratan's pipe is held by a process belonging to another user."
+            ),
+            AttachError::Io(e) => write!(f, "Could not attach to the Bratan server: {e}"),
         }
     }
 }
@@ -53,7 +69,10 @@ pub fn retry_attach<L>(
 }
 
 pub fn log_dir() -> PathBuf {
-    std::env::var_os("LOCALAPPDATA").map_or_else(|| PathBuf::from("."), PathBuf::from).join("wraith").join("logs")
+    std::env::var_os("LOCALAPPDATA")
+        .map_or_else(|| PathBuf::from("."), PathBuf::from)
+        .join("bratan")
+        .join("logs")
 }
 
 /// Start `exe --server` detached, outside any job the client is in, so it outlives the client.
@@ -62,7 +81,12 @@ pub fn spawn_server(exe: &Path, pipe: &str, env: &[(String, String)]) -> io::Res
 }
 
 /// Start `exe <arg>` for `pipe` detached from this process (the server, or the quick terminal).
-pub fn spawn_detached(exe: &Path, arg: &str, pipe: &str, env: &[(String, String)]) -> io::Result<()> {
+pub fn spawn_detached(
+    exe: &Path,
+    arg: &str,
+    pipe: &str,
+    env: &[(String, String)],
+) -> io::Result<()> {
     use std::os::windows::process::CommandExt;
     const DETACHED_PROCESS: u32 = 0x0000_0008;
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
@@ -70,10 +94,12 @@ pub fn spawn_detached(exe: &Path, arg: &str, pipe: &str, env: &[(String, String)
     let start = |flags| {
         std::process::Command::new(exe)
             .arg(arg)
-            .env("WRAITH_PIPE_NAME", pipe)
+            .env("BRATAN_PIPE_NAME", pipe)
             .envs(env.iter().map(|(k, v)| (k, v)))
             // Don't pin the launching window's directory for the server's whole life.
-            .current_dir(std::env::var_os("USERPROFILE").map_or_else(std::env::temp_dir, PathBuf::from))
+            .current_dir(
+                std::env::var_os("USERPROFILE").map_or_else(std::env::temp_dir, PathBuf::from),
+            )
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -90,11 +116,17 @@ pub fn spawn_detached(exe: &Path, arg: &str, pipe: &str, env: &[(String, String)
 /// Used when its protocol version differs, so it would not accept a ServerStop.
 pub fn kill_server(pipe: &str) -> io::Result<()> {
     use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject};
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
+    };
     let pid = connect(pipe)?.server_pid()?;
     unsafe {
-        let h = OpenProcess(PROCESS_TERMINATE | windows::Win32::System::Threading::PROCESS_SYNCHRONIZE, false, pid)
-            .map_err(io::Error::other)?;
+        let h = OpenProcess(
+            PROCESS_TERMINATE | windows::Win32::System::Threading::PROCESS_SYNCHRONIZE,
+            false,
+            pid,
+        )
+        .map_err(io::Error::other)?;
         let r = TerminateProcess(h, 1).map_err(io::Error::other);
         WaitForSingleObject(h, 2000);
         let _ = CloseHandle(h);
@@ -117,14 +149,23 @@ impl ServerLink {
     }
 
     /// Like `connect`, with extra environment for a server this call has to start.
-    pub fn connect_with_env(pipe: &str, server_exe: &Path, server_env: &[(String, String)]) -> Result<ServerLink, AttachError> {
+    pub fn connect_with_env(
+        pipe: &str,
+        server_exe: &Path,
+        server_env: &[(String, String)],
+    ) -> Result<ServerLink, AttachError> {
         let deadline = Instant::now() + START_TIMEOUT;
         let mut started = false;
         let conn = loop {
             match connect(pipe) {
                 Ok(c) => break c,
-                Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return Err(AttachError::Denied),
-                Err(e) if e.kind() == io::ErrorKind::NotFound || e.kind() == io::ErrorKind::TimedOut => {
+                Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+                    return Err(AttachError::Denied);
+                }
+                Err(e)
+                    if e.kind() == io::ErrorKind::NotFound
+                        || e.kind() == io::ErrorKind::TimedOut =>
+                {
                     if !started {
                         started = true;
                         if let Err(e) = spawn_server(server_exe, pipe, server_env) {
@@ -141,15 +182,28 @@ impl ServerLink {
         };
         let (mut r, mut w) = conn.split();
         let io = AttachError::Io;
-        write_frame(&mut w, &ClientMsg::Hello { proto_version: PROTO_VERSION, kind: ClientKind::Gui }).map_err(io)?;
+        write_frame(
+            &mut w,
+            &ClientMsg::Hello {
+                proto_version: PROTO_VERSION,
+                kind: ClientKind::Gui,
+            },
+        )
+        .map_err(io)?;
         match read_frame::<ServerMsg>(&mut r).map_err(io)? {
             ServerMsg::Welcome { .. } => {}
-            ServerMsg::VersionMismatch { server_version } => return Err(AttachError::VersionMismatch { server_version }),
-            other => return Err(AttachError::Io(io::Error::other(format!("unexpected reply {other:?}")))),
+            ServerMsg::VersionMismatch { server_version } => {
+                return Err(AttachError::VersionMismatch { server_version });
+            }
+            other => {
+                return Err(AttachError::Io(io::Error::other(format!(
+                    "unexpected reply {other:?}"
+                ))));
+            }
         }
         let (msg_tx, msgs) = unbounded();
         thread::Builder::new()
-            .name("wraith-pipe-read".into())
+            .name("bratan-pipe-read".into())
             .spawn(move || {
                 // Ends (dropping msg_tx, so `msgs` disconnects) when the server goes away.
                 while let Ok(m) = read_frame::<ServerMsg>(&mut r) {
@@ -161,7 +215,7 @@ impl ServerLink {
             .map_err(io)?;
         let (out, out_rx) = unbounded::<ClientMsg>();
         let writer = thread::Builder::new()
-            .name("wraith-pipe-write".into())
+            .name("bratan-pipe-write".into())
             .spawn(move || {
                 for m in out_rx {
                     if write_frame(&mut w, &m).is_err() {
@@ -170,7 +224,11 @@ impl ServerLink {
                 }
             })
             .map_err(io)?;
-        Ok(ServerLink { msgs, out: Some(out), writer: Some(writer) })
+        Ok(ServerLink {
+            msgs,
+            out: Some(out),
+            writer: Some(writer),
+        })
     }
 
     /// Queue a message; never blocks the UI thread on the pipe. False once the link is finished.

@@ -2,14 +2,21 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use wraith_client::profiles::merge;
-use wraith_client::view::SpawnCtx;
-use wraith_config::wt::{WtProfile, WtSettings};
-use wraith_config::{Config, ProfileExtra, Rgb, Scheme};
-use wraith_server::profile::{Profile, ShellKind};
+use bratan_client::profiles::merge;
+use bratan_client::view::SpawnCtx;
+use bratan_config::wt::{WtProfile, WtSettings};
+use bratan_config::{Config, ProfileExtra, Rgb, Scheme};
+use bratan_server::profile::{Profile, ShellKind};
 
 fn wt_profile(name: &str, command: &str) -> WtProfile {
-    WtProfile { name: name.into(), command: command.into(), dir: None, icon: None, scheme: None, ..WtProfile::default() }
+    WtProfile {
+        name: name.into(),
+        command: command.into(),
+        dir: None,
+        icon: None,
+        scheme: None,
+        ..WtProfile::default()
+    }
 }
 
 fn wt() -> Result<WtSettings, String> {
@@ -17,14 +24,35 @@ fn wt() -> Result<WtSettings, String> {
     ubuntu.scheme = Some("Mine".into());
     ubuntu.dir = Some("~".into());
     Ok(WtSettings {
-        profiles: vec![wt_profile("Windows PowerShell", "powershell.exe"), wt_profile("cmd", "cmd.exe"), ubuntu],
+        profiles: vec![
+            wt_profile("Windows PowerShell", "powershell.exe"),
+            wt_profile("cmd", "cmd.exe"),
+            ubuntu,
+        ],
         default: Some("cmd".into()),
         ..WtSettings::default()
     })
 }
 
 fn detected() -> Vec<Profile> {
-    vec![Profile { name: "pwsh".into(), kind: ShellKind::Pwsh, command: "pwsh.exe".into(), ..Profile::default() }]
+    vec![Profile {
+        name: "pwsh".into(),
+        kind: ShellKind::Pwsh,
+        command: "pwsh.exe".into(),
+        ..Profile::default()
+    }]
+}
+
+#[test]
+fn fallback_detection_applies_the_icon_override() {
+    let config = Config {
+        profile_detect: false,
+        profile_extras: vec![("PWSH".into(), ProfileExtra::Icon, "⚡".into())],
+        ..Config::default()
+    };
+    let merged = merge(None, detected, &config);
+    assert!(merged.warnings.is_empty());
+    assert_eq!(merged.profiles[0].icon.as_deref(), Some("⚡"));
 }
 
 fn names(p: &[Profile]) -> Vec<&str> {
@@ -33,35 +61,71 @@ fn names(p: &[Profile]) -> Vec<&str> {
 
 #[test]
 fn wt_profiles_in_order_and_no_detection() {
-    let m = merge(Some(&wt()), || panic!("detection must not run when WT was read"), &Config::default());
-    assert_eq!(names(&m.profiles), ["Windows PowerShell", "cmd", "Ubuntu 22.04"]);
+    let m = merge(
+        Some(&wt()),
+        || panic!("detection must not run when WT was read"),
+        &Config::default(),
+    );
+    assert_eq!(
+        names(&m.profiles),
+        ["Windows PowerShell", "cmd", "Ubuntu 22.04"]
+    );
     let u = &m.profiles[2];
-    assert_eq!(u.kind, ShellKind::Wsl { distro: "Ubuntu".into() });
-    assert_eq!((u.scheme.as_deref(), u.dir.as_deref()), (Some("Mine"), Some("~")));
+    assert_eq!(
+        u.kind,
+        ShellKind::Wsl {
+            distro: "Ubuntu".into()
+        }
+    );
+    assert_eq!(
+        (u.scheme.as_deref(), u.dir.as_deref()),
+        (Some("Mine"), Some("~"))
+    );
 }
 
 #[test]
 fn config_profile_replaces_in_place_and_appends() {
-    let mut c = Config::default();
-    c.profiles = vec![("CMD".into(), "cmd.exe /k".into()), ("extra".into(), "x.exe".into())];
+    let c = Config {
+        profiles: vec![
+            ("CMD".into(), "cmd.exe /k".into()),
+            ("extra".into(), "x.exe".into()),
+        ],
+        ..Config::default()
+    };
     let m = merge(Some(&wt()), Vec::new, &c);
-    assert_eq!(names(&m.profiles), ["Windows PowerShell", "CMD", "Ubuntu 22.04", "extra"]);
+    assert_eq!(
+        names(&m.profiles),
+        ["Windows PowerShell", "CMD", "Ubuntu 22.04", "extra"]
+    );
     assert_eq!(m.profiles[1].command, "cmd.exe /k");
 }
 
 #[test]
 fn extras_apply_and_unknown_warns() {
-    let mut c = Config::default();
-    c.profile_extras = vec![
-        ("cmd".into(), ProfileExtra::Dir, r"C:\src".into()),
-        ("cmd".into(), ProfileExtra::Theme, "Campbell".into()),
-        ("cmd".into(), ProfileExtra::Icon, "🐢".into()),
-        ("ghost".into(), ProfileExtra::Dir, r"C:\x".into()),
-    ];
+    let c = Config {
+        profile_extras: vec![
+            ("cmd".into(), ProfileExtra::Dir, r"C:\src".into()),
+            ("cmd".into(), ProfileExtra::Theme, "Campbell".into()),
+            ("cmd".into(), ProfileExtra::Icon, "🐢".into()),
+            ("ghost".into(), ProfileExtra::Dir, r"C:\x".into()),
+        ],
+        ..Config::default()
+    };
     let m = merge(Some(&wt()), Vec::new, &c);
     let cmd = &m.profiles[1];
-    assert_eq!((cmd.dir.as_deref(), cmd.scheme.as_deref(), cmd.icon.as_deref()), (Some(r"C:\src"), Some("Campbell"), Some("🐢")));
-    assert!(m.warnings.iter().any(|w| w.contains("ghost")), "{:?}", m.warnings);
+    assert_eq!(
+        (
+            cmd.dir.as_deref(),
+            cmd.scheme.as_deref(),
+            cmd.icon.as_deref()
+        ),
+        (Some(r"C:\src"), Some("Campbell"), Some("🐢"))
+    );
+    assert!(
+        m.warnings.iter().any(|w| w.contains("ghost")),
+        "{:?}",
+        m.warnings
+    );
 }
 
 fn wt_with_appearance() -> Result<WtSettings, String> {
@@ -74,19 +138,27 @@ fn wt_with_appearance() -> Result<WtSettings, String> {
 #[test]
 fn wt_appearance_reaches_profile() {
     let m = merge(Some(&wt_with_appearance()), Vec::new, &Config::default());
-    assert_eq!((m.profiles[2].font_size, m.profiles[2].opacity), (Some(14.0), Some(0.9)));
+    assert_eq!(
+        (m.profiles[2].font_size, m.profiles[2].opacity),
+        (Some(14.0), Some(0.9))
+    );
 }
 
 #[test]
 fn profile_lines_override_wt_appearance() {
-    let mut c = Config::default();
-    c.profile_extras = vec![
-        ("Ubuntu 22.04".into(), ProfileExtra::FontSize, "11".into()),
-        ("Ubuntu 22.04".into(), ProfileExtra::Padding, "3".into()),
-    ];
+    let c = Config {
+        profile_extras: vec![
+            ("Ubuntu 22.04".into(), ProfileExtra::FontSize, "11".into()),
+            ("Ubuntu 22.04".into(), ProfileExtra::Padding, "3".into()),
+        ],
+        ..Config::default()
+    };
     let m = merge(Some(&wt_with_appearance()), Vec::new, &c);
     let u = &m.profiles[2];
-    assert_eq!((u.font_size, u.padding, u.opacity), (Some(11.0), Some((3, 3)), Some(0.9)));
+    assert_eq!(
+        (u.font_size, u.padding, u.opacity),
+        (Some(11.0), Some((3, 3)), Some(0.9))
+    );
 }
 
 #[test]
@@ -94,17 +166,31 @@ fn font_list_merges_and_profile_font_overrides() {
     let mut wt = wt_with_appearance();
     wt.as_mut().unwrap().profiles[2].font = Some(vec!["Cascadia Mono".into(), "Consolas".into()]);
     let m = merge(Some(&wt), Vec::new, &Config::default());
-    assert_eq!(m.profiles[2].font, Some(vec!["Cascadia Mono".to_string(), "Consolas".to_string()]));
-    let mut c = Config::default();
-    c.profile_extras = vec![("Ubuntu 22.04".into(), ProfileExtra::Font, "JetBrains Mono, Consolas".into())];
+    assert_eq!(
+        m.profiles[2].font,
+        Some(vec!["Cascadia Mono".to_string(), "Consolas".to_string()])
+    );
+    let c = Config {
+        profile_extras: vec![(
+            "Ubuntu 22.04".into(),
+            ProfileExtra::Font,
+            "JetBrains Mono, Consolas".into(),
+        )],
+        ..Config::default()
+    };
     let m = merge(Some(&wt), Vec::new, &c);
-    assert_eq!(m.profiles[2].font, Some(vec!["JetBrains Mono".to_string(), "Consolas".to_string()]));
+    assert_eq!(
+        m.profiles[2].font,
+        Some(vec!["JetBrains Mono".to_string(), "Consolas".to_string()])
+    );
 }
 
 #[test]
 fn wt_off_uses_detected() {
-    let mut c = Config::default();
-    c.windows_terminal_profiles = false;
+    let c = Config {
+        windows_terminal_profiles: false,
+        ..Config::default()
+    };
     let m = merge(Some(&wt()), detected, &c);
     assert_eq!(names(&m.profiles), ["pwsh"]);
     assert_eq!(m.default, None);
@@ -115,24 +201,51 @@ fn wt_error_falls_back_to_detected() {
     let m = merge(Some(&Err("broken".into())), detected, &Config::default());
     assert_eq!(names(&m.profiles), ["pwsh"]);
     assert!(m.warnings.iter().any(|w| w.contains("broken")));
-    assert_eq!(names(&merge(None, detected, &Config::default()).profiles), ["pwsh"]);
+    assert_eq!(
+        names(&merge(None, detected, &Config::default()).profiles),
+        ["pwsh"]
+    );
 }
 
 #[test]
 fn default_from_config_then_wt() {
-    assert_eq!(merge(Some(&wt()), Vec::new, &Config::default()).default.as_deref(), Some("cmd"));
-    let mut c = Config::default();
-    c.default_profile = Some("Ubuntu 22.04".into());
-    assert_eq!(merge(Some(&wt()), Vec::new, &c).default.as_deref(), Some("Ubuntu 22.04"));
+    assert_eq!(
+        merge(Some(&wt()), Vec::new, &Config::default())
+            .default
+            .as_deref(),
+        Some("cmd")
+    );
+    let c = Config {
+        default_profile: Some("Ubuntu 22.04".into()),
+        ..Config::default()
+    };
+    assert_eq!(
+        merge(Some(&wt()), Vec::new, &c).default.as_deref(),
+        Some("Ubuntu 22.04")
+    );
 }
 
 fn ctx_with_scheme() -> SpawnCtx {
-    let mine = Scheme { fg: Rgb(1, 2, 3), bg: Rgb(4, 5, 6), cursor: None, palette: [Rgb(9, 9, 9); 16] };
+    let mine = Scheme {
+        fg: Rgb(1, 2, 3),
+        bg: Rgb(4, 5, 6),
+        cursor: None,
+        palette: [Rgb(9, 9, 9); 16],
+    };
     SpawnCtx {
         config: Config::default(),
         profiles: vec![
-            Profile { name: "plain".into(), command: "a.exe".into(), ..Profile::default() },
-            Profile { name: "themed".into(), command: "b.exe".into(), scheme: Some("Mine".into()), ..Profile::default() },
+            Profile {
+                name: "plain".into(),
+                command: "a.exe".into(),
+                ..Profile::default()
+            },
+            Profile {
+                name: "themed".into(),
+                command: "b.exe".into(),
+                scheme: Some("Mine".into()),
+                ..Profile::default()
+            },
         ],
         schemes: HashMap::from([("Mine".to_string(), mine)]),
         scripts: PathBuf::new(),
@@ -148,14 +261,21 @@ fn colors_use_profile_scheme() {
     assert_eq!(palette.len(), 256);
     assert_eq!(palette[15], (9, 9, 9));
     let g = &ctx.config.palette[16];
-    assert_eq!(palette[16], (g.0, g.1, g.2), "only the 16 ANSI colours change");
+    assert_eq!(
+        palette[16],
+        (g.0, g.1, g.2),
+        "only the 16 ANSI colours change"
+    );
 }
 
 #[test]
 fn unknown_profile_gets_global_colors() {
     let ctx = ctx_with_scheme();
     let c = &ctx.config;
-    let global = ((c.foreground.0, c.foreground.1, c.foreground.2), (c.background.0, c.background.1, c.background.2));
+    let global = (
+        (c.foreground.0, c.foreground.1, c.foreground.2),
+        (c.background.0, c.background.1, c.background.2),
+    );
     for name in ["plain", "removed-from-wt"] {
         let (fg, bg, palette) = ctx.colors(name);
         assert_eq!((fg, bg), global);
@@ -165,24 +285,148 @@ fn unknown_profile_gets_global_colors() {
 
 #[test]
 fn profile_detect_off_skips_detection() {
-    let mut c = Config::default();
-    c.windows_terminal_profiles = false;
-    c.profile_detect = false;
-    c.profiles = vec![("mine".into(), "x.exe".into())];
+    let c = Config {
+        windows_terminal_profiles: false,
+        profile_detect: false,
+        profiles: vec![("mine".into(), "x.exe".into())],
+        ..Config::default()
+    };
     let m = merge(None, || panic!("detection is off"), &c);
     assert_eq!(names(&m.profiles), ["mine"]);
 }
 
 #[test]
 fn empty_list_falls_back_to_detected() {
-    let mut c = Config::default();
-    c.windows_terminal_profiles = false;
-    c.profile_detect = false;
-    assert_eq!(names(&merge(None, detected, &c).profiles), ["pwsh"], "a window always has a profile to start");
+    let c = Config {
+        windows_terminal_profiles: false,
+        profile_detect: false,
+        ..Config::default()
+    };
+    assert_eq!(
+        names(&merge(None, detected, &c).profiles),
+        ["pwsh"],
+        "a window always has a profile to start"
+    );
+}
+
+#[test]
+fn global_background_opacity_overrides_wt_profile_opacity() {
+    let mut s = wt().unwrap();
+    for p in &mut s.profiles {
+        p.opacity = Some(0.4);
+    }
+    let wt = Ok(s);
+    let m = merge(Some(&wt), Vec::new, &Config::default());
+    assert_eq!(
+        m.profiles[0].opacity,
+        Some(0.4),
+        "without the key, WT's opacity is inherited"
+    );
+
+    let mut c = Config {
+        background_opacity: 1.0,
+        background_opacity_set: true,
+        ..Config::default()
+    };
+    let m = merge(Some(&wt), Vec::new, &c);
+    assert!(
+        m.profiles.iter().all(|p| p.opacity.is_none()),
+        "background-opacity set in the config wins over WT's"
+    );
+
+    c.profile_extras = vec![("cmd".into(), ProfileExtra::Opacity, "0.85".into())];
+    let m = merge(Some(&wt), Vec::new, &c);
+    assert_eq!(
+        m.profiles.iter().find(|p| p.name == "cmd").unwrap().opacity,
+        Some(0.85),
+        "a profile-opacity line still wins"
+    );
+}
+
+#[test]
+fn global_theme_overrides_wt_profile_scheme() {
+    let mut s = wt().unwrap();
+    for p in &mut s.profiles {
+        p.scheme = Some("CGA".into());
+    }
+    let wt = Ok(s);
+    let m = merge(Some(&wt), Vec::new, &Config::default());
+    assert_eq!(
+        m.profiles[0].scheme.as_deref(),
+        Some("CGA"),
+        "without colours of our own, WT's scheme is inherited"
+    );
+
+    let mut c = Config {
+        theme: Some("3024 Night".into()),
+        colors_set: true,
+        ..Config::default()
+    };
+    let m = merge(Some(&wt), Vec::new, &c);
+    assert!(
+        m.profiles.iter().all(|p| p.scheme.is_none()),
+        "a theme set in the config wins over WT's scheme"
+    );
+
+    c.profile_extras = vec![("cmd".into(), ProfileExtra::Theme, "Campbell".into())];
+    let m = merge(Some(&wt), Vec::new, &c);
+    assert_eq!(
+        m.profiles
+            .iter()
+            .find(|p| p.name == "cmd")
+            .unwrap()
+            .scheme
+            .as_deref(),
+        Some("Campbell"),
+        "a profile-theme line still wins"
+    );
+}
+
+#[test]
+fn global_font_wins_over_wt_profile_font() {
+    let mut s = wt().unwrap();
+    for p in &mut s.profiles {
+        p.font = Some(vec!["JetBrainsMono NF".into()]);
+        p.font_size = Some(10.0);
+    }
+    let wt = Ok(s);
+    let m = merge(Some(&wt), Vec::new, &Config::default());
+    assert_eq!(
+        (m.profiles[0].font_size, m.profiles[0].font.as_deref()),
+        (Some(10.0), Some(&["JetBrainsMono NF".to_string()][..])),
+        "without the keys, WT's font is inherited"
+    );
+
+    let mut c = Config {
+        font_family: vec!["Chivo Mono".into()],
+        font_family_set: true,
+        font_size: 15.0,
+        font_size_set: true,
+        ..Config::default()
+    };
+    let m = merge(Some(&wt), Vec::new, &c);
+    assert!(
+        m.profiles
+            .iter()
+            .all(|p| p.font.is_none() && p.font_size.is_none()),
+        "font-family and font-size set in the config win over WT's"
+    );
+
+    c.profile_extras = vec![("cmd".into(), ProfileExtra::FontSize, "18".into())];
+    let m = merge(Some(&wt), Vec::new, &c);
+    assert_eq!(
+        m.profiles
+            .iter()
+            .find(|p| p.name == "cmd")
+            .unwrap()
+            .font_size,
+        Some(18.0),
+        "a profile-font-size line still wins"
+    );
 }
 
 // Per-pane appearance (per-profile-appearance spec §2.3, §3.3).
-use wraith_client::profiles::appearance;
+use bratan_client::profiles::appearance;
 
 #[test]
 fn appearance_defaults_to_global() {
@@ -197,7 +441,13 @@ fn appearance_defaults_to_global() {
 #[test]
 fn appearance_profile_wins_and_zoom_adds() {
     let c = Config::default();
-    let p = Profile { font: Some(vec!["A".into()]), font_size: Some(14.0), padding: Some((8, 4)), opacity: Some(0.8), ..detected().remove(0) };
+    let p = Profile {
+        font: Some(vec!["A".into()]),
+        font_size: Some(14.0),
+        padding: Some((8, 4)),
+        opacity: Some(0.8),
+        ..detected().remove(0)
+    };
     let a = appearance(Some(&p), &c, 2.0, &|_| true);
     let mut want = vec!["A".to_string()];
     want.extend(c.font_family.iter().filter(|f| *f != "A").cloned());
@@ -209,13 +459,20 @@ fn appearance_profile_wins_and_zoom_adds() {
 #[test]
 fn uninstalled_family_falls_back_to_window_families() {
     let c = Config::default();
-    let p = Profile { font: Some(vec!["Cascadia Mono".into()]), font_size: Some(14.0), ..detected().remove(0) };
+    let p = Profile {
+        font: Some(vec!["Cascadia Mono".into()]),
+        font_size: Some(14.0),
+        ..detected().remove(0)
+    };
     let a = appearance(Some(&p), &c, 0.0, &|f| f != "Cascadia Mono");
     assert_eq!(a.families, c.font_family);
     assert_eq!(a.size_pt, 14.0);
     assert!(a.fell_back, "the app warns about it");
     assert!(!appearance(Some(&p), &c, 0.0, &|_| true).fell_back);
-    assert!(!appearance(None, &c, 0.0, &|_| false).fell_back, "no profile font, nothing to fall back from");
+    assert!(
+        !appearance(None, &c, 0.0, &|_| false).fell_back,
+        "no profile font, nothing to fall back from"
+    );
 }
 
 #[test]
@@ -224,5 +481,8 @@ fn window_appearance_is_normalised() {
     let mut c = Config::default();
     (c.font_family, c.font_size) = (vec!["A".into(), "a".into(), "B".into()], 100.0);
     let a = appearance(None, &c, 0.0, &|_| true);
-    assert_eq!((a.families, a.size_pt), (vec!["A".to_string(), "B".to_string()], 72.0));
+    assert_eq!(
+        (a.families, a.size_pt),
+        (vec!["A".to_string(), "B".to_string()], 72.0)
+    );
 }

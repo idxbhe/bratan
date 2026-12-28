@@ -7,23 +7,30 @@ use unicode_width::UnicodeWidthChar;
 use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
 use windows::Win32::Graphics::Direct3D::{D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP, ID3DBlob};
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_VERTEX_BUFFER, D3D11_BLEND_DESC, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_ONE,
-    D3D11_BLEND_OP_ADD, D3D11_BUFFER_DESC, D3D11_COLOR_WRITE_ENABLE_ALL, D3D11_CPU_ACCESS_WRITE, D3D11_CULL_NONE,
-    D3D11_FILL_SOLID, D3D11_FILTER_MIN_MAG_MIP_POINT, D3D11_INPUT_ELEMENT_DESC, D3D11_INPUT_PER_INSTANCE_DATA,
-    D3D11_MAP_WRITE_DISCARD, D3D11_MAPPED_SUBRESOURCE, D3D11_RASTERIZER_DESC, D3D11_RENDER_TARGET_BLEND_DESC,
-    D3D11_SAMPLER_DESC, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_USAGE_DYNAMIC, D3D11_VIEWPORT, ID3D11BlendState, ID3D11Buffer,
-    ID3D11InputLayout, ID3D11PixelShader, ID3D11RasterizerState, ID3D11RenderTargetView, ID3D11SamplerState,
+    D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_VERTEX_BUFFER, D3D11_BLEND_DESC,
+    D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD, D3D11_BUFFER_DESC,
+    D3D11_COLOR_WRITE_ENABLE_ALL, D3D11_CPU_ACCESS_WRITE, D3D11_CULL_NONE, D3D11_FILL_SOLID,
+    D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_FILTER_MIN_MAG_MIP_POINT, D3D11_INPUT_ELEMENT_DESC,
+    D3D11_INPUT_PER_INSTANCE_DATA,
+    D3D11_MAP_WRITE_DISCARD, D3D11_MAPPED_SUBRESOURCE, D3D11_RASTERIZER_DESC,
+    D3D11_RENDER_TARGET_BLEND_DESC, D3D11_SAMPLER_DESC, D3D11_TEXTURE_ADDRESS_CLAMP,
+    D3D11_USAGE_DYNAMIC, D3D11_VIEWPORT, ID3D11BlendState, ID3D11Buffer, ID3D11InputLayout,
+    ID3D11PixelShader, ID3D11RasterizerState, ID3D11RenderTargetView, ID3D11SamplerState,
     ID3D11ShaderResourceView, ID3D11VertexShader,
 };
-use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R32_UINT, DXGI_FORMAT_R32G32_FLOAT, DXGI_FORMAT_R32G32B32A32_FLOAT};
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_FORMAT_R32_UINT, DXGI_FORMAT_R32G32_FLOAT, DXGI_FORMAT_R32G32B32A32_FLOAT,
+};
 use windows::core::{PCSTR, Result, s};
-use wraith_proto::model::Rect;
-use wraith_proto::wire::PaneId;
-use wraith_proto::{Color, CursorShape, CursorState, FrameDelta, ImagePlacement, SearchView, SelRange, StyleFlags};
+use bratan_proto::model::Rect;
+use bratan_proto::wire::PaneId;
+use bratan_proto::{
+    Color, CursorShape, CursorState, FrameDelta, ImagePlacement, SearchView, SelRange, StyleFlags,
+};
 
 use crate::atlas::{GlyphAtlas, GlyphKey};
-use crate::font_table::FontId;
 use crate::font::{CellMetrics, FaceId, FontStack};
+use crate::font_table::FontId;
 use crate::gpu::Gpu;
 use crate::images::{ImageStore, image_quad};
 
@@ -38,7 +45,34 @@ pub enum Overlay {
     Stats = 2,
 }
 
+#[derive(Default)]
+pub struct CursorLook {
+    pub shape: Option<CursorShape>,
+    pub color: Option<Rgb>,
+    pub text: Option<Rgb>,
+}
+
+impl From<&bratan_config::Config> for CursorLook {
+    fn from(config: &bratan_config::Config) -> Self {
+        use bratan_config::CursorStyle;
+        let rgb = |color: bratan_config::Rgb| (color.0, color.1, color.2);
+        Self {
+            shape: config
+                .cursor_style_set
+                .then_some(match config.cursor_style {
+                    CursorStyle::Block => CursorShape::Block,
+                    CursorStyle::Bar => CursorShape::Bar,
+                    CursorStyle::Underline => CursorShape::Underline,
+                    CursorStyle::BlockHollow => CursorShape::BlockHollow,
+                }),
+            color: config.cursor_color.map(rgb),
+            text: config.cursor_text.map(rgb),
+        }
+    }
+}
+
 pub struct DrawOpts {
+    pub cursor: CursorLook,
     pub font: FontId,
     pub selection: Option<SelRange>,
     pub selection_color: (u8, u8, u8),
@@ -123,7 +157,7 @@ impl FrameBatches {
 
 #[derive(Clone, Default)]
 struct CachedRow {
-    source: Option<wraith_proto::Row>,
+    source: Option<bratan_proto::Row>,
     /// (first cell, cell count, color)
     bgs: Vec<(u16, u16, Rgb)>,
     glyphs: Vec<CachedGlyph>,
@@ -152,14 +186,17 @@ pub fn url_at(text: &str, col: usize) -> Option<&str> {
         cell > col
     })?;
     let stop = |c: char| c.is_whitespace() || c.is_control() || "\"<>`│┃|".contains(c);
-    let start = text[..at.0].rfind(stop).map_or(0, |i| i + text[i..].chars().next().map_or(1, char::len_utf8));
+    let start = text[..at.0].rfind(stop).map_or(0, |i| {
+        i + text[i..].chars().next().map_or(1, char::len_utf8)
+    });
     let end = text[at.0..].find(stop).map_or(text.len(), |i| at.0 + i);
     let token = &text[start..end];
     let scheme = start + token.find("https://").or_else(|| token.find("http://"))?;
     let mut url = &text[scheme..end];
     // Sentence punctuation and an unmatched closing bracket after a URL are not part of it.
     while let Some(last) = url.chars().next_back() {
-        let unmatched = |open, close| last == close && url.matches(close).count() > url.matches(open).count();
+        let unmatched =
+            |open, close| last == close && url.matches(close).count() > url.matches(open).count();
         if ".,;:!?'".contains(last) || unmatched('(', ')') || unmatched('[', ']') {
             url = &url[..url.len() - 1];
         } else {
@@ -204,6 +241,7 @@ pub struct Pipeline {
     blend: ID3D11BlendState,
     raster: ID3D11RasterizerState,
     sampler: ID3D11SamplerState,
+    image_sampler: ID3D11SamplerState,
     cbuf: ID3D11Buffer,
     inst: RefCell<Option<(ID3D11Buffer, usize)>>,
 }
@@ -211,10 +249,28 @@ pub struct Pipeline {
 fn compile(src: &str, entry: PCSTR, target: PCSTR) -> Result<ID3DBlob> {
     let mut blob = None;
     let mut errors = None;
-    let r = unsafe { D3DCompile(src.as_ptr().cast(), src.len(), None, None, None, entry, target, 0, 0, &mut blob, Some(&mut errors)) };
+    let r = unsafe {
+        D3DCompile(
+            src.as_ptr().cast(),
+            src.len(),
+            None,
+            None,
+            None,
+            entry,
+            target,
+            0,
+            0,
+            &mut blob,
+            Some(&mut errors),
+        )
+    };
     if let Err(e) = r {
         let msg = errors.map(|b| unsafe {
-            String::from_utf8_lossy(std::slice::from_raw_parts(b.GetBufferPointer() as *const u8, b.GetBufferSize())).into_owned()
+            String::from_utf8_lossy(std::slice::from_raw_parts(
+                b.GetBufferPointer() as *const u8,
+                b.GetBufferSize(),
+            ))
+            .into_owned()
         });
         return Err(windows::core::Error::new(e.code(), msg.unwrap_or_default()));
     }
@@ -226,7 +282,12 @@ fn bytes(b: &ID3DBlob) -> &[u8] {
 }
 
 fn f(c: Rgb, a: f32) -> [f32; 4] {
-    [f32::from(c.0) / 255.0, f32::from(c.1) / 255.0, f32::from(c.2) / 255.0, a]
+    [
+        f32::from(c.0) / 255.0,
+        f32::from(c.1) / 255.0,
+        f32::from(c.2) / 255.0,
+        a,
+    ]
 }
 
 impl Pipeline {
@@ -251,7 +312,8 @@ impl Pipeline {
             el(s!("COLOR"), DXGI_FORMAT_R32G32B32A32_FLOAT, 32),
             el(s!("KIND"), DXGI_FORMAT_R32_UINT, 48),
         ];
-        let (mut vs, mut ps, mut layout, mut blend, mut raster, mut sampler, mut cbuf) = (None, None, None, None, None, None, None);
+        let (mut vs, mut ps, mut layout, mut blend, mut raster, mut sampler, mut image_sampler, mut cbuf) =
+            (None, None, None, None, None, None, None, None);
         unsafe {
             d.CreateVertexShader(bytes(&vsb), None, Some(&mut vs))?;
             d.CreatePixelShader(bytes(&psb), None, Some(&mut ps))?;
@@ -268,7 +330,12 @@ impl Pipeline {
                 RenderTargetWriteMask: D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8,
             };
             d.CreateBlendState(&bd, Some(&mut blend))?;
-            let rd = D3D11_RASTERIZER_DESC { FillMode: D3D11_FILL_SOLID, CullMode: D3D11_CULL_NONE, DepthClipEnable: true.into(), ..Default::default() };
+            let rd = D3D11_RASTERIZER_DESC {
+                FillMode: D3D11_FILL_SOLID,
+                CullMode: D3D11_CULL_NONE,
+                DepthClipEnable: true.into(),
+                ..Default::default()
+            };
             d.CreateRasterizerState(&rd, Some(&mut raster))?;
             let sd = D3D11_SAMPLER_DESC {
                 Filter: D3D11_FILTER_MIN_MAG_MIP_POINT,
@@ -279,6 +346,9 @@ impl Pipeline {
                 ..Default::default()
             };
             d.CreateSamplerState(&sd, Some(&mut sampler))?;
+            let mut linear = sd;
+            linear.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+            d.CreateSamplerState(&linear, Some(&mut image_sampler))?;
             let cd = D3D11_BUFFER_DESC {
                 ByteWidth: 16,
                 Usage: D3D11_USAGE_DYNAMIC,
@@ -295,13 +365,22 @@ impl Pipeline {
             blend: blend.unwrap(),
             raster: raster.unwrap(),
             sampler: sampler.unwrap(),
+            image_sampler: image_sampler.unwrap(),
             cbuf: cbuf.unwrap(),
             inst: RefCell::new(None),
         })
     }
 
     /// Clear `target` to `clear` (premultiplied), then draw every batch in order in one pass.
-    pub fn submit(&self, gpu: &Gpu, target: &ID3D11RenderTargetView, size: (u32, u32), atlas: &GlyphAtlas, batches: &[Batch], clear: [f32; 4]) {
+    pub fn submit(
+        &self,
+        gpu: &Gpu,
+        target: &ID3D11RenderTargetView,
+        size: (u32, u32),
+        atlas: &GlyphAtlas,
+        batches: &[Batch],
+        clear: [f32; 4],
+    ) {
         let ctx = &gpu.ctx;
         gpu.clear(target, clear);
         let total: usize = batches.iter().map(|b| b.quads.len()).sum();
@@ -327,22 +406,39 @@ impl Pipeline {
             }
             let (buf, _) = inst.as_ref().unwrap();
             let mut m = D3D11_MAPPED_SUBRESOURCE::default();
-            if ctx.Map(buf, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut m)).is_err() {
+            if ctx
+                .Map(buf, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut m))
+                .is_err()
+            {
                 return;
             }
             let mut at = 0;
             for b in batches {
-                std::ptr::copy_nonoverlapping(b.quads.as_ptr(), (m.pData as *mut Quad).add(at), b.quads.len());
+                std::ptr::copy_nonoverlapping(
+                    b.quads.as_ptr(),
+                    (m.pData as *mut Quad).add(at),
+                    b.quads.len(),
+                );
                 at += b.quads.len();
             }
             ctx.Unmap(buf, 0);
             let mut cm = D3D11_MAPPED_SUBRESOURCE::default();
-            if ctx.Map(&self.cbuf, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut cm)).is_ok() {
+            if ctx
+                .Map(&self.cbuf, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut cm))
+                .is_ok()
+            {
                 *(cm.pData as *mut [f32; 4]) = [size.0 as f32, size.1 as f32, 0.0, 0.0];
                 ctx.Unmap(&self.cbuf, 0);
             }
             ctx.OMSetRenderTargets(Some(&[Some(target.clone())]), None);
-            ctx.RSSetViewports(Some(&[D3D11_VIEWPORT { TopLeftX: 0.0, TopLeftY: 0.0, Width: size.0 as f32, Height: size.1 as f32, MinDepth: 0.0, MaxDepth: 1.0 }]));
+            ctx.RSSetViewports(Some(&[D3D11_VIEWPORT {
+                TopLeftX: 0.0,
+                TopLeftY: 0.0,
+                Width: size.0 as f32,
+                Height: size.1 as f32,
+                MinDepth: 0.0,
+                MaxDepth: 1.0,
+            }]));
             ctx.RSSetState(&self.raster);
             ctx.OMSetBlendState(&self.blend, None, 0xffff_ffff);
             ctx.IASetInputLayout(&self.layout);
@@ -359,6 +455,12 @@ impl Pipeline {
                 if b.quads.is_empty() {
                     continue;
                 }
+                let sampler = if b.texture.is_some() {
+                    &self.image_sampler
+                } else {
+                    &self.sampler
+                };
+                ctx.PSSetSamplers(0, Some(&[Some(sampler.clone())]));
                 ctx.PSSetShaderResources(0, Some(&[Some(atlas.srv().clone()), b.texture.clone()]));
                 ctx.DrawInstanced(4, b.quads.len() as u32, 0, first);
                 first += b.quads.len() as u32;
@@ -418,12 +520,18 @@ impl GridRenderer {
         // shortcut: a program that wraps inside a margin or border is not detected; its URL opens cut at the row end.
         let joins = |i: usize| {
             let (r, next) = (&self.rows[i], &self.rows[i + 1]);
-            let filled = cells(&r.text) >= self.cols as usize && !r.text.ends_with(char::is_whitespace);
+            let filled =
+                cells(&r.text) >= self.cols as usize && !r.text.ends_with(char::is_whitespace);
             r.wrapped || (filled && next.text.starts_with(|c: char| !c.is_whitespace()))
         };
         let first = (0..y).rev().find(|&i| !joins(i)).map_or(0, |i| i + 1);
-        let last = (y..self.rows.len() - 1).find(|&i| !joins(i)).unwrap_or(self.rows.len() - 1);
-        let line: String = self.rows[first..=last].iter().map(|r| r.text.as_str()).collect();
+        let last = (y..self.rows.len() - 1)
+            .find(|&i| !joins(i))
+            .unwrap_or(self.rows.len() - 1);
+        let line: String = self.rows[first..=last]
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect();
         let before: usize = self.rows[first..y].iter().map(|r| cells(&r.text)).sum();
         url_at(&line, before + x as usize).map(str::to_string)
     }
@@ -438,9 +546,21 @@ impl GridRenderer {
             let glyphs = fonts
                 .shape(t, StyleFlags(0))
                 .into_iter()
-                .map(|g| CachedGlyph { cell: g.cell, face: g.face, glyph: g.glyph, color: (0, 0, 0), alpha: 1.0 })
+                .map(|g| CachedGlyph {
+                    cell: g.cell,
+                    face: g.face,
+                    glyph: g.glyph,
+                    color: (0, 0, 0),
+                    alpha: 1.0,
+                })
                 .collect();
-            (width, CachedRow { glyphs, ..CachedRow::default() })
+            (
+                width,
+                CachedRow {
+                    glyphs,
+                    ..CachedRow::default()
+                },
+            )
         });
     }
 
@@ -562,7 +682,10 @@ impl GridRenderer {
     }
 
     /// Clear `target` to the grid's background and draw just this grid.
-    #[allow(clippy::too_many_arguments, reason = "one draw call's full input; grouping adds a type nobody else uses")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one draw call's full input; grouping adds a type nobody else uses"
+    )]
     pub fn draw(
         &mut self,
         gpu: &Gpu,
@@ -578,14 +701,36 @@ impl GridRenderer {
         q.clear();
         self.push_quads(&mut q, gpu, atlas, fonts, origin, m, opts, None);
         let bg = f(self.bg, opts.opacity);
-        let clear = [bg[0] * opts.opacity, bg[1] * opts.opacity, bg[2] * opts.opacity, opts.opacity];
-        self.pipe.submit(gpu, target, target_size, atlas, &[Batch { quads: std::mem::take(&mut q), texture: None }], clear);
-        self.quads = Vec::new();
+        let clear = [
+            bg[0] * opts.opacity,
+            bg[1] * opts.opacity,
+            bg[2] * opts.opacity,
+            opts.opacity,
+        ];
+        let batch = Batch {
+            quads: q,
+            texture: None,
+        };
+        let mut batches = [batch];
+        self.pipe.submit(
+            gpu,
+            target,
+            target_size,
+            atlas,
+            &batches,
+            clear,
+        );
+        // Keep the allocation for the next frame. `submit` only borrows the batch,
+        // so taking the vector back is safe after the draw has completed.
+        self.quads = std::mem::take(&mut batches[0].quads);
     }
 
     /// Append this grid's quads (background, text, cursor, overlays) to `q`. With `fill`, the pane's
     /// whole rectangle is first painted in its background color.
-    #[allow(clippy::too_many_arguments, reason = "one draw call's full input; grouping adds a type nobody else uses")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one draw call's full input; grouping adds a type nobody else uses"
+    )]
     pub fn push_quads(
         &mut self,
         q: &mut Vec<Quad>,
@@ -604,7 +749,10 @@ impl GridRenderer {
     /// Like `push_quads`, with this pane's images layered in: `z < 0` between the backgrounds and the
     /// text, `z >= 0` over the text. Image quads go into their own batches in `out`; `q` is the open
     /// untextured batch, flushed into `out` before each image batch.
-    #[allow(clippy::too_many_arguments, reason = "one draw call's full input; grouping adds a type nobody else uses")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one draw call's full input; grouping adds a type nobody else uses"
+    )]
     pub fn push_layers(
         &mut self,
         out: &mut FrameBatches,
@@ -626,24 +774,58 @@ impl GridRenderer {
     }
 
     #[allow(clippy::too_many_arguments, reason = "internal helper of push_layers")]
-    fn push_images(&self, out: &mut FrameBatches, q: &mut Vec<Quad>, store: &ImageStore, pane: PaneId, origin: (f32, f32), m: &CellMetrics, clip: Rect, alpha: f32, below: bool) {
+    fn push_images(
+        &self,
+        out: &mut FrameBatches,
+        q: &mut Vec<Quad>,
+        store: &ImageStore,
+        pane: PaneId,
+        origin: (f32, f32),
+        m: &CellMetrics,
+        clip: Rect,
+        alpha: f32,
+        below: bool,
+    ) {
         for p in self.images.iter().filter(|p| (p.z < 0) == below) {
-            let Some((srv, size)) = store.get(pane, p.image_id) else { continue };
-            let Some(quad) = image_quad(p, *size, origin, m, clip, alpha) else { continue };
+            let Some((srv, size)) = store.get(pane, p.image_id) else {
+                continue;
+            };
+            let Some(quad) = image_quad(p, *size, origin, m, clip, alpha) else {
+                continue;
+            };
             out.flush(q);
             out.textured(quad, srv.clone());
         }
     }
 
-    fn push_bg(&self, q: &mut Vec<Quad>, origin: (f32, f32), m: &CellMetrics, opts: &DrawOpts, fill: Option<Rect>) {
+    fn push_bg(
+        &self,
+        q: &mut Vec<Quad>,
+        origin: (f32, f32),
+        m: &CellMetrics,
+        opts: &DrawOpts,
+        fill: Option<Rect>,
+    ) {
         let (cw, ch) = (m.w as f32, m.h as f32);
         let cell_xy = |x: u16, y: usize| (origin.0 + f32::from(x) * cw, origin.1 + y as f32 * ch);
         let solid = |q: &mut Vec<Quad>, x: f32, y: f32, w: f32, h: f32, c: Rgb| {
-            q.push(Quad { pos: [x, y], size: [w, h], uv: [0.0; 4], color: f(c, 1.0), kind: 0 });
+            q.push(Quad {
+                pos: [x, y],
+                size: [w, h],
+                uv: [0.0; 4],
+                color: f(c, 1.0),
+                kind: 0,
+            });
         };
         if let Some(r) = fill {
             // The default background and padding are the see-through part (spec §4.3).
-            q.push(Quad { pos: [r.x as f32, r.y as f32], size: [r.w as f32, r.h as f32], uv: [0.0; 4], color: f(self.bg, opts.opacity), kind: 0 });
+            q.push(Quad {
+                pos: [r.x as f32, r.y as f32],
+                size: [r.w as f32, r.h as f32],
+                uv: [0.0; 4],
+                color: f(self.bg, opts.opacity),
+                kind: 0,
+            });
         }
         for (y, row) in self.rows.iter().enumerate() {
             for &(x, n, c) in &row.bgs {
@@ -659,45 +841,112 @@ impl GridRenderer {
         }
         for h in self.search.iter().flat_map(|s| &s.hits) {
             let (px, py) = cell_xy(h.x0, h.y as usize);
-            solid(q, px, py, cw * f32::from(h.x1.saturating_sub(h.x0) + 1), ch, if h.selected { SEARCH_SELECTED } else { SEARCH_HIT });
+            solid(
+                q,
+                px,
+                py,
+                cw * f32::from(h.x1.saturating_sub(h.x0) + 1),
+                ch,
+                if h.selected {
+                    SEARCH_SELECTED
+                } else {
+                    SEARCH_HIT
+                },
+            );
         }
         if let Some(sel) = opts.selection {
             for (y, x0, x1) in selection_spans(sel, self.cols) {
                 let (px, py) = cell_xy(x0, y as usize);
-                solid(q, px, py, cw * f32::from(x1 - x0 + 1), ch, opts.selection_color);
+                solid(
+                    q,
+                    px,
+                    py,
+                    cw * f32::from(x1 - x0 + 1),
+                    ch,
+                    opts.selection_color,
+                );
             }
         }
         if let Some((x, y)) = self.block_cursor(opts) {
             let (px, py) = cell_xy(x, y as usize);
-            solid(q, px, py, cw, ch, self.cursor_color.unwrap_or(self.fg));
+            solid(
+                q,
+                px,
+                py,
+                cw,
+                ch,
+                opts.cursor.color.or(self.cursor_color).unwrap_or(self.fg),
+            );
         }
     }
 
     fn block_cursor(&self, opts: &DrawOpts) -> Option<(u16, u16)> {
-        self.cursor.filter(|c| c.visible && opts.cursor_blink_on && opts.focused && c.style == CursorShape::Block).map(|c| (c.x, c.y))
+        self.cursor
+            .filter(|c| {
+                c.visible
+                    && opts.cursor_blink_on
+                    && opts.focused
+                    && opts.cursor.shape.unwrap_or(c.style) == CursorShape::Block
+            })
+            .map(|c| (c.x, c.y))
     }
 
     /// Text, decorations, the non-block cursor and overlays: everything over the backgrounds.
-    #[allow(clippy::too_many_arguments, reason = "one draw call's full input; grouping adds a type nobody else uses")]
-    fn push_fg(&self, q: &mut Vec<Quad>, gpu: &Gpu, atlas: &mut GlyphAtlas, fonts: &FontStack, origin: (f32, f32), m: &CellMetrics, opts: &DrawOpts) {
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one draw call's full input; grouping adds a type nobody else uses"
+    )]
+    fn push_fg(
+        &self,
+        q: &mut Vec<Quad>,
+        gpu: &Gpu,
+        atlas: &mut GlyphAtlas,
+        fonts: &FontStack,
+        origin: (f32, f32),
+        m: &CellMetrics,
+        opts: &DrawOpts,
+    ) {
         let (cw, ch) = (m.w as f32, m.h as f32);
         let cell_xy = |x: u16, y: usize| (origin.0 + f32::from(x) * cw, origin.1 + y as f32 * ch);
         let solid = |q: &mut Vec<Quad>, x: f32, y: f32, w: f32, h: f32, c: Rgb| {
-            q.push(Quad { pos: [x, y], size: [w, h], uv: [0.0; 4], color: f(c, 1.0), kind: 0 });
+            q.push(Quad {
+                pos: [x, y],
+                size: [w, h],
+                uv: [0.0; 4],
+                color: f(c, 1.0),
+                kind: 0,
+            });
         };
         let cursor = self.cursor.filter(|c| c.visible && opts.cursor_blink_on);
-        let cursor_rgb = self.cursor_color.unwrap_or(self.fg);
+        let cursor_rgb = opts.cursor.color.or(self.cursor_color).unwrap_or(self.fg);
+        let cursor_text = opts.cursor.text.unwrap_or(self.bg);
         let block_at = self.block_cursor(opts);
         for (y, row) in self.rows.iter().enumerate() {
             for g in &row.glyphs {
-                let e = atlas.get(gpu, fonts, GlyphKey { font: opts.font, face: g.face, glyph: g.glyph, subpx: 0 });
+                let e = atlas.get(
+                    gpu,
+                    fonts,
+                    GlyphKey {
+                        font: opts.font,
+                        face: g.face,
+                        glyph: g.glyph,
+                        subpx: 0,
+                    },
+                );
                 if e.w == 0 {
                     continue;
                 }
                 let (px, py) = cell_xy(g.cell, y);
-                let color = if block_at == Some((g.cell, y as u16)) { self.bg } else { g.color };
+                let color = if block_at == Some((g.cell, y as u16)) {
+                    cursor_text
+                } else {
+                    g.color
+                };
                 q.push(Quad {
-                    pos: [px + f32::from(e.bearing.0), py + m.baseline as f32 + f32::from(e.bearing.1)],
+                    pos: [
+                        px + f32::from(e.bearing.0),
+                        py + m.baseline as f32 + f32::from(e.bearing.1),
+                    ],
                     size: [f32::from(e.w), f32::from(e.h)],
                     uv: e.uv,
                     color: f(color, g.alpha),
@@ -706,8 +955,14 @@ impl GridRenderer {
             }
             for &(x, c, color, alpha) in &row.sprites {
                 let (px, py) = cell_xy(x, y);
-                let color = if block_at == Some((x, y as u16)) { self.bg } else { color };
-                for r in crate::sprite::sprite_rects(c, m.w, m.h, m.underline_thickness).unwrap_or_default() {
+                let color = if block_at == Some((x, y as u16)) {
+                    cursor_text
+                } else {
+                    color
+                };
+                for r in crate::sprite::sprite_rects(c, m.w, m.h, m.underline_thickness)
+                    .unwrap_or_default()
+                {
                     q.push(Quad {
                         pos: [px + r.x as f32, py + r.y as f32],
                         size: [r.w as f32, r.h as f32],
@@ -737,9 +992,11 @@ impl GridRenderer {
         if let Some(c) = cursor.filter(|_| block_at.is_none()) {
             let (px, py) = cell_xy(c.x, c.y as usize);
             let t = (m.w as f32 / 8.0).round().max(1.0);
-            match (opts.focused, c.style) {
+            match (opts.focused, opts.cursor.shape.unwrap_or(c.style)) {
                 (true, CursorShape::Bar) => solid(q, px, py, t * 2.0, ch, cursor_rgb),
-                (true, CursorShape::Underline) => solid(q, px, py + ch - t * 2.0, cw, t * 2.0, cursor_rgb),
+                (true, CursorShape::Underline) => {
+                    solid(q, px, py + ch - t * 2.0, cw, t * 2.0, cursor_rgb)
+                }
                 _ => {
                     solid(q, px, py, cw, t, cursor_rgb);
                     solid(q, px, py + ch - t, cw, t, cursor_rgb);
@@ -751,18 +1008,38 @@ impl GridRenderer {
         let rows = self.rows.len() as u16;
         for (i, o) in self.overlays.iter().enumerate() {
             let Some((width, row)) = o else { continue };
-            let x = if i == Overlay::Exit as usize { 0 } else { self.cols.saturating_sub(*width) };
-            let y = if i == Overlay::Stats as usize { 0 } else { rows.saturating_sub(1) };
+            let x = if i == Overlay::Exit as usize {
+                0
+            } else {
+                self.cols.saturating_sub(*width)
+            };
+            let y = if i == Overlay::Stats as usize {
+                0
+            } else {
+                rows.saturating_sub(1)
+            };
             let (px, py) = cell_xy(x, y as usize);
             solid(q, px, py, cw * f32::from(*width), ch, self.fg);
             for g in &row.glyphs {
-                let e = atlas.get(gpu, fonts, GlyphKey { font: opts.font, face: g.face, glyph: g.glyph, subpx: 0 });
+                let e = atlas.get(
+                    gpu,
+                    fonts,
+                    GlyphKey {
+                        font: opts.font,
+                        face: g.face,
+                        glyph: g.glyph,
+                        subpx: 0,
+                    },
+                );
                 if e.w == 0 {
                     continue;
                 }
                 let gx = px + f32::from(g.cell) * cw;
                 q.push(Quad {
-                    pos: [gx + f32::from(e.bearing.0), py + m.baseline as f32 + f32::from(e.bearing.1)],
+                    pos: [
+                        gx + f32::from(e.bearing.0),
+                        py + m.baseline as f32 + f32::from(e.bearing.1),
+                    ],
                     size: [f32::from(e.w), f32::from(e.h)],
                     uv: e.uv,
                     color: f(self.bg, 1.0),
@@ -784,7 +1061,11 @@ fn resolve(c: Color, default: Rgb, palette: &[Rgb]) -> Rgb {
 /// Inclusive (row, first col, last col) spans covered by `sel`.
 pub fn selection_spans(sel: SelRange, cols: u16) -> Vec<(u16, u16, u16)> {
     let last = cols.saturating_sub(1);
-    let (a, b) = if (sel.start.1, sel.start.0) <= (sel.end.1, sel.end.0) { (sel.start, sel.end) } else { (sel.end, sel.start) };
+    let (a, b) = if (sel.start.1, sel.start.0) <= (sel.end.1, sel.end.0) {
+        (sel.start, sel.end)
+    } else {
+        (sel.end, sel.start)
+    };
     (a.1..=b.1)
         .map(|y| {
             if sel.rectangle {

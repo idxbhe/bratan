@@ -1,5 +1,5 @@
 [package]
-name = "wraith-ipc"
+name = "bratan-ipc"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
@@ -17,4 +17,4 @@ features = [
 ]
 
 [dev-dependencies]
-wraith-proto.workspace = true
+bratan-proto.workspace = true

@@ -1,42 +1,64 @@
-# Perbaikan GUI dan performa Wraith
+# Bratan — rencana pengembangan
 
-Evaluasi ulang [temuan GUI dan performa](docs/found.md). Entri yang sudah dicentang merujuk pada audit GUI 28 Desember 2026. Lokasi kode klien relatif terhadap `crates/client/src/`. Angka alokasi berasal dari uji terisolasi pada build debug Windows dan mencakup realokasi. Tampilan multi-monitor belum diuji langsung.
+Gunakan **Bratan** untuk nama yang tampil di layar dan `bratan` untuk nama teknis. Kerjakan fase 1–5 secara berurutan. Mulai kajian terminal default Windows pada fase 1 agar kebutuhan integrasinya diketahui sebelum membuat installer.
 
-## P1 — Rendering dan kontrol
+## Fase 1 — Nama aplikasi dan kompatibilitas
 
-- [x] **Gambar ulang setelah reset atlas** — Saat generasi atlas berubah, `app.rs:2196` langsung menggambar ulang satu kali dengan slot DXGI yang sama. Slot dipakai saat `Present` dipanggil. Uji atlas 32×32 pada swap chain HWND dan DirectComposition mencatat tepat satu `Present` setelah reset tanpa menunggu resize atau input baru, baik dari `idle` maupun jalur render blocking.
-- [x] **#1 Warna emoji COLR** — `atlas.rs:259` menghasilkan RGBA premultiplied, tetapi `shaders.hlsl:163` membuang RGB untuk kind 2. Kembalikan `t * i.color.a` khusus glyph warna. Uji emoji multicolor dan teks mono berdampingan pada dua tingkat opacity.
-- [x] **#4 Dropdown Settings** — `settings.rs:686` hanya memakai ruang bawah. Hitung kapasitas kedua sisi, buka ke atas bila perlu, dan hitung offset dari jumlah baris aktual. Tangani kapasitas nol. Uji pilihan terakhir, navigasi keyboard dan klik pada baris terbawah.
-- [x] **#2 Batas maximized** — `window.rs:350` hanya mengoreksi sisi atas. Bandingkan batas client dalam koordinat layar dengan work area monitor. Jika melampaui batas, koreksi sisi terkait dengan metrik frame per DPI tanpa inset ganda. Uji maximize/restore pada 100% dan 150%, dua monitor dan posisi taskbar berbeda.
+- [x] Ganti identitas Wraith menjadi Bratan pada UI, judul jendela, informasi versi, notifikasi Windows, ikon aplikasi, dokumentasi, dan situs.
+- [x] Ubah nama executable utama menjadi `bratan.exe`. Selaraskan nama paket Rust, perintah CLI, variabel lingkungan, pipe IPC, skrip build, CI, dan artefak rilis. Pertahankan `wr.exe` sebagai alias `bratan-cli.exe` untuk skrip dan hook lama.
+- [x] Siapkan [migrasi konfigurasi, tema, profil, dan sesi lama](README.md#moving-from-wraith) tanpa menimpa data Bratan yang sudah ada. Pisahkan identitas server lama dan baru.
+- [x] Periksa persyaratan Windows untuk mendaftarkan Bratan sebagai terminal default. Catat [versi Windows, mekanisme peluncuran konsol, dan registrasi untuk fase 6–7](docs/windows-default-terminal.md).
 
-## P2 — Kasus bersyarat dan penggunaan memori
+**Uji kelulusan** — Jalankan build debug dan release. Pastikan instalasi baru dan migrasi dari Wraith bisa membuka terminal, menjalankan CLI, dan memulihkan sesi tanpa kehilangan data.
 
-- [x] **Glyph hilang setelah atlas penuh** — Atlas menyimpan glyph kosong yang sah. Glyph yang gagal dimuat karena kapasitas dapat dicoba lagi pada frame berikutnya. Uji atlas 64×64 memverifikasi pemulihan glyph dan generasi atlas yang tetap stabil pada redraw berikutnya.
-- [x] **Gunakan ulang buffer quad di jalur utama** — Buffer quad tanpa tekstur dikembalikan setelah submit atau saat frame dibatalkan untuk membangun ulang UV atlas. Uji offscreen memverifikasi penggunaan ulang buffer, resize, dua pane, gambar dan urutan overlay.
-- [x] **Batasi kapasitas awal `StyleRun`** — Baris kotor pertama dimulai dengan paling banyak empat slot. Jumlah run aktual menjadi kapasitas awal untuk baris kotor berikutnya, dengan batas bawah empat slot atau lebar terminal jika lebih sempit.
-- [x] **Hapus alokasi yang tidak terpakai pada `previous`** — `previous` dimulai dengan `Vec::new()` dan menerima pemindahan cache baris saat ukuran dan warna masih cocok. Uji mencakup dua frame penuh identik, perubahan palet dan resize.
-- [x] **#3 Urutan ikon** — `app.rs:4060` mengirim ikon setelah chrome, kecuali popup tab yang sudah digambar terakhir. Pisahkan batch ikon per lapisan sebelum overlay berikutnya. Uji tumpang tindih ikon dengan toast, tooltip dan palette pada jendela kecil; pertahankan popup tab di atas ikon.
-- [x] **#5 Tooltip** — `app.rs:3993` hanya membatasi posisi horizontal. Balik ke atas bila ruang bawah kurang, lalu batasi posisi vertikal termasuk border. Uji warning Settings pada baris terakhir dan jendela pendek.
-- [x] **Cegah pemakaian UV lama** — `app.rs:2411–2413,4231–4239` memeriksa generasi atlas sebelum mengirim frame. Saat generasi berubah, aplikasi membatalkan frame dan meminta satu kali gambar ulang. Pemulihan token dan glyph yang gagal dimuat dicatat terpisah di P1 dan P2.
-- [x] **Font feature** — `font.rs:150` membocorkan nama fitur kustom per pembuatan FontStack. Pinjam nama sampai konversi ke tag DirectWrite selesai. Uji override fitur berulang dan pantau alokasi saat zoom/reload berulang.
+## Fase 2 — Ikon profil terminal
 
-Pembandingan dengan reservasi satu slot per kolom memakai frame 200×60 dan delta satu baris. Median diambil dari 31 sampel per skenario pada build Windows teroptimisasi. Hasil serialisasi Postcard identik pada semua skenario.
+- [x] Pilih aset dari `profile-icons/` (40 PNG dan `cmd.ico`). Rapikan nama, pilih varian terbaik untuk ikon duplikat, konversi ICO bila diperlukan, dan optimalkan ukuran sambil mempertahankan transparansi. Simpan aset siap pakai di [`assets/profile-icons/` beserta atribusi](assets/profile-icons/README.md).
+- [x] Petakan ikon menurut profil dan perintah peluncuran, termasuk CMD, Windows PowerShell, PowerShell 7, Git Bash, WSL per distro, dan SSH. Dahulukan ikon kustom `profile-icon` dan sediakan ikon pengganti untuk profil yang tidak dikenali.
+- [x] Gunakan pemetaan dan [cache tekstur](crates/client/src/profile_icons.rs) yang sama di menu tab baru, daftar profil, dan palet perintah. Gunakan kembali cache ini untuk ikon pada tab di fase 5.
 
-| Frame | Panggilan alokasi | Byte yang diminta | Kapasitas `StyleRun` (byte) | Median (µs) |
-| --- | ---: | ---: | ---: | ---: |
-| Penuh, polos | 483 → 483 | 512.992 → 42.592 | 480.000 → 9.600 | 2.393 → 2.487 |
-| Penuh, gaya bergantian | 12.063 → 12.069 | 494.692 → 507.012 | 480.000 → 482.240 | 5.371 → 5.059 |
-| Delta, polos | 10 → 10 | 8.637 → 797 | 8.000 → 160 | 42,6 → 43,6 |
-| Delta, gaya bergantian | 203 → 209 | 8.332 → 20.652 | 8.000 → 10.240 | 89,0 → 91,9 |
+**Uji kelulusan** — Cek profil bawaan, impor, dan kustom pada skala 100%, 150%, dan 200%. Pastikan ikon tidak terdistorsi dan ikon yang hilang atau rusak tidak menghalangi pembukaan terminal.
 
-## P3 — Pengukuran performa dan pemeliharaan
+## Fase 3 — Jarak konten Settings dan tooltip
 
-- [ ] **Sesuaikan kapasitas target Settings** — `settings.rs:687,720–793` menyediakan 26 slot pada halaman Appearance 900×600 dengan sel 9×18. Halaman ini memerlukan 33 target, atau 43 saat daftar tema menampilkan 10 pilihan. Hitung juga kontrol tambahan, tombol reset, isi daftar dan footer. Uji alokasi serta klik pilihan terakhir saat daftar terbuka ke atas dan ke bawah.
-- [ ] **Ukur `clone` dan `mem::take` untuk teks run** — Di `crates/server/src/frame_build.rs:65–75`, uji `take` hanya saat membuat run baru. Pada frame 200×60 polos, jumlah alokasi turun dari 483 ke 424. Saat gaya berganti tiap sel, total byte yang diminta naik dari 494.692 ke 578.684. Ukur waktu pada build release dan periksa kesamaan `FrameDelta` untuk sel kosong, karakter lebar dan grafem gabungan sebelum memilih.
-- [ ] **Ukur salinan snapshot per klien** — `crates/server/src/model.rs:66–72` menyalin model, lalu `crates/server/src/session.rs:402–413` menyalin snapshot untuk setiap penerima GUI atau watch. Satu salinan dengan 10 tab dalam satu workspace membutuhkan 25 alokasi. Bandingkan 0, 1 dan beberapa penerima. Uji pemindahan snapshot asli ke penerima terakhir sambil menjaga urutan pesan dan format protokol.
-- [x] **Filtering gambar** — `grid.rs:290` memakai point sampling bersama. Sampler linear khusus batch gambar kini dipakai untuk ikon PNG dan Kitty, sementara glyph tetap memakai point sampling.
-- [x] **Jalur gambar tak terpakai** — helper `arc`/tab dan cabang shader kind 6–9 masih dipakai oleh pengujian paint, jadi dipertahankan. Tes paint dan grid berhasil.
+- [x] Tambah padding kiri antara pembatas navigasi dan konten Settings. Selaraskan label, baris, area sorot, dan area klik di `SettingsView::layout` dan kode gambar, termasuk saat jendela sempit.
+- [x] Tambahkan deskripsi wajib untuk setiap pengaturan di `crates/config/src/settings.rs`, termasuk opsi yang dibuat pada fase berikutnya. Tampilkan tooltip saat pointer berhenti di label atau kontrol. Pertahankan informasi peringatan konfigurasi dan asal nilai dari berkas include.
+- [x] Perpanjang jeda tooltip dari 500 ms menjadi 800 ms dan tambahkan sakelar global **Behaviour → Tooltips** (`tooltips = true` secara bawaan). Batalkan timer saat target berganti, daftar digulir, atau tooltip dinonaktifkan. Bungkus teks panjang dan jaga popup di dalam jendela.
 
-## Bukan regresi
+**Uji kelulusan** — Pastikan semua pengaturan punya deskripsi, timer dan sakelar bekerja setelah muat ulang, serta tooltip baris terakhir tetap terbaca. Indikator kesalahan harus tetap terlihat saat tooltip mati.
 
-Border abu-abu tetap di `app.rs:4053` sesuai permintaan desain. Tidak perlu menggantinya dengan warna divider tema.
+## Fase 4 — Dropdown dan tombol navigasi
+
+- [x] Di penanganan `WM_MOUSEWHEEL` dalam `app.rs`, dahulukan popup di bawah pointer. Gulir daftar pilihan tanpa menggeser halaman Settings atau mengubah nilai sebelum dikonfirmasi. Tangani touchpad, batas awal/akhir, hasil pencarian, dan dropdown yang terbuka ke atas.
+- [x] Tambahkan scrollbar tipis jika isi melebihi ruang yang tersedia. Tampilkan saat pointer masuk atau daftar digulir, lalu sembunyikan otomatis setelah tidak aktif. Sinkronkan posisinya dengan navigasi keyboard.
+- [x] Ganti segitiga teks dengan `chevron-down.svg` dan `chevron-up.svg` dari `assets/icons/`. Selaraskan warna, sudut, garis tepi, jarak, dan sorotan item dengan tema Bratan. Bedakan item yang sedang disorot dari nilai terpilih.
+- [x] Animasikan kemunculan dan penutupan popup dari sisi kontrol menggunakan `motion.rs`. Hormati opsi animasi aplikasi. Hentikan interaksi saat popup mulai menutup dan tangani buka-tutup cepat.
+- [x] Ganti tanda `‹ ›` dengan tombol `chevron-left.svg` dan `chevron-right.svg` untuk pilihan, stepper, dan slider. Tambahkan sorotan lingkaran saat hover. Gunakan logika langkah yang sama untuk klik dan keyboard, termasuk batas nilai dan baris hanya baca.
+
+**Uji kelulusan** — Pilih item terakhir di kedua arah buka dengan mouse dan keyboard. Cek Enter, Esc, klik di luar, daftar kosong, scrollbar otomatis, dan penutupan tanpa animasi. Sesuaikan uji kapasitas target Settings dengan kontrol baru.
+
+## Fase 5 — Lebar tab, ikon profil, dan notifikasi
+
+- [x] Tambahkan pengaturan lebar tab. Gunakan batas lebar saat ini di `chrome.rs` (200 piksel sebelum penskalaan DPI) sebagai nilai awal. Validasi rentang, pertahankan penyusutan saat ruang terbatas, dan sinkronkan area klik serta tombol tutup.
+- [x] Tambahkan sakelar untuk menampilkan ikon terminal sesuai profil pada tab. Gunakan aset fase 2 dan perbarui ikon ketika profil pane aktif berubah. Sisakan ruang untuk judul, tombol tutup, dan indikator status.
+- [x] Tampilkan ikon lonceng dari `assets/icons/` pada tab penerima notifikasi terminal. Telusuri BEL, OSC 9/777, dan `ServerMsg::Notify` dari pane ke tab, termasuk tab di latar belakang tanpa agen. Hindari duplikasi dengan indikator agen dan notifikasi sistem.
+- [x] Tandai notifikasi yang belum dibaca sampai pengguna melihat tab terkait di jendela aktif. Gabungkan notifikasi berulang dan bersihkan status ketika pane atau tab ditutup.
+
+**Uji kelulusan** — Uji banyak tab sempit, profil berbeda, split pane, dua jendela, dan notifikasi berulang. Pastikan hanya tab tujuan yang ditandai dan ikon notifikasi tetap berfungsi saat ikon profil dimatikan.
+
+## Fase 6 — Bratan sebagai terminal default Windows
+
+- [ ] Implementasikan registrasi dan penerimaan sesi konsol sesuai hasil kajian fase 1. Pisahkan pilihan terminal default Windows dari `default-profile` yang menentukan shell di dalam Bratan.
+- [ ] Tambahkan status dan tindakan “Jadikan Bratan terminal default” di Settings. Gunakan alur pemilihan yang didukung Windows, buka pengaturan sistem bila perlu, dan baca ulang status saat pengguna kembali. Beri penjelasan jika fitur belum tersedia.
+- [ ] Siapkan pembaruan dan penghapusan registrasi bersama installer. Pertahankan pilihan pengguna ketika terminal default sudah diganti ke aplikasi lain.
+
+**Uji kelulusan** — Pilih Bratan dari Windows, lalu jalankan aplikasi konsol dari luar Bratan untuk membuktikan sesi diterima. Uji pembatalan, penggantian ke terminal lain, dan Windows yang tidak mendukung fitur tersebut.
+
+## Fase 7 — Installer Inno Setup 7 dan verifikasi rilis
+
+- [ ] Buat `packaging/bratan.iss` dan skrip build installer. Gunakan `C:\Program Files\Inno Setup 7\ISCC.exe` dan ambil versi dari `Cargo.toml`. Hasilkan `dist/Bratan-Setup-<versi>-x64.exe`.
+- [ ] Gunakan daftar berkas bersama dengan `scripts/dist.ps1` untuk menyertakan GUI, CLI, `OpenConsole.exe`, `conpty.dll`, tema, ikon, lisensi, dan pemberitahuan pihak ketiga. Pertahankan paket ZIP.
+- [ ] Siapkan instalasi per pengguna, shortcut Start Menu, opsi PATH untuk CLI, registrasi terminal, upgrade, dan uninstall. Pertahankan konfigurasi serta sesi pengguna dan jangan mengubah terminal default tanpa pilihan pengguna.
+- [ ] Perbarui dokumentasi instalasi dan alur rilis. Jalankan `cargo test --workspace --no-fail-fast -- --test-threads=1`, `cargo clippy --workspace --all-targets -- -D warnings`, dan `git diff --check`. Jalankan uji latensi terpisah dari build.
+
+**Uji kelulusan** — Kompilasi installer dan uji instalasi bersih, upgrade, peluncuran dari shortcut dan CLI, integrasi terminal default, uninstall, serta instalasi ulang. Pastikan paket ZIP juga dapat dijalankan.

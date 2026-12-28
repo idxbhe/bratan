@@ -20,14 +20,28 @@ pub enum PaneCmd {
     Paste(String),
     /// A paste the user confirmed; encoded (bracketed if enabled) without re-checking.
     PasteConfirmed(String),
-    Resize { cols: u16, rows: u16, cell_w_px: u32, cell_h_px: u32 },
+    Resize {
+        cols: u16,
+        rows: u16,
+        cell_w_px: u32,
+        cell_h_px: u32,
+    },
     Scroll(ScrollTo),
     Ready(u64),
     SetSelection(Option<SelRange>),
-    SelectWord { x: u16, y: u16 },
-    SelectLine { y: u16 },
+    SelectWord {
+        x: u16,
+        y: u16,
+    },
+    SelectLine {
+        y: u16,
+    },
     CopySelection,
-    SetColors { fg: (u8, u8, u8), bg: (u8, u8, u8), palette: Vec<(u8, u8, u8)> },
+    SetColors {
+        fg: (u8, u8, u8),
+        bg: (u8, u8, u8),
+        palette: Vec<(u8, u8, u8)>,
+    },
     /// Resend every row (e.g. the client's fonts changed but the cell size did not).
     Redraw,
     /// A client (re)attached: forget the unacked frame of whoever had it before and resend everything.
@@ -57,11 +71,20 @@ pub enum PaneEvent {
     /// The shell's working directory changed (OSC 7), as a path for its own OS.
     Cwd(String),
     /// Pixels of an image a pane displays (Kitty graphics), sent once per image per view.
-    ImageUpload { image_id: u32, width: u32, height: u32, rgba: Vec<u8> },
-    ImageDelete { image_id: u32 },
+    ImageUpload {
+        image_id: u32,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    },
+    ImageDelete {
+        image_id: u32,
+    },
     MouseTracking(bool),
     /// How long an input command waited between being queued and its bytes reaching the PTY.
-    InputWritten { waited: Duration },
+    InputWritten {
+        waited: Duration,
+    },
     /// Something the terminal saw that says what an agent is doing (spec §5.2).
     Agent(AgentSignal),
     /// The process scan found this harness running in the pane (`None`: no agent process any more).
@@ -70,15 +93,19 @@ pub enum PaneEvent {
     ScrollbackSaved,
 }
 
-/// An agent event, from a hook (`wr hook`) or seen in the terminal. Messages are untrusted text.
+/// An agent event, from a hook (`bratan-cli hook`) or seen in the terminal. Messages are untrusted text.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AgentSignal {
     /// An agent started in the pane (its harness comes with the event).
     Attached,
     Detached,
     Working,
-    Ask { message: String },
-    TurnEnd { message: String },
+    Ask {
+        message: String,
+    },
+    TurnEnd {
+        message: String,
+    },
     Idle,
 }
 

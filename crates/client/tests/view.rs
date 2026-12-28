@@ -3,25 +3,52 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use wraith_client::chrome::Hit;
-use wraith_client::view::{Geometry, SpawnCtx, Ui, WindowView};
-use wraith_config::{Action, Config, SplitTarget};
-use wraith_proto::model::*;
-use wraith_proto::pane::PaneCmd;
-use wraith_proto::wire::{ClientMsg, PaneId};
-use wraith_proto::{KeyAction, KeyCode, KeyEvent, Mods};
-use wraith_server::profile::{Profile, ShellKind};
+use bratan_client::chrome::Hit;
+use bratan_client::view::{Geometry, SpawnCtx, Ui, WindowView};
+use bratan_config::{Action, Config, SplitTarget};
+use bratan_proto::model::*;
+use bratan_proto::pane::PaneCmd;
+use bratan_proto::wire::{ClientMsg, PaneId};
+use bratan_proto::{KeyAction, KeyCode, KeyEvent, Mods};
+use bratan_server::profile::{Profile, ShellKind};
 
 fn geom() -> Geometry {
-    Geometry { client: (1000, 600), cell: (8, 16), pad: (2, 2), bar_h: 26, sidebar_cols: None, caption_w: 0 }
+    Geometry {
+        client: (1000, 600),
+        cell: (8, 16),
+        pad: (2, 2),
+        bar_h: 26,
+        sidebar_cols: None,
+        caption_w: 0,
+        chrome: bratan_client::chrome::Chrome {
+            bar_h: 26,
+            tab_max: 192,
+            button: 16,
+            gear: 24,
+            close: 16,
+            pad: 4,
+            tab_radius: 6,
+            tab_gap: 4,
+        },
+    }
 }
 
 fn ctx() -> SpawnCtx {
     SpawnCtx {
         config: Config::default(),
         profiles: vec![
-            Profile { name: "pwsh".into(), kind: ShellKind::Pwsh, command: "pwsh.exe".into(), ..Profile::default() },
-            Profile { name: "cmd".into(), kind: ShellKind::Cmd, command: "cmd.exe".into(), ..Profile::default() },
+            Profile {
+                name: "pwsh".into(),
+                kind: ShellKind::Pwsh,
+                command: "pwsh.exe".into(),
+                ..Profile::default()
+            },
+            Profile {
+                name: "cmd".into(),
+                kind: ShellKind::Cmd,
+                command: "cmd.exe".into(),
+                ..Profile::default()
+            },
         ],
         schemes: Default::default(),
         scripts: PathBuf::from(r"C:\s"),
@@ -30,7 +57,12 @@ fn ctx() -> SpawnCtx {
 }
 
 fn split(axis: Axis, a: PaneNode, b: PaneNode) -> PaneNode {
-    PaneNode::Split { axis, ratio: 0.5, a: Box::new(a), b: Box::new(b) }
+    PaneNode::Split {
+        axis,
+        ratio: 0.5,
+        a: Box::new(a),
+        b: Box::new(b),
+    }
 }
 
 fn leaf(id: PaneId) -> PaneNode {
@@ -38,11 +70,27 @@ fn leaf(id: PaneId) -> PaneNode {
 }
 
 fn meta(id: PaneId, cwd: Option<&str>, profile: &str, exit: Option<u32>) -> PaneMeta {
-    PaneMeta { id, title: format!("t{id}"), cwd: cwd.map(Into::into), exit, profile: profile.into(), cmdline: "x".into(), agent: None }
+    PaneMeta {
+        id,
+        title: format!("t{id}"),
+        cwd: cwd.map(Into::into),
+        exit,
+        profile: profile.into(),
+        cmdline: "x".into(),
+        agent: None,
+        unread: false,
+    }
 }
 
 fn tab(id: TabId, root: PaneNode, focused: PaneId) -> Tab {
-    Tab { id, workspace: 1, title_override: None, root, focused, zoomed: None }
+    Tab {
+        id,
+        workspace: 1,
+        title_override: None,
+        root,
+        focused,
+        zoomed: None,
+    }
 }
 
 /// Workspace 1 with tab 10 = [1|2] (focus 2, pane 2 in C:\work under cmd) and tab 11 = [3].
@@ -61,8 +109,15 @@ fn snap(active: TabId) -> ModelSnapshot {
             last_used: 1,
             quick: false,
         }],
-        tabs: vec![tab(10, split(Axis::Horizontal, leaf(1), leaf(2)), 2), tab(11, leaf(3), 3)],
-        panes: vec![meta(1, None, "pwsh", None), meta(2, Some(r"C:\work"), "cmd", None), meta(3, None, "pwsh", None)],
+        tabs: vec![
+            tab(10, split(Axis::Horizontal, leaf(1), leaf(2)), 2),
+            tab(11, leaf(3), 3),
+        ],
+        panes: vec![
+            meta(1, None, "pwsh", None),
+            meta(2, Some(r"C:\work"), "cmd", None),
+            meta(3, None, "pwsh", None),
+        ],
     }
 }
 
@@ -79,14 +134,25 @@ fn cmd(pane: PaneId, c: PaneCmd) -> ClientMsg {
 fn resizes(msgs: &[ClientMsg]) -> Vec<(PaneId, u16, u16)> {
     msgs.iter()
         .filter_map(|m| match m {
-            ClientMsg::Cmd { pane, cmd: PaneCmd::Resize { cols, rows, .. } } => Some((*pane, *cols, *rows)),
+            ClientMsg::Cmd {
+                pane,
+                cmd: PaneCmd::Resize { cols, rows, .. },
+            } => Some((*pane, *cols, *rows)),
             _ => None,
         })
         .collect()
 }
 
 fn subscribes(msgs: &[ClientMsg]) -> Vec<Vec<PaneId>> {
-    msgs.iter().filter_map(|m| if let ClientMsg::Subscribe { panes } = m { Some(panes.clone()) } else { None }).collect()
+    msgs.iter()
+        .filter_map(|m| {
+            if let ClientMsg::Subscribe { panes } = m {
+                Some(panes.clone())
+            } else {
+                None
+            }
+        })
+        .collect()
 }
 
 #[test]
@@ -99,27 +165,60 @@ fn snapshot_creates_views_and_subscribes_only_visible_tab() {
     let colors: Vec<PaneId> = msgs
         .iter()
         .filter_map(|m| match m {
-            ClientMsg::Cmd { pane, cmd: PaneCmd::SetColors { .. } } => Some(*pane),
+            ClientMsg::Cmd {
+                pane,
+                cmd: PaneCmd::SetColors { .. },
+            } => Some(*pane),
             _ => None,
         })
         .collect();
     assert_eq!(colors, vec![1, 2]);
-    assert!(matches!(msgs.last(), Some(ClientMsg::Subscribe { .. })), "subscribe last, so the first frame has the right size and colors");
+    assert!(
+        matches!(msgs.last(), Some(ClientMsg::Subscribe { .. })),
+        "subscribe last, so the first frame has the right size and colors"
+    );
     let ids: Vec<PaneId> = v.visible().iter().map(|(p, _)| *p).collect();
     assert_eq!(ids, vec![1, 2]);
 }
 
 #[test]
-fn tab_switch_subscribes_new_and_leaves_old_size_untouched() {
-    let mut v = view();
-    v.on_snapshot(snap(10), &ctx());
-    let msgs = v.on_snapshot(snap(11), &ctx());
-    assert_eq!(subscribes(&msgs), vec![vec![3]]);
-    assert_eq!(resizes(&msgs), vec![(3, 124, 35)], "only the newly visible pane is sized (full width: 1000/8 - 1)");
-    let back = v.on_snapshot(snap(10), &ctx());
-    assert_eq!(subscribes(&back), vec![vec![1, 2]]);
-    assert!(resizes(&back).is_empty(), "hidden panes kept their size");
-    assert!(!back.iter().any(|m| matches!(m, ClientMsg::Cmd { cmd: PaneCmd::SetColors { .. }, .. })), "colors are sent once");
+fn settings_counts_as_a_tab_for_next_and_previous_actions() {
+    use bratan_client::settings::{RowState, SettingsView, Sources};
+    use bratan_config::edit::Origin;
+    use bratan_config::settings::all;
+    let mut view = view();
+    view.on_snapshot(snap(10), &ctx());
+    view.open_settings(SettingsView::new(
+        Sources::default(),
+        all()
+            .iter()
+            .map(|_| RowState {
+                origin: Origin::Default,
+                warning: None,
+            })
+            .collect(),
+    ));
+    assert!(
+        view.action(Action::NextTab, &ctx())
+            .msgs
+            .contains(&ClientMsg::Model(ModelCmd::SelectTab(10)))
+    );
+    view.show_settings();
+    assert_eq!(
+        view.action(Action::NextTab, &ctx()).msgs,
+        vec![ClientMsg::Model(ModelCmd::SelectTab(10))]
+    );
+    view.show_settings();
+    assert_eq!(
+        view.action(Action::PreviousTab, &ctx()).msgs,
+        vec![ClientMsg::Model(ModelCmd::SelectTab(11))]
+    );
+    view.show_settings();
+    assert_eq!(
+        view.action(Action::GotoTab(3), &ctx()).msgs,
+        Vec::<ClientMsg>::new()
+    );
+    assert!(view.settings().is_some());
 }
 
 #[test]
@@ -133,7 +232,10 @@ fn relayout_sends_resize_only_on_cell_change() {
     assert_eq!(resizes(&v.set_geometry(g)), vec![(1, 63, 35), (2, 62, 35)]);
     let mut tiny = geom();
     tiny.client = (0, 0);
-    assert!(v.set_geometry(tiny).is_empty(), "a minimized window must not resize shells");
+    assert!(
+        v.set_geometry(tiny).is_empty(),
+        "a minimized window must not resize shells"
+    );
 }
 
 #[test]
@@ -143,7 +245,18 @@ fn zoomed_tab_shows_only_the_zoomed_pane() {
     s.tabs[0].zoomed = Some(1);
     let msgs = v.on_snapshot(s, &ctx());
     assert_eq!(subscribes(&msgs), vec![vec![1]]);
-    assert_eq!(v.visible(), vec![(1, Rect { x: 0, y: 26, w: 1000, h: 574 })]);
+    assert_eq!(
+        v.visible(),
+        vec![(
+            1,
+            Rect {
+                x: 0,
+                y: 26,
+                w: 1000,
+                h: 574
+            }
+        )]
+    );
     assert!(v.dividers().is_empty());
 }
 
@@ -156,10 +269,24 @@ fn new_workspace_snapshot_without_tabs_requests_new_tab() {
     s.tabs.clear();
     s.panes.clear();
     let msgs = v.on_snapshot(s.clone(), &ctx());
-    let ClientMsg::Model(ModelCmd::NewTab { workspace, profile, spawn }) = &msgs[0] else { panic!("{msgs:?}") };
+    let ClientMsg::Model(ModelCmd::NewTab {
+        workspace,
+        profile,
+        spawn,
+    }) = &msgs[0]
+    else {
+        panic!("{msgs:?}")
+    };
     assert_eq!((*workspace, profile.as_str()), (1, "pwsh"));
-    assert!(spawn.cmdline.starts_with("pwsh.exe -NoExit"), "shell integration is on by default: {}", spawn.cmdline);
-    assert!(v.on_snapshot(s, &ctx()).is_empty(), "asked once, not on every snapshot");
+    assert!(
+        spawn.cmdline.starts_with("pwsh.exe -NoExit"),
+        "shell integration is on by default: {}",
+        spawn.cmdline
+    );
+    assert!(
+        v.on_snapshot(s, &ctx()).is_empty(),
+        "asked once, not on every snapshot"
+    );
 }
 
 #[test]
@@ -168,24 +295,58 @@ fn new_tab_starts_in_root_dir_else_focused_cwd() {
     let mut s = snap(10);
     v.on_snapshot(s.clone(), &ctx());
     let out = v.action(Action::NewTab, &ctx());
-    let ClientMsg::Model(ModelCmd::NewTab { spawn, .. }) = &out.msgs[0] else { panic!("{out:?}") };
-    assert_eq!(spawn.cwd.as_deref(), Some(r"C:\work"), "the focused pane's directory");
+    let ClientMsg::Model(ModelCmd::NewTab { spawn, .. }) = &out.msgs[0] else {
+        panic!("{out:?}")
+    };
+    assert_eq!(
+        spawn.cwd.as_deref(),
+        Some(r"C:\work"),
+        "the focused pane's directory"
+    );
     s.workspaces[0].root_dir = Some(r"C:\proj".into());
     v.on_snapshot(s, &ctx());
     let out = v.action(Action::NewTab, &ctx());
-    let ClientMsg::Model(ModelCmd::NewTab { spawn, .. }) = &out.msgs[0] else { panic!("{out:?}") };
-    assert_eq!(spawn.cwd.as_deref(), Some(r"C:\proj"), "the workspace root wins");
+    let ClientMsg::Model(ModelCmd::NewTab { spawn, .. }) = &out.msgs[0] else {
+        panic!("{out:?}")
+    };
+    assert_eq!(
+        spawn.cwd.as_deref(),
+        Some(r"C:\proj"),
+        "the workspace root wins"
+    );
 }
 
 #[test]
 fn new_split_action_uses_focused_pane_cwd_and_profile() {
     let mut v = view();
     v.on_snapshot(snap(10), &ctx());
-    for (dir, axis, first) in [(Dir::Right, Axis::Horizontal, false), (Dir::Left, Axis::Horizontal, true), (Dir::Down, Axis::Vertical, false), (Dir::Up, Axis::Vertical, true)] {
+    for (dir, axis, first) in [
+        (Dir::Right, Axis::Horizontal, false),
+        (Dir::Left, Axis::Horizontal, true),
+        (Dir::Down, Axis::Vertical, false),
+        (Dir::Up, Axis::Vertical, true),
+    ] {
         let out = v.action(Action::NewSplit(dir), &ctx());
-        let [ClientMsg::Model(ModelCmd::Split { pane, axis: a, new_first, profile, spawn })] = out.msgs.as_slice() else { panic!("{out:?}") };
-        assert_eq!((*pane, *a, *new_first, profile.as_str()), (2, axis, first, "cmd"));
-        assert_eq!((spawn.cmdline.as_str(), spawn.cwd.as_deref()), ("cmd.exe", Some(r"C:\work")));
+        let [
+            ClientMsg::Model(ModelCmd::Split {
+                pane,
+                axis: a,
+                new_first,
+                profile,
+                spawn,
+            }),
+        ] = out.msgs.as_slice()
+        else {
+            panic!("{out:?}")
+        };
+        assert_eq!(
+            (*pane, *a, *new_first, profile.as_str()),
+            (2, axis, first, "cmd")
+        );
+        assert_eq!(
+            (spawn.cmdline.as_str(), spawn.cwd.as_deref()),
+            ("cmd.exe", Some(r"C:\work"))
+        );
     }
 }
 
@@ -194,21 +355,82 @@ fn goto_split_uses_geometry() {
     let mut v = view();
     v.on_snapshot(snap(10), &ctx());
     // Focus is on pane 2 (right): left reaches pane 1, right is the edge.
-    assert_eq!(v.action(Action::GotoSplit(SplitTarget::Dir(Dir::Left)), &ctx()).msgs, vec![ClientMsg::Model(ModelCmd::FocusPane(1))]);
-    assert!(v.action(Action::GotoSplit(SplitTarget::Dir(Dir::Right)), &ctx()).msgs.is_empty());
-    assert_eq!(v.action(Action::GotoSplit(SplitTarget::Next), &ctx()).msgs, vec![ClientMsg::Model(ModelCmd::FocusPane(1))], "next wraps");
-    assert_eq!(v.action(Action::GotoSplit(SplitTarget::Previous), &ctx()).msgs, vec![ClientMsg::Model(ModelCmd::FocusPane(1))]);
+    assert_eq!(
+        v.action(Action::GotoSplit(SplitTarget::Dir(Dir::Left)), &ctx())
+            .msgs,
+        vec![ClientMsg::Model(ModelCmd::FocusPane(1))]
+    );
+    assert!(
+        v.action(Action::GotoSplit(SplitTarget::Dir(Dir::Right)), &ctx())
+            .msgs
+            .is_empty()
+    );
+    assert_eq!(
+        v.action(Action::GotoSplit(SplitTarget::Next), &ctx()).msgs,
+        vec![ClientMsg::Model(ModelCmd::FocusPane(1))],
+        "next wraps"
+    );
+    assert_eq!(
+        v.action(Action::GotoSplit(SplitTarget::Previous), &ctx())
+            .msgs,
+        vec![ClientMsg::Model(ModelCmd::FocusPane(1))]
+    );
 }
 
 #[test]
 fn tab_navigation_actions() {
     let mut v = view();
     v.on_snapshot(snap(10), &ctx());
-    assert_eq!(v.action(Action::GotoTab(2), &ctx()).msgs, vec![ClientMsg::Model(ModelCmd::SelectTab(11))]);
-    assert!(v.action(Action::GotoTab(5), &ctx()).msgs.is_empty(), "out of range is a no-op");
-    assert_eq!(v.action(Action::NextTab, &ctx()).msgs, vec![ClientMsg::Model(ModelCmd::SelectTab(11))]);
-    assert_eq!(v.action(Action::PreviousTab, &ctx()).msgs, vec![ClientMsg::Model(ModelCmd::SelectTab(11))], "previous wraps");
-    assert_eq!(v.action(Action::CloseTab, &ctx()).msgs, vec![ClientMsg::Model(ModelCmd::CloseTab(10))]);
+    assert_eq!(
+        v.action(Action::GotoTab(2), &ctx()).msgs,
+        vec![ClientMsg::Model(ModelCmd::SelectTab(11))]
+    );
+    assert!(
+        v.action(Action::GotoTab(5), &ctx()).msgs.is_empty(),
+        "out of range is a no-op"
+    );
+    assert_eq!(
+        v.action(Action::NextTab, &ctx()).msgs,
+        vec![ClientMsg::Model(ModelCmd::SelectTab(11))]
+    );
+    assert_eq!(
+        v.action(Action::PreviousTab, &ctx()).msgs,
+        vec![ClientMsg::Model(ModelCmd::SelectTab(11))],
+        "previous wraps"
+    );
+    assert_eq!(
+        v.action(Action::CloseTab, &ctx()).msgs,
+        vec![ClientMsg::CloseTabIfIdle(10)]
+    );
+}
+
+#[test]
+fn closing_a_single_surface_honors_tab_confirmation_policy() {
+    use bratan_config::ConfirmTabClose;
+    let mut window = view();
+    let mut context = ctx();
+    window.on_snapshot(snap(11), &context);
+    assert_eq!(
+        window.action(Action::CloseSurface, &context).msgs,
+        vec![ClientMsg::CloseTabIfIdle(11)]
+    );
+    context.config.confirm_tab_close = ConfirmTabClose::Never;
+    assert_eq!(
+        window.action(Action::CloseTab, &context).msgs,
+        vec![ClientMsg::Model(ModelCmd::CloseTab(11))]
+    );
+    context.config.confirm_tab_close = ConfirmTabClose::Always;
+    assert!(
+        window
+            .action(Action::CloseSurface, &context)
+            .msgs
+            .is_empty()
+    );
+    assert_eq!(
+        window.tab_popup(),
+        Some(bratan_client::palette::Mode::ConfirmTab(11))
+    );
+    assert!(window.accept_palette(&context).msgs.is_empty());
 }
 
 #[test]
@@ -218,12 +440,19 @@ fn close_surface_on_running_shell_asks_confirm() {
     let out = v.action(Action::CloseSurface, &ctx());
     assert!(out.msgs.is_empty());
     assert_eq!(out.confirm_close, Some(2));
-    assert_eq!(v.close_pane(2), vec![ClientMsg::Model(ModelCmd::ClosePane(2))]);
+    assert_eq!(
+        v.close_pane(2),
+        vec![ClientMsg::Model(ModelCmd::ClosePane(2))]
+    );
     let mut s = snap(10);
     s.panes[1].exit = Some(0);
     v.on_snapshot(s, &ctx());
     let out = v.action(Action::CloseSurface, &ctx());
-    assert_eq!((out.msgs, out.confirm_close), (vec![ClientMsg::Model(ModelCmd::ClosePane(2))], None), "an exited shell closes without asking");
+    assert_eq!(
+        (out.msgs, out.confirm_close),
+        (vec![ClientMsg::Model(ModelCmd::ClosePane(2))], None),
+        "an exited shell closes without asking"
+    );
 }
 
 #[test]
@@ -232,14 +461,31 @@ fn exited_pane_restarts_on_enter() {
     let mut s = snap(10);
     s.panes[1].exit = Some(3);
     v.on_snapshot(s, &ctx());
-    let key = |code, action| KeyEvent { code, mods: Mods(0), text: None, action, composing: false, unshifted: None };
+    let key = |code, action| KeyEvent {
+        code,
+        mods: Mods(0),
+        text: None,
+        action,
+        composing: false,
+        unshifted: None,
+        win32: None,
+    };
     assert_eq!(v.pane_exit(2), Some(3));
-    assert_eq!(v.restart_key(&key(KeyCode::Enter, KeyAction::Press)), Some(cmd(2, PaneCmd::Restart)));
-    assert_eq!(v.restart_key(&key(KeyCode::Enter, KeyAction::Release)), None);
+    assert_eq!(
+        v.restart_key(&key(KeyCode::Enter, KeyAction::Press)),
+        Some(cmd(2, PaneCmd::Restart))
+    );
+    assert_eq!(
+        v.restart_key(&key(KeyCode::Enter, KeyAction::Release)),
+        None
+    );
     assert_eq!(v.restart_key(&key(KeyCode::KeyA, KeyAction::Press)), None);
     let mut running = view();
     running.on_snapshot(snap(10), &ctx());
-    assert_eq!(running.restart_key(&key(KeyCode::Enter, KeyAction::Press)), None);
+    assert_eq!(
+        running.restart_key(&key(KeyCode::Enter, KeyAction::Press)),
+        None
+    );
 }
 
 #[test]
@@ -257,13 +503,23 @@ fn unfocused_panes_get_dim_only_when_split() {
 fn keys_route_to_focused_pane_only() {
     let mut v = view();
     v.on_snapshot(snap(10), &ctx());
-    assert_eq!(v.input(PaneCmd::Text("a".into())), Some(cmd(2, PaneCmd::Text("a".into()))));
+    assert_eq!(
+        v.input(PaneCmd::Text("a".into())),
+        Some(cmd(2, PaneCmd::Text("a".into())))
+    );
     v.action(Action::GotoSplit(SplitTarget::Dir(Dir::Left)), &ctx());
     let mut s = snap(10);
     s.tabs[0].focused = 1;
     v.on_snapshot(s, &ctx());
-    assert_eq!(v.input(PaneCmd::Text("b".into())), Some(cmd(1, PaneCmd::Text("b".into()))));
-    assert_eq!(view().input(PaneCmd::Text("c".into())), None, "no pane, no input");
+    assert_eq!(
+        v.input(PaneCmd::Text("b".into())),
+        Some(cmd(1, PaneCmd::Text("b".into())))
+    );
+    assert_eq!(
+        view().input(PaneCmd::Text("c".into())),
+        None,
+        "no pane, no input"
+    );
 }
 
 #[test]
@@ -272,40 +528,58 @@ fn clicking_and_dragging() {
     v.on_snapshot(snap(10), &ctx());
     assert_eq!(v.hit(100, 300), Hit::Pane(1));
     assert_eq!(v.hit(700, 300), Hit::Pane(2));
-    assert_eq!(v.pane_click(1), vec![ClientMsg::Model(ModelCmd::FocusPane(1))]);
+    assert_eq!(
+        v.pane_click(1),
+        vec![ClientMsg::Model(ModelCmd::FocusPane(1))]
+    );
     assert!(v.pane_click(2).is_empty(), "already focused");
-    let Hit::Divider(i) = v.hit(500, 300) else { panic!("{:?}", v.hit(500, 300)) };
+    let Hit::Divider(i) = v.hit(500, 300) else {
+        panic!("{:?}", v.hit(500, 300))
+    };
     v.start_divider_drag(i);
     let msgs = v.drag_divider(250, 300);
-    assert!(matches!(&msgs[0], ClientMsg::Model(ModelCmd::SetRatio { tab: 10, path, ratio }) if path.is_empty() && (*ratio - 0.25).abs() < 0.01), "{msgs:?}");
-    assert!(!resizes(&msgs).is_empty(), "the panes are resized as the divider moves");
+    assert!(
+        matches!(&msgs[0], ClientMsg::Model(ModelCmd::SetRatio { tab: 10, path, ratio }) if path.is_empty() && (*ratio - 0.25).abs() < 0.01),
+        "{msgs:?}"
+    );
+    assert!(
+        !resizes(&msgs).is_empty(),
+        "the panes are resized as the divider moves"
+    );
     let rects = v.visible();
     assert!(rects[0].1.w < 300 && rects[1].1.w > 600, "{rects:?}");
 }
 
 #[test]
 fn clean_exit_closes_the_pane_failed_exit_stays() {
-    use wraith_client::view::ExitOut;
-    use wraith_config::CloseOnExit;
+    use bratan_client::view::ExitOut;
+    use bratan_config::CloseOnExit;
     let mut v = view();
     v.on_snapshot(snap(10), &ctx());
     let close = |p| ExitOut::ClosePane(vec![ClientMsg::Model(ModelCmd::ClosePane(p))]);
     assert_eq!(v.on_exit(1, 0, CloseOnExit::Clean), close(1));
-    assert_eq!(v.on_exit(1, 1, CloseOnExit::Clean), ExitOut::Keep, "a failure stays visible");
+    assert_eq!(
+        v.on_exit(1, 1, CloseOnExit::Clean),
+        ExitOut::Keep,
+        "a failure stays visible"
+    );
     assert_eq!(v.on_exit(1, 1, CloseOnExit::Always), close(1));
     assert_eq!(v.on_exit(1, 0, CloseOnExit::Never), ExitOut::Keep);
 }
 
 #[test]
 fn clean_exit_of_the_windows_last_pane_closes_the_window() {
-    use wraith_client::view::ExitOut;
-    use wraith_config::CloseOnExit;
+    use bratan_client::view::ExitOut;
+    use bratan_config::CloseOnExit;
     let mut v = view();
     let mut s = snap(11);
     s.workspaces[0].tabs = vec![11];
     s.tabs.retain(|t| t.id == 11);
     v.on_snapshot(s, &ctx());
-    assert_eq!(v.on_exit(3, 0, CloseOnExit::Clean), ExitOut::CloseWindow(vec![ClientMsg::Model(ModelCmd::ClosePane(3))]));
+    assert_eq!(
+        v.on_exit(3, 0, CloseOnExit::Clean),
+        ExitOut::CloseWindow(vec![ClientMsg::Model(ModelCmd::ClosePane(3))])
+    );
 }
 
 #[test]
@@ -317,7 +591,27 @@ fn a_free_workspace_has_no_window_and_is_not_ours_or_the_quick_one() {
     s.workspaces[1].attached = true;
     s.workspaces[2].quick = true;
     v.on_snapshot(s, &ctx());
-    assert!(!v.has_free_workspace(), "web has a window, infra is the quick workspace");
+    assert!(
+        !v.has_free_workspace(),
+        "web has a window, infra is the quick workspace"
+    );
+}
+
+#[test]
+fn hover_tracks_grabbed_tab_until_release() {
+    use bratan_client::chrome::Hit;
+    let mut window = view();
+    window.on_snapshot(snap(10), &ctx());
+    let (slots, _) = window.tab_layout();
+    let first = slots[0].1;
+    let second = slots[1].1;
+    let row = first.y + first.h / 2;
+    window.hover_at(first.x + 5, row);
+    window.grab_tab(10, first.x + 5);
+    window.drag_tab(second.x - 10, row);
+    assert_eq!(window.hovered(), Some(&Hit::Tab(10)));
+    window.drop_tab();
+    assert_eq!(window.hovered(), Some(&window.hit(second.x - 10, row)));
 }
 
 #[test]
@@ -328,42 +622,162 @@ fn dragging_a_tab_over_another_reorders_once() {
     let over_second = tabs[1].1.x + tabs[1].1.w / 2;
     let y = tabs[0].1.y + 3;
     v.start_tab_drag(10);
-    assert!(v.drag_tab(tabs[0].1.x + 3, y).is_empty(), "still over its own slot");
-    assert_eq!(v.drag_tab(over_second, y), vec![ClientMsg::Model(ModelCmd::MoveTab { tab: 10, to: 1, index: Some(1) })]);
-    assert!(v.drag_tab(over_second + 2, y).is_empty(), "the move is shown at once, so it is not sent again");
-    assert_eq!(v.tab_layout().0.iter().map(|(t, _)| *t).collect::<Vec<_>>(), vec![11, 10]);
-    assert!(v.drop_tab().is_empty(), "a reorder is already sent; release adds nothing");
+    assert!(
+        v.drag_tab(tabs[0].1.x + 3, y).is_empty(),
+        "still over its own slot"
+    );
+    assert_eq!(
+        v.drag_tab(over_second, y),
+        vec![ClientMsg::Model(ModelCmd::MoveTab {
+            tab: 10,
+            to: 1,
+            index: Some(1)
+        })]
+    );
+    assert!(
+        v.drag_tab(over_second + 2, y).is_empty(),
+        "the move is shown at once, so it is not sent again"
+    );
+    assert_eq!(
+        v.tab_layout().0.iter().map(|(t, _)| *t).collect::<Vec<_>>(),
+        vec![11, 10]
+    );
+    assert!(
+        v.drop_tab().is_empty(),
+        "a reorder is already sent; release adds nothing"
+    );
     assert!(v.drag_tab(0, y).is_empty(), "no drag after release");
+}
+
+#[test]
+fn tab_profile_follows_focused_split_and_snapshot() {
+    let mut v = view();
+    v.on_snapshot(snap(10), &ctx());
+    assert_eq!(v.tab_profile(10), Some("cmd"));
+    assert_eq!(v.tab_profile(11), Some("pwsh"));
+    v.focus_local(1);
+    assert_eq!(v.tab_profile(10), Some("pwsh"));
+    v.on_snapshot(snap(11), &ctx());
+    assert_eq!(v.tab_profile(10), Some("cmd"));
+    assert_eq!(v.tab_profile(99), None);
+}
+
+#[test]
+fn unread_bells_require_a_presented_terminal_in_the_foreground() {
+    use bratan_client::settings::{RowState, SettingsView, Sources};
+    use bratan_config::edit::Origin;
+    let mut v = view();
+    let mut s = snap(11);
+    s.panes[0].unread = true;
+    v.on_snapshot(s.clone(), &ctx());
+    assert!(v.tab_unread(10));
+    assert!(!v.tab_unread(11));
+    assert_eq!(v.presented_tab(true), None);
+    v.select_local(10);
+    assert_eq!(v.presented_tab(false), None);
+    assert_eq!(v.presented_tab(true), Some(ClientMsg::TabSeen(10)));
+    let rows = bratan_config::settings::all()
+        .iter()
+        .map(|_| RowState {
+            origin: Origin::Default,
+            warning: None,
+        })
+        .collect();
+    v.open_settings(SettingsView::new(Sources::default(), rows));
+    assert_eq!(v.presented_tab(true), None);
+    v.hide_settings();
+    assert_eq!(v.presented_tab(true), Some(ClientMsg::TabSeen(10)));
+    s.panes[0].unread = false;
+    v.on_snapshot(s, &ctx());
+    assert!(!v.tab_unread(10));
+    assert_eq!(v.presented_tab(true), None);
+}
+
+#[test]
+fn changing_tab_width_moves_the_close_targets_and_crowded_tabs_stay_selectable() {
+    use bratan_client::chrome::{close_rect, sizes_with_tab_width};
+    let mut v = view();
+    v.on_snapshot(snap(10), &ctx());
+    let mut g = geom();
+    for width in [80, 200, 350] {
+        g.chrome = sizes_with_tab_width(96, width);
+        g.bar_h = g.chrome.bar_h;
+        v.set_geometry(g);
+        for (id, r) in v.tab_layout().0 {
+            assert_eq!(r.w, i32::from(width));
+            let close = close_rect(r, &g.chrome);
+            assert_eq!(v.hit(close.x - 1, 16), Hit::Tab(id));
+            assert_eq!(v.hit(close.x, 16), Hit::TabClose(id));
+        }
+    }
+    let mut s = snap(10);
+    for id in 12..60 {
+        s.workspaces[0].tabs.push(id);
+        s.tabs.push(tab(id, leaf(id), id));
+        s.panes.push(meta(id, None, "cmd", None));
+    }
+    v.on_snapshot(s, &ctx());
+    for (id, r) in v.tab_layout().0 {
+        assert!(r.w > 0 && r.w < g.chrome.close);
+        assert_eq!(v.hit(r.x + r.w / 2, 16), Hit::Tab(id));
+    }
 }
 
 #[test]
 fn tabs_leave_room_for_caption_buttons() {
     // The reserve comes with the geometry the window is created with, not a later resize.
-    let mut v = WindowView::new(Geometry { caption_w: 138, ..geom() }, Duration::from_millis(500));
+    let mut v = WindowView::new(
+        Geometry {
+            caption_w: 138,
+            ..geom()
+        },
+        Duration::from_millis(500),
+    );
     v.set_workspace(1);
     v.on_snapshot(snap(10), &ctx());
     let (tabs, plus) = v.tab_layout();
     assert!(plus.x + plus.w <= 1000 - 138, "{plus:?}");
     assert!(tabs.iter().all(|(_, r)| r.x + r.w <= 1000 - 138));
-    assert_ne!(v.hit(1000 - 10, 5), Hit::NewTab, "the caption area is not a tab target");
+    assert_ne!(
+        v.hit(1000 - 10, 5),
+        Hit::NewTab,
+        "the caption area is not a tab target"
+    );
 }
 
 #[test]
 fn palette_and_window_actions_are_ui_requests() {
     let mut v = view();
     v.on_snapshot(snap(10), &ctx());
-    assert_eq!(v.action(Action::CommandPalette, &ctx()).ui, Some(Ui::Palette));
-    assert_eq!(v.action(Action::WorkspacePicker, &ctx()).ui, Some(Ui::Picker));
+    assert_eq!(
+        v.action(Action::CommandPalette, &ctx()).ui,
+        Some(Ui::Palette)
+    );
+    assert_eq!(
+        v.action(Action::WorkspacePicker, &ctx()).ui,
+        Some(Ui::Picker)
+    );
     assert_eq!(v.action(Action::NewWindow, &ctx()).ui, Some(Ui::NewWindow));
 }
 
 // ---- Task 9: sidebar and workspace switching ----
 
 use std::time::Instant;
-use wraith_config::WorkspaceDef;
+use bratan_config::WorkspaceDef;
 
 fn ws(id: WorkspaceId, name: &str, attached: bool) -> Workspace {
-    Workspace { id, name: name.into(), root_dir: None, color: 0x3366cc, tabs: vec![], active_tab: None, profile: "pwsh".into(), attached, last_used: id, quick: false }
+    Workspace {
+        id,
+        name: name.into(),
+        root_dir: None,
+        color: 0x3366cc,
+        tabs: vec![],
+        active_tab: None,
+        profile: "pwsh".into(),
+        attached,
+        last_used: id,
+        quick: false,
+    }
 }
 
 /// `snap(10)` plus workspaces 2 and 3 (both empty, detached).
@@ -384,14 +798,25 @@ fn with_sidebar() -> WindowView {
 fn toggle_sidebar_changes_regions() {
     let mut v = with_sidebar();
     v.on_snapshot(three_workspaces(), &ctx());
-    assert_eq!(v.regions().sidebar, Some(Rect { x: 0, y: 0, w: 192, h: 600 }));
+    assert_eq!(
+        v.regions().sidebar,
+        Some(Rect {
+            x: 0,
+            y: 0,
+            w: 192,
+            h: 600
+        })
+    );
     assert_eq!(v.regions().content.x, 192);
     let docked_cols = v.visible()[0].1.w;
     let out = v.action(Action::ToggleSidebar, &ctx());
     assert_eq!(v.regions().sidebar, None);
     assert_eq!(v.regions().content.x, 0);
     assert!(v.visible()[0].1.w > docked_cols);
-    assert!(!resizes(&out.msgs).is_empty(), "panes grow into the freed space");
+    assert!(
+        !resizes(&out.msgs).is_empty(),
+        "panes grow into the freed space"
+    );
     v.action(Action::ToggleSidebar, &ctx());
     assert!(v.regions().sidebar.is_some());
 }
@@ -404,19 +829,40 @@ fn hover_strip_reveals_after_grace_and_hides_after_300ms() {
     let t0 = Instant::now();
     assert!(v.floating_sidebar().is_none());
     v.pointer_moved(3, 100, t0);
-    assert_eq!(v.floating_sidebar(), Some(Rect { x: 0, y: 0, w: 192, h: 600 }));
-    assert_eq!(v.regions().content.x, 0, "revealing floats over the panes, it does not resize them");
+    assert_eq!(
+        v.floating_sidebar(),
+        Some(Rect {
+            x: 0,
+            y: 0,
+            w: 192,
+            h: 600
+        })
+    );
+    assert_eq!(
+        v.regions().content.x,
+        0,
+        "revealing floats over the panes, it does not resize them"
+    );
     v.pointer_moved(100, 100, t0 + Duration::from_millis(100));
-    assert!(v.floating_sidebar().is_some(), "inside the sidebar it stays");
+    assert!(
+        v.floating_sidebar().is_some(),
+        "inside the sidebar it stays"
+    );
     v.pointer_moved(600, 100, t0 + Duration::from_millis(200));
-    assert!(!v.tick(t0 + Duration::from_millis(300)), "300 ms grace not over yet");
+    assert!(
+        !v.tick(t0 + Duration::from_millis(300)),
+        "300 ms grace not over yet"
+    );
     assert!(v.floating_sidebar().is_some());
     assert!(v.next_deadline().is_some());
     assert!(v.tick(t0 + Duration::from_millis(520)));
     assert!(v.floating_sidebar().is_none());
     v.pointer_moved(3, 100, t0 + Duration::from_secs(1));
     v.pointer_left(t0 + Duration::from_secs(1));
-    assert!(v.tick(t0 + Duration::from_millis(1400)), "leaving the window starts the grace too");
+    assert!(
+        v.tick(t0 + Duration::from_millis(1400)),
+        "leaving the window starts the grace too"
+    );
     assert!(v.floating_sidebar().is_none());
 }
 
@@ -425,10 +871,16 @@ fn clicking_workspace_sends_attach_window() {
     let mut v = with_sidebar();
     v.on_snapshot(three_workspaces(), &ctx());
     let (rows, _) = v.workspace_rects();
-    assert_eq!(rows.iter().map(|(id, _)| *id).collect::<Vec<_>>(), vec![1, 2, 3]);
+    assert_eq!(
+        rows.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+        vec![1, 2, 3]
+    );
     let r2 = rows[1].1;
     assert_eq!(v.hit(r2.x + 5, r2.y + 5), Hit::Workspace(2));
-    assert_eq!(v.workspace_click(2), vec![ClientMsg::AttachWindow { workspace: Some(2) }]);
+    assert_eq!(
+        v.workspace_click(2),
+        vec![ClientMsg::AttachWindow { workspace: Some(2) }]
+    );
     assert!(v.workspace_click(1).is_empty(), "already showing it");
 }
 
@@ -436,7 +888,11 @@ fn clicking_workspace_sends_attach_window() {
 fn next_previous_workspace_wrap() {
     let mut v = view();
     v.on_snapshot(three_workspaces(), &ctx());
-    let attach = |id| vec![ClientMsg::AttachWindow { workspace: Some(id) }];
+    let attach = |id| {
+        vec![ClientMsg::AttachWindow {
+            workspace: Some(id),
+        }]
+    };
     assert_eq!(v.action(Action::NextWorkspace, &ctx()).msgs, attach(2));
     assert_eq!(v.action(Action::PreviousWorkspace, &ctx()).msgs, attach(3));
 }
@@ -447,9 +903,15 @@ fn workspace_taken_attaches_another_without_closing_window() {
     v.on_snapshot(three_workspaces(), &ctx());
     assert!(v.on_workspace_taken(9).is_empty(), "not our workspace");
     assert_eq!(v.workspace(), Some(1));
-    assert_eq!(v.on_workspace_taken(1), vec![ClientMsg::AttachWindow { workspace: None }]);
+    assert_eq!(
+        v.on_workspace_taken(1),
+        vec![ClientMsg::AttachWindow { workspace: None }]
+    );
     assert_eq!(v.workspace(), None);
-    assert!(v.visible().is_empty(), "nothing is drawn for a workspace we no longer hold");
+    assert!(
+        v.visible().is_empty(),
+        "nothing is drawn for a workspace we no longer hold"
+    );
 }
 
 #[test]
@@ -457,35 +919,94 @@ fn new_workspace_is_attached_when_it_appears() {
     let mut v = view();
     v.on_snapshot(three_workspaces(), &ctx());
     let out = v.action(Action::NewWorkspace, &ctx());
-    let [ClientMsg::Model(ModelCmd::NewWorkspace { name, root_dir, profile, layout, .. })] = out.msgs.as_slice() else { panic!("{out:?}") };
-    assert_eq!((name.as_deref(), root_dir.as_deref(), profile.as_str(), layout.as_str()), (None, None, "pwsh", "single"));
+    let [
+        ClientMsg::Model(ModelCmd::NewWorkspace {
+            name,
+            root_dir,
+            profile,
+            layout,
+            ..
+        }),
+    ] = out.msgs.as_slice()
+    else {
+        panic!("{out:?}")
+    };
+    assert_eq!(
+        (
+            name.as_deref(),
+            root_dir.as_deref(),
+            profile.as_str(),
+            layout.as_str()
+        ),
+        (None, None, "pwsh", "single")
+    );
     let mut s = three_workspaces();
     s.workspaces.push(ws(4, "Workspace 4", false));
     let msgs = v.on_snapshot(s.clone(), &ctx());
-    assert!(msgs.contains(&ClientMsg::AttachWindow { workspace: Some(4) }), "{msgs:?}");
+    assert!(
+        msgs.contains(&ClientMsg::AttachWindow { workspace: Some(4) }),
+        "{msgs:?}"
+    );
     s.workspaces.push(ws(5, "someone else's", false));
-    assert!(!v.on_snapshot(s, &ctx()).iter().any(|m| matches!(m, ClientMsg::AttachWindow { .. })), "only the workspace we asked for");
+    assert!(
+        !v.on_snapshot(s, &ctx())
+            .iter()
+            .any(|m| matches!(m, ClientMsg::AttachWindow { .. })),
+        "only the workspace we asked for"
+    );
 }
 
 #[test]
 fn configured_workspaces_missing_from_snapshot_are_created_once() {
     let mut c = ctx();
     c.config.workspaces = vec![
-        WorkspaceDef { name: "api".into(), dir: Some("C:/src".into()), layout: "cols".into() },
-        WorkspaceDef { name: "web".into(), dir: None, layout: "single".into() },
+        WorkspaceDef {
+            name: "api".into(),
+            dir: Some("C:/src".into()),
+            layout: "cols".into(),
+        },
+        WorkspaceDef {
+            name: "web".into(),
+            dir: None,
+            layout: "single".into(),
+        },
     ];
     let mut v = view();
     let msgs = v.on_snapshot(three_workspaces(), &c); // "web" exists already
     let made: Vec<_> = msgs
         .iter()
         .filter_map(|m| match m {
-            ClientMsg::Model(ModelCmd::NewWorkspace { name, root_dir, layout, spawn, .. }) => Some((name.clone(), root_dir.clone(), layout.clone(), spawn.cwd.clone())),
+            ClientMsg::Model(ModelCmd::NewWorkspace {
+                name,
+                root_dir,
+                layout,
+                spawn,
+                ..
+            }) => Some((
+                name.clone(),
+                root_dir.clone(),
+                layout.clone(),
+                spawn.cwd.clone(),
+            )),
             _ => None,
         })
         .collect();
-    assert_eq!(made, vec![(Some("api".to_string()), Some("C:/src".to_string()), "cols".to_string(), Some("C:/src".to_string()))]);
+    assert_eq!(
+        made,
+        vec![(
+            Some("api".to_string()),
+            Some("C:/src".to_string()),
+            "cols".to_string(),
+            Some("C:/src".to_string())
+        )]
+    );
     let again = v.on_snapshot(three_workspaces(), &c);
-    assert!(!again.iter().any(|m| matches!(m, ClientMsg::Model(ModelCmd::NewWorkspace { .. }))), "created once per window");
+    assert!(
+        !again
+            .iter()
+            .any(|m| matches!(m, ClientMsg::Model(ModelCmd::NewWorkspace { .. }))),
+        "created once per window"
+    );
 }
 
 #[test]
@@ -495,7 +1016,10 @@ fn close_workspace_asks_when_shells_run() {
     let out = v.action(Action::CloseWorkspace, &ctx());
     assert!(out.msgs.is_empty());
     assert_eq!(out.confirm_close_workspace, Some(1));
-    assert_eq!(v.close_workspace(1), vec![ClientMsg::Model(ModelCmd::CloseWorkspace(1))]);
+    assert_eq!(
+        v.close_workspace(1),
+        vec![ClientMsg::Model(ModelCmd::CloseWorkspace(1))]
+    );
 }
 
 #[test]
@@ -511,7 +1035,7 @@ fn sidebar_rows_list_workspaces() {
 
 // ---- Move tab by drag (into the sidebar) ----
 
-use wraith_client::view::TabDrop;
+use bratan_client::view::TabDrop;
 
 fn mv(tab: TabId, to: WorkspaceId, index: Option<usize>) -> Vec<ClientMsg> {
     vec![ClientMsg::Model(ModelCmd::MoveTab { tab, to, index })]
@@ -522,11 +1046,22 @@ fn mid(r: Rect) -> (i32, i32) {
 }
 
 fn row(v: &WindowView, id: WorkspaceId) -> (i32, i32) {
-    mid(v.workspace_rects().0.into_iter().find(|(w, _)| *w == id).unwrap().1)
+    mid(v
+        .workspace_rects()
+        .0
+        .into_iter()
+        .find(|(w, _)| *w == id)
+        .unwrap()
+        .1)
 }
 
 fn tab_row(v: &WindowView, id: TabId) -> (i32, i32) {
-    mid(v.sidebar_tab_rects().into_iter().find(|(t, _)| *t == id).unwrap().1)
+    mid(v
+        .sidebar_tab_rects()
+        .into_iter()
+        .find(|(t, _)| *t == id)
+        .unwrap()
+        .1)
 }
 
 /// `three_workspaces` with tab 12 = [4] in workspace 2.
@@ -534,7 +1069,10 @@ fn with_tab_in_web() -> ModelSnapshot {
     let mut s = three_workspaces();
     s.workspaces[1].tabs = vec![12];
     s.workspaces[1].active_tab = Some(12);
-    s.tabs.push(Tab { workspace: 2, ..tab(12, leaf(4), 4) });
+    s.tabs.push(Tab {
+        workspace: 2,
+        ..tab(12, leaf(4), 4)
+    });
     s.panes.push(meta(4, None, "pwsh", None));
     s
 }
@@ -546,11 +1084,23 @@ fn dragging_a_tab_onto_a_workspace_row_moves_it_there() {
     let (tabs, _) = v.tab_layout();
     let bar_y = tabs[0].1.y + 3;
     v.start_tab_drag(10);
-    assert_eq!(v.drag_tab(tabs[1].1.x + tabs[1].1.w / 2, bar_y), mv(10, 1, Some(1)), "over the bar it reorders");
+    assert_eq!(
+        v.drag_tab(tabs[1].1.x + tabs[1].1.w / 2, bar_y),
+        mv(10, 1, Some(1)),
+        "over the bar it reorders"
+    );
     let (x, y) = row(&v, 2);
-    assert_eq!(v.drag_tab(x, y), mv(10, 1, Some(0)), "over the sidebar the reorder is undone");
+    assert_eq!(
+        v.drag_tab(x, y),
+        mv(10, 1, Some(0)),
+        "over the sidebar the reorder is undone"
+    );
     assert_eq!(v.tab_drop(), Some((TabDrop::Workspace(2), true)));
-    assert_eq!(v.drop_tab(), mv(10, 2, None), "a workspace row takes it at the end");
+    assert_eq!(
+        v.drop_tab(),
+        mv(10, 2, None),
+        "a workspace row takes it at the end"
+    );
     assert!(!v.dragging_tab());
 }
 
@@ -570,7 +1120,10 @@ fn a_sidebar_tab_of_this_workspace_can_be_dragged_and_reordered() {
     let mut v = with_sidebar();
     v.on_snapshot(with_tab_in_web(), &ctx());
     v.start_sidebar_tab_drag(12);
-    assert!(!v.dragging_tab(), "another workspace's tab is not this window's to move");
+    assert!(
+        !v.dragging_tab(),
+        "another workspace's tab is not this window's to move"
+    );
     v.start_sidebar_tab_drag(11);
     let (x, y) = tab_row(&v, 10);
     v.drag_tab(x, y);
@@ -585,7 +1138,11 @@ fn refused_rows_take_no_drop() {
     s.workspaces[2].quick = true;
     v.on_snapshot(s, &ctx());
     v.start_tab_drag(10);
-    for (target, (x, y)) in [(TabDrop::Workspace(2), row(&v, 2)), (TabDrop::Before(12), tab_row(&v, 12)), (TabDrop::Workspace(3), row(&v, 3))] {
+    for (target, (x, y)) in [
+        (TabDrop::Workspace(2), row(&v, 2)),
+        (TabDrop::Before(12), tab_row(&v, 12)),
+        (TabDrop::Workspace(3), row(&v, 3)),
+    ] {
         v.drag_tab(x, y);
         assert_eq!(v.tab_drop(), Some((target, false)));
     }
@@ -602,7 +1159,11 @@ fn refused_rows_take_no_drop() {
     assert_eq!(v.tab_drop(), Some((TabDrop::Workspace(1), false)));
     let (x, y) = row(&v, 2);
     v.drag_tab(x, y);
-    assert_eq!(v.tab_drop(), Some((TabDrop::Workspace(2), true)), "its last tab may still go elsewhere");
+    assert_eq!(
+        v.tab_drop(),
+        Some((TabDrop::Workspace(2), true)),
+        "its last tab may still go elsewhere"
+    );
 }
 
 #[test]
@@ -630,14 +1191,30 @@ fn releasing_off_any_target_moves_nothing() {
 
 // ---- Task 10: command palette and workspace picker in the view ----
 
-use wraith_client::palette::Mode;
+use bratan_client::palette::Mode;
 
 fn key_text(code: KeyCode, text: &str) -> KeyEvent {
-    KeyEvent { code, mods: Mods(0), text: Some(text.into()), action: KeyAction::Press, composing: false, unshifted: None }
+    KeyEvent {
+        code,
+        mods: Mods(0),
+        text: Some(text.into()),
+        action: KeyAction::Press,
+        composing: false,
+        unshifted: None,
+        win32: None,
+    }
 }
 
 fn key(code: KeyCode) -> KeyEvent {
-    KeyEvent { code, mods: Mods(0), text: None, action: KeyAction::Press, composing: false, unshifted: None }
+    KeyEvent {
+        code,
+        mods: Mods(0),
+        text: None,
+        action: KeyAction::Press,
+        composing: false,
+        unshifted: None,
+        win32: None,
+    }
 }
 
 fn type_all(v: &mut WindowView, s: &str) {
@@ -651,12 +1228,21 @@ fn type_all(v: &mut WindowView, s: &str) {
 fn palette_opens_filters_and_runs_an_action() {
     let mut v = view();
     v.on_snapshot(snap(10), &ctx());
-    assert!(v.palette().is_none() && v.palette_key(&key(KeyCode::Enter), &ctx()).is_none(), "closed: keys are not consumed");
+    assert!(
+        v.palette().is_none() && v.palette_key(&key(KeyCode::Enter), &ctx()).is_none(),
+        "closed: keys are not consumed"
+    );
     v.open_palette(Mode::Palette, &ctx());
     type_all(&mut v, "new tab");
     let out = v.palette_key(&key(KeyCode::Enter), &ctx()).unwrap();
     assert!(v.palette().is_none(), "accepting closes it");
-    assert_eq!(out, wraith_client::view::Out { app: Some(Action::NewTab), ..Default::default() });
+    assert_eq!(
+        out,
+        bratan_client::view::Out {
+            app: Some(Action::NewTab),
+            ..Default::default()
+        }
+    );
 }
 
 #[test]
@@ -669,15 +1255,31 @@ fn rename_starts_from_the_current_name_and_sends_the_new_one() {
     type_all(&mut v, " api ");
     let out = v.palette_key(&key(KeyCode::Enter), &ctx()).unwrap();
     assert!(v.palette().is_none());
-    assert_eq!(out.msgs, vec![ClientMsg::Model(ModelCmd::RenameWorkspace(1, "api".into()))], "trimmed");
+    assert_eq!(
+        out.msgs,
+        vec![ClientMsg::Model(ModelCmd::RenameWorkspace(1, "api".into()))],
+        "trimmed"
+    );
     for typed in ["", "   "] {
         v.open_rename(1);
         v.palette_key(&key(KeyCode::Backspace), &ctx());
         type_all(&mut v, typed);
-        assert!(v.palette_key(&key(KeyCode::Enter), &ctx()).unwrap().msgs.is_empty(), "blank {typed:?} keeps the name");
+        assert!(
+            v.palette_key(&key(KeyCode::Enter), &ctx())
+                .unwrap()
+                .msgs
+                .is_empty(),
+            "blank {typed:?} keeps the name"
+        );
     }
     v.open_rename(1);
-    assert!(v.palette_key(&key(KeyCode::Enter), &ctx()).unwrap().msgs.is_empty(), "unchanged sends nothing");
+    assert!(
+        v.palette_key(&key(KeyCode::Enter), &ctx())
+            .unwrap()
+            .msgs
+            .is_empty(),
+        "unchanged sends nothing"
+    );
 }
 
 #[test]
@@ -687,16 +1289,30 @@ fn a_double_click_on_one_workspace_row_is_a_double_click() {
     let t = Instant::now();
     assert!(!v.workspace_double_click(2, t));
     assert!(v.workspace_double_click(2, t + Duration::from_millis(100)));
-    assert!(!v.workspace_double_click(2, t + Duration::from_millis(200)), "a third press starts over");
-    assert!(!v.workspace_double_click(3, t + Duration::from_millis(250)), "another row");
-    assert!(!v.workspace_double_click(3, t + Duration::from_secs(2)), "too slow");
+    assert!(
+        !v.workspace_double_click(2, t + Duration::from_millis(200)),
+        "a third press starts over"
+    );
+    assert!(
+        !v.workspace_double_click(3, t + Duration::from_millis(250)),
+        "another row"
+    );
+    assert!(
+        !v.workspace_double_click(3, t + Duration::from_secs(2)),
+        "too slow"
+    );
 }
 
 #[test]
 fn palette_hands_every_action_to_the_app() {
     // The app runs the ones that need its fonts, clipboard and config, and passes the rest to the view,
     // so no list of app-level actions has to be kept in step here.
-    for (query, action) in [("reset font", Action::ResetFontSize), ("copy", Action::Copy), ("reload config", Action::ReloadConfig), ("equalize", Action::EqualizeSplits)] {
+    for (query, action) in [
+        ("reset font", Action::ResetFontSize),
+        ("copy", Action::Copy),
+        ("reload config", Action::ReloadConfig),
+        ("equalize", Action::EqualizeSplits),
+    ] {
         let mut v = view();
         v.on_snapshot(snap(10), &ctx());
         v.open_palette(Mode::Palette, &ctx());
@@ -714,8 +1330,15 @@ fn escape_closes_and_returns_focus() {
     type_all(&mut v, "sp");
     let out = v.palette_key(&key(KeyCode::Escape), &ctx()).unwrap();
     assert!(out.msgs.is_empty() && v.palette().is_none());
-    assert!(v.palette_key(&key_text(KeyCode::KeyA, "a"), &ctx()).is_none(), "keys reach the pane again");
-    assert_eq!(v.input(PaneCmd::Text("a".into())), Some(cmd(2, PaneCmd::Text("a".into()))));
+    assert!(
+        v.palette_key(&key_text(KeyCode::KeyA, "a"), &ctx())
+            .is_none(),
+        "keys reach the pane again"
+    );
+    assert_eq!(
+        v.input(PaneCmd::Text("a".into())),
+        Some(cmd(2, PaneCmd::Text("a".into())))
+    );
 }
 
 #[test]
@@ -731,9 +1354,16 @@ fn palette_arrows_and_backspace() {
     type_all(&mut v, "xy");
     v.palette_key(&key(KeyCode::Backspace), &ctx());
     assert_eq!(v.palette().unwrap().query, "x");
-    let ctrl_a = KeyEvent { mods: Mods(Mods::CTRL), ..key_text(KeyCode::KeyA, "a") };
+    let ctrl_a = KeyEvent {
+        mods: Mods(Mods::CTRL),
+        ..key_text(KeyCode::KeyA, "a")
+    };
     v.palette_key(&ctrl_a, &ctx());
-    assert_eq!(v.palette().unwrap().query, "x", "chords are not typed into the query");
+    assert_eq!(
+        v.palette().unwrap().query,
+        "x",
+        "chords are not typed into the query"
+    );
 }
 
 #[test]
@@ -743,7 +1373,10 @@ fn picker_attaches_a_workspace_or_creates_one_for_a_directory() {
     v.open_palette(Mode::Picker, &ctx());
     type_all(&mut v, "web");
     let out = v.palette_key(&key(KeyCode::Enter), &ctx()).unwrap();
-    assert_eq!(out.msgs, vec![ClientMsg::AttachWindow { workspace: Some(2) }]);
+    assert_eq!(
+        out.msgs,
+        vec![ClientMsg::AttachWindow { workspace: Some(2) }]
+    );
 
     let mut s = three_workspaces();
     s.panes[0].cwd = Some(r"C:\src\newproj".into());
@@ -751,8 +1384,25 @@ fn picker_attaches_a_workspace_or_creates_one_for_a_directory() {
     v.open_palette(Mode::Picker, &ctx());
     type_all(&mut v, "newproj");
     let out = v.palette_key(&key(KeyCode::Enter), &ctx()).unwrap();
-    let [ClientMsg::Model(ModelCmd::NewWorkspace { name, root_dir, spawn, .. })] = out.msgs.as_slice() else { panic!("{out:?}") };
-    assert_eq!((name.as_deref(), root_dir.as_deref(), spawn.cwd.as_deref()), (Some("newproj"), Some(r"C:\src\newproj"), Some(r"C:\src\newproj")));
+    let [
+        ClientMsg::Model(ModelCmd::NewWorkspace {
+            name,
+            root_dir,
+            spawn,
+            ..
+        }),
+    ] = out.msgs.as_slice()
+    else {
+        panic!("{out:?}")
+    };
+    assert_eq!(
+        (name.as_deref(), root_dir.as_deref(), spawn.cwd.as_deref()),
+        (
+            Some("newproj"),
+            Some(r"C:\src\newproj"),
+            Some(r"C:\src\newproj")
+        )
+    );
 }
 
 #[test]
@@ -762,23 +1412,53 @@ fn move_tab_mode_moves_the_active_tab() {
     let out = v.action(Action::MoveTabToWorkspace, &ctx());
     assert_eq!(out.ui, Some(Ui::MoveTab));
     v.open_palette(Mode::MoveTab, &ctx());
-    assert_eq!(v.palette().unwrap().visible().len(), 2, "every workspace but this one");
+    assert_eq!(
+        v.palette().unwrap().visible().len(),
+        2,
+        "every workspace but this one"
+    );
     type_all(&mut v, "infra");
     let out = v.palette_key(&key(KeyCode::Enter), &ctx()).unwrap();
-    assert_eq!(out.msgs, vec![ClientMsg::Model(ModelCmd::MoveTab { tab: 10, to: 3, index: None })]);
+    assert_eq!(
+        out.msgs,
+        vec![ClientMsg::Model(ModelCmd::MoveTab {
+            tab: 10,
+            to: 3,
+            index: None
+        })]
+    );
 }
 
 // ---- M4 Task 5: agents in the window ----
 
 fn agent(state: AgentState, attention: bool, since: u64) -> Option<AgentInfo> {
-    Some(AgentInfo { harness: "claude".into(), name: "Claude Code".into(), icon: '*', state, attention, message: format!("m{since}"), since })
+    Some(AgentInfo {
+        harness: "claude".into(),
+        name: "Claude Code".into(),
+        icon: '*',
+        state,
+        attention,
+        message: format!("m{since}"),
+        since,
+    })
 }
 
 /// Workspace 1 (tabs 10 = [1|2], 11 = [3]) plus workspace 2 with tab 20 = [4], panes carrying agents.
 fn agents_snap(a: [Option<AgentInfo>; 4]) -> ModelSnapshot {
     let mut s = snap(10);
-    s.workspaces.push(Workspace { tabs: vec![20], active_tab: Some(20), ..ws(2, "web", false) });
-    s.tabs.push(Tab { id: 20, workspace: 2, title_override: None, root: leaf(4), focused: 4, zoomed: None });
+    s.workspaces.push(Workspace {
+        tabs: vec![20],
+        active_tab: Some(20),
+        ..ws(2, "web", false)
+    });
+    s.tabs.push(Tab {
+        id: 20,
+        workspace: 2,
+        title_override: None,
+        root: leaf(4),
+        focused: 4,
+        zoomed: None,
+    });
     s.panes.push(meta(4, None, "pwsh", None));
     for (p, info) in s.panes.iter_mut().zip(a) {
         p.agent = info;
@@ -790,11 +1470,20 @@ fn agents_snap(a: [Option<AgentInfo>; 4]) -> ModelSnapshot {
 fn agent_rows_sorted_waiting_oldest_first_then_working_then_idle() {
     let mut v = with_sidebar();
     v.on_snapshot(
-        agents_snap([agent(AgentState::Idle, false, 1), agent(AgentState::Working, false, 2), agent(AgentState::Asking, true, 9), agent(AgentState::Done, true, 5)]),
+        agents_snap([
+            agent(AgentState::Idle, false, 1),
+            agent(AgentState::Working, false, 2),
+            agent(AgentState::Asking, true, 9),
+            agent(AgentState::Done, true, 5),
+        ]),
         &ctx(),
     );
     let order: Vec<PaneId> = v.agent_rows().iter().map(|r| r.pane).collect();
-    assert_eq!(order, vec![4, 3, 2, 1], "waiting (oldest first), working, idle");
+    assert_eq!(
+        order,
+        vec![4, 3, 2, 1],
+        "waiting (oldest first), working, idle"
+    );
     let row = v.agent_rows().into_iter().find(|r| r.pane == 4).unwrap();
     assert_eq!((row.workspace, row.tab), (2, 20));
 }
@@ -802,15 +1491,30 @@ fn agent_rows_sorted_waiting_oldest_first_then_working_then_idle() {
 #[test]
 fn workspace_attention_rolls_up() {
     let mut v = with_sidebar();
-    v.on_snapshot(agents_snap([None, None, agent(AgentState::Working, false, 1), agent(AgentState::Asking, true, 2)]), &ctx());
+    v.on_snapshot(
+        agents_snap([
+            None,
+            None,
+            agent(AgentState::Working, false, 1),
+            agent(AgentState::Asking, true, 2),
+        ]),
+        &ctx(),
+    );
     let dots: Vec<bool> = v.sidebar_rows().iter().map(|r| r.attention).collect();
-    assert_eq!(dots, vec![false, true], "only workspace 2 has an agent needing the user");
+    assert_eq!(
+        dots,
+        vec![false, true],
+        "only workspace 2 has an agent needing the user"
+    );
 }
 
 #[test]
 fn agent_row_click_focuses_pane_across_workspace() {
     let mut v = with_sidebar();
-    v.on_snapshot(agents_snap([None, None, None, agent(AgentState::Asking, true, 1)]), &ctx());
+    v.on_snapshot(
+        agents_snap([None, None, None, agent(AgentState::Asking, true, 1)]),
+        &ctx(),
+    );
     assert_eq!(
         v.focus_pane(4),
         vec![
@@ -819,15 +1523,28 @@ fn agent_row_click_focuses_pane_across_workspace() {
             ClientMsg::Model(ModelCmd::FocusPane(4)),
         ]
     );
-    assert_eq!(v.focus_pane(1), vec![ClientMsg::Model(ModelCmd::FocusPane(1))], "same workspace, active tab: just focus");
-    assert_eq!(v.focus_pane(3), vec![ClientMsg::Model(ModelCmd::SelectTab(11)), ClientMsg::Model(ModelCmd::FocusPane(3))]);
+    assert_eq!(
+        v.focus_pane(1),
+        vec![ClientMsg::Model(ModelCmd::FocusPane(1))],
+        "same workspace, active tab: just focus"
+    );
+    assert_eq!(
+        v.focus_pane(3),
+        vec![
+            ClientMsg::Model(ModelCmd::SelectTab(11)),
+            ClientMsg::Model(ModelCmd::FocusPane(3))
+        ]
+    );
     assert!(v.focus_pane(999).is_empty());
 }
 
 #[test]
 fn agent_rows_are_clickable_in_the_sidebar() {
     let mut v = with_sidebar();
-    v.on_snapshot(agents_snap([None, None, None, agent(AgentState::Asking, true, 1)]), &ctx());
+    v.on_snapshot(
+        agents_snap([None, None, None, agent(AgentState::Asking, true, 1)]),
+        &ctx(),
+    );
     let rects = v.agent_rects();
     assert_eq!(rects.len(), 1);
     let (pane, r) = rects[0];
@@ -839,7 +1556,15 @@ fn agent_rows_are_clickable_in_the_sidebar() {
 #[test]
 fn tab_badge_picks_the_most_urgent_agent() {
     let mut v = view();
-    v.on_snapshot(agents_snap([agent(AgentState::Working, false, 1), agent(AgentState::Asking, true, 2), None, None]), &ctx());
+    v.on_snapshot(
+        agents_snap([
+            agent(AgentState::Working, false, 1),
+            agent(AgentState::Asking, true, 2),
+            None,
+            None,
+        ]),
+        &ctx(),
+    );
     assert_eq!(v.tab_agent(10).map(|a| a.state), Some(AgentState::Asking));
     assert_eq!(v.tab_agent(11), None);
 }
@@ -853,9 +1578,19 @@ fn sidebar_lists_each_workspace_tabs_under_it() {
     let (ws, new_ws) = v.workspace_rects();
     let tabs = v.sidebar_tab_rects();
     let y = |id: TabId| tabs.iter().find(|(t, _)| *t == id).unwrap().1.y;
-    assert_eq!(tabs.iter().map(|(t, _)| *t).collect::<Vec<_>>(), vec![10, 11, 20], "workspace order, then tab order");
-    assert!(ws[0].1.y < y(10) && y(10) < y(11) && y(11) < ws[1].1.y, "workspace 1's tabs sit under it");
-    assert!(ws[1].1.y < y(20) && y(20) < new_ws.y, "workspace 2's tab under workspace 2");
+    assert_eq!(
+        tabs.iter().map(|(t, _)| *t).collect::<Vec<_>>(),
+        vec![10, 11, 20],
+        "workspace order, then tab order"
+    );
+    assert!(
+        ws[0].1.y < y(10) && y(10) < y(11) && y(11) < ws[1].1.y,
+        "workspace 1's tabs sit under it"
+    );
+    assert!(
+        ws[1].1.y < y(20) && y(20) < new_ws.y,
+        "workspace 2's tab under workspace 2"
+    );
     assert!(tabs.iter().all(|(_, r)| r.x > ws[0].1.x), "indented");
     assert!(v.agent_rects().is_empty());
 }
@@ -864,19 +1599,45 @@ fn sidebar_lists_each_workspace_tabs_under_it() {
 fn clicking_a_sidebar_tab_shows_it() {
     let mut v = with_sidebar();
     v.on_snapshot(agents_snap([None, None, None, None]), &ctx());
-    let r = v.sidebar_tab_rects().into_iter().find(|(t, _)| *t == 20).unwrap().1;
+    let r = v
+        .sidebar_tab_rects()
+        .into_iter()
+        .find(|(t, _)| *t == 20)
+        .unwrap()
+        .1;
     assert_eq!(v.hit(r.x + 4, r.y + 2), Hit::SidebarTab(20));
-    assert_eq!(v.tab_click(20), vec![ClientMsg::AttachWindow { workspace: Some(2) }, ClientMsg::Model(ModelCmd::SelectTab(20))]);
-    assert_eq!(v.tab_click(11), vec![ClientMsg::Model(ModelCmd::SelectTab(11))]);
+    assert_eq!(
+        v.tab_click(20),
+        vec![
+            ClientMsg::AttachWindow { workspace: Some(2) },
+            ClientMsg::Model(ModelCmd::SelectTab(20))
+        ]
+    );
+    assert_eq!(
+        v.tab_click(11),
+        vec![ClientMsg::Model(ModelCmd::SelectTab(11))]
+    );
     assert!(v.tab_click(10).is_empty(), "already showing");
 }
 
 // ---- M5: scrollback search ----
 
-use wraith_proto::pane::SearchCmd;
+use bratan_proto::pane::SearchCmd;
 
 fn search_cmd(msgs: &[ClientMsg]) -> Vec<(PaneId, SearchCmd)> {
-    msgs.iter().filter_map(|m| if let ClientMsg::Cmd { pane, cmd: PaneCmd::Search(c) } = m { Some((*pane, c.clone())) } else { None }).collect()
+    msgs.iter()
+        .filter_map(|m| {
+            if let ClientMsg::Cmd {
+                pane,
+                cmd: PaneCmd::Search(c),
+            } = m
+            {
+                Some((*pane, c.clone()))
+            } else {
+                None
+            }
+        })
+        .collect()
 }
 
 #[test]
@@ -885,31 +1646,84 @@ fn find_keys_drive_search_cmds() {
     v.on_snapshot(snap(10), &ctx());
     assert!(v.find().is_none());
     v.action(Action::Find, &ctx());
-    assert_eq!(v.find().map(|f| (f.pane, f.query.as_str())), Some((2, "")), "find opens on the focused pane");
+    assert_eq!(
+        v.find().map(|f| (f.pane, f.query.as_str())),
+        Some((2, "")),
+        "find opens on the focused pane"
+    );
     let t = |v: &mut WindowView, s: &str| v.find_key(&key_text(KeyCode::KeyA, s)).unwrap().msgs;
-    assert_eq!(search_cmd(&t(&mut v, "a")), vec![(2, SearchCmd::Set("a".into()))], "search as you type");
-    assert_eq!(search_cmd(&t(&mut v, "b")), vec![(2, SearchCmd::Set("ab".into()))]);
-    let k = |code| KeyEvent { code, mods: Mods(0), text: None, action: KeyAction::Press, composing: false, unshifted: None };
-    assert_eq!(search_cmd(&v.find_key(&k(KeyCode::Backspace)).unwrap().msgs), vec![(2, SearchCmd::Set("a".into()))]);
-    assert_eq!(search_cmd(&v.find_key(&k(KeyCode::Enter)).unwrap().msgs), vec![(2, SearchCmd::Next)], "Enter: older");
-    let shift_enter = KeyEvent { mods: Mods(Mods::SHIFT), ..k(KeyCode::Enter) };
-    assert_eq!(search_cmd(&v.find_key(&shift_enter).unwrap().msgs), vec![(2, SearchCmd::Prev)], "Shift+Enter: newer");
+    assert_eq!(
+        search_cmd(&t(&mut v, "a")),
+        vec![(2, SearchCmd::Set("a".into()))],
+        "search as you type"
+    );
+    assert_eq!(
+        search_cmd(&t(&mut v, "b")),
+        vec![(2, SearchCmd::Set("ab".into()))]
+    );
+    let k = |code| KeyEvent {
+        code,
+        mods: Mods(0),
+        text: None,
+        action: KeyAction::Press,
+        composing: false,
+        unshifted: None,
+        win32: None,
+    };
+    assert_eq!(
+        search_cmd(&v.find_key(&k(KeyCode::Backspace)).unwrap().msgs),
+        vec![(2, SearchCmd::Set("a".into()))]
+    );
+    assert_eq!(
+        search_cmd(&v.find_key(&k(KeyCode::Enter)).unwrap().msgs),
+        vec![(2, SearchCmd::Next)],
+        "Enter: older"
+    );
+    let shift_enter = KeyEvent {
+        mods: Mods(Mods::SHIFT),
+        ..k(KeyCode::Enter)
+    };
+    assert_eq!(
+        search_cmd(&v.find_key(&shift_enter).unwrap().msgs),
+        vec![(2, SearchCmd::Prev)],
+        "Shift+Enter: newer"
+    );
 }
 
 #[test]
 fn esc_closes_find_and_clears() {
     let mut v = view();
     v.on_snapshot(snap(10), &ctx());
-    assert!(v.find_key(&key_text(KeyCode::KeyA, "a")).is_none(), "closed: keys go to the pane");
+    assert!(
+        v.find_key(&key_text(KeyCode::KeyA, "a")).is_none(),
+        "closed: keys go to the pane"
+    );
     v.action(Action::Find, &ctx());
-    let esc = KeyEvent { code: KeyCode::Escape, mods: Mods(0), text: None, action: KeyAction::Press, composing: false, unshifted: None };
-    assert_eq!(search_cmd(&v.find_key(&esc).unwrap().msgs), vec![(2, SearchCmd::Close)]);
+    let esc = KeyEvent {
+        code: KeyCode::Escape,
+        mods: Mods(0),
+        text: None,
+        action: KeyAction::Press,
+        composing: false,
+        unshifted: None,
+        win32: None,
+    };
+    assert_eq!(
+        search_cmd(&v.find_key(&esc).unwrap().msgs),
+        vec![(2, SearchCmd::Close)]
+    );
     assert!(v.find().is_none());
 }
 
 #[test]
 fn find_has_a_default_keybinding() {
-    assert!(Config::default().keybinds.iter().any(|k| k.action == Action::Find), "ctrl+shift+f");
+    assert!(
+        Config::default()
+            .keybinds
+            .iter()
+            .any(|k| k.action == Action::Find),
+        "ctrl+shift+f"
+    );
 }
 
 #[test]
@@ -918,7 +1732,10 @@ fn hover_reports_only_target_changes() {
     v.on_snapshot(snap(10), &ctx());
     v.hover_at(100, 300);
     assert_eq!(v.hovered(), Some(&Hit::Pane(1)));
-    assert!(!v.hover_at(120, 310), "moving within the same pane changes nothing to draw");
+    assert!(
+        !v.hover_at(120, 310),
+        "moving within the same pane changes nothing to draw"
+    );
     assert!(v.hover_at(50, 10), "onto a tab");
     assert_eq!(v.hovered(), Some(&Hit::Tab(10)));
     assert!(!v.hover_at(60, 12));
@@ -966,8 +1783,16 @@ fn palette_hit_takes_precedence_over_panes() {
     v.open_palette(Mode::Palette, &ctx());
     let l = v.palette_layout().unwrap();
     let (i, r) = l.rows[1];
-    assert_eq!(v.hit(r.x + 20, r.y + 2), Hit::PaletteRow(i), "over pane 1, but the palette is on top");
-    assert_eq!(v.hit(l.panel.x + 5, l.panel.y + 2), Hit::Palette, "the query line");
+    assert_eq!(
+        v.hit(r.x + 20, r.y + 2),
+        Hit::PaletteRow(i),
+        "over pane 1, but the palette is on top"
+    );
+    assert_eq!(
+        v.hit(l.panel.x + 5, l.panel.y + 2),
+        Hit::Palette,
+        "the query line"
+    );
     assert!(matches!(v.hit(5, 300), Hit::Pane(_)), "outside the panel");
 }
 
@@ -993,18 +1818,33 @@ fn click_on_palette_row_runs_it() {
     assert_eq!(hit, Hit::PaletteRow(i));
     let out = v.palette_click(&hit, &ctx()).unwrap();
     assert!(v.palette().is_none(), "running a row closes the palette");
-    assert_eq!(out.app, Some(Action::NewTab), "the clicked row, not the selected one: {out:?}");
+    assert_eq!(
+        out.app,
+        Some(Action::NewTab),
+        "the clicked row, not the selected one: {out:?}"
+    );
 }
 
 #[test]
 fn click_outside_palette_closes_it() {
     let mut v = view();
     v.on_snapshot(snap(10), &ctx());
-    assert!(v.palette_click(&Hit::Pane(1), &ctx()).is_none(), "closed: the click is not consumed");
+    assert!(
+        v.palette_click(&Hit::Pane(1), &ctx()).is_none(),
+        "closed: the click is not consumed"
+    );
     v.open_palette(Mode::Palette, &ctx());
-    assert_eq!(v.palette_click(&Hit::Palette, &ctx()), Some(Default::default()), "inside the panel: stays open");
+    assert_eq!(
+        v.palette_click(&Hit::Palette, &ctx()),
+        Some(Default::default()),
+        "inside the panel: stays open"
+    );
     assert!(v.palette().is_some());
-    assert_eq!(v.palette_click(&Hit::Pane(1), &ctx()), Some(Default::default()), "consumed: the pane gets no click");
+    assert_eq!(
+        v.palette_click(&Hit::Pane(1), &ctx()),
+        Some(Default::default()),
+        "consumed: the pane gets no click"
+    );
     assert!(v.palette().is_none());
 }
 
@@ -1013,15 +1853,136 @@ fn tooltip_due_after_rest_and_resets_on_move() {
     use std::time::Instant;
     let mut v = view();
     v.on_snapshot(snap(10), &ctx());
-    v.hover_at(390, 10); // the new-tab button, after tabs 10 and 11
+    let x = v.tab_layout().1.x + 2;
+    let start = Instant::now();
+    v.hover_at(x, 10);
     assert_eq!(v.hovered(), Some(&Hit::NewTab));
-    assert!(!v.tooltip_due(Instant::now()), "not at once");
-    assert!(v.tooltip_due(Instant::now() + Duration::from_millis(600)), "after resting 500 ms");
-    assert!(v.next_deadline().is_some(), "the loop wakes to show it");
-    assert!(v.tick(Instant::now() + Duration::from_millis(600)), "showing it needs one redraw");
-    assert!(!v.tick(Instant::now() + Duration::from_millis(700)), "only one");
+    let delay = Duration::from_millis(800);
+    let due = v.next_deadline().unwrap();
+    assert!((start + delay..=Instant::now() + delay).contains(&due));
+    assert!(!v.tooltip_due(due - Duration::from_millis(1)));
+    assert!(v.tooltip_due(due));
+    assert!(v.tick(due), "showing it needs one redraw");
+    assert!(!v.tick(due), "only one");
+    assert_eq!(v.next_deadline(), None);
+    assert!(!v.hover_at(x, 10), "duplicate mouse move");
+    assert!(
+        v.hover_at(x + 1, 10),
+        "motion on the same button hides the tip"
+    );
+    assert!(v.next_deadline().is_some());
     v.hover_at(50, 10);
-    assert!(!v.tooltip_due(Instant::now() + Duration::from_millis(100)), "a new target starts the wait again");
+    assert_eq!(v.next_deadline(), None, "no timer on a plain tab");
+}
+
+#[test]
+fn tooltip_switch_applies_to_buttons_and_caption_on_reload() {
+    use bratan_client::titlebar::Caption;
+    let mut v = view();
+    v.on_snapshot(snap(10), &ctx());
+    let parse = |src| bratan_config::parse_str(src, "config".as_ref(), "themes".as_ref()).0;
+    let enabled = parse("").tooltips;
+    let disabled = parse("tooltips = false").tooltips;
+    assert!(enabled && !disabled);
+    v.hover_at(v.tab_layout().1.x + 2, 10);
+    let due = v.next_deadline().unwrap();
+    v.set_tooltips(enabled);
+    assert_eq!(v.next_deadline(), Some(due), "unrelated reload");
+    v.set_tooltips(disabled);
+    assert!(!v.tick(due));
+    assert_eq!(v.next_deadline(), None);
+    v.pointer_left(due);
+    v.set_caption_hover(Some(Caption::Close));
+    assert_eq!(v.next_deadline(), None);
+    v.set_tooltips(parse("tooltips = true").tooltips);
+    let caption_due = v.next_deadline().unwrap();
+    assert!(v.tick(caption_due));
+    v.set_tooltips(disabled);
+    assert!(!v.tooltip_due(caption_due), "hides a visible tooltip");
+    v.set_tooltips(enabled);
+    v.set_caption_hover(None);
+    assert_eq!(v.next_deadline(), None);
+}
+
+#[test]
+fn settings_tooltip_stops_on_scroll_leave_and_disable() {
+    use bratan_client::settings::{RowState, SettingsView, Sources};
+    use bratan_config::edit::Origin;
+    use bratan_config::settings::all;
+    let mut g = geom();
+    g.client.1 = 155;
+    let mut v = WindowView::new(g, Duration::from_millis(500));
+    let mut rows = vec![
+        RowState {
+            origin: Origin::Default,
+            warning: None
+        };
+        all().len()
+    ];
+    rows[0].warning = Some("Invalid theme".into());
+    v.open_settings(SettingsView::new(Sources::default(), rows));
+    let (i, r) = v.settings_layout().unwrap().rows[0];
+    v.hover_at(r.x + 8, r.y + 1);
+    let due = v.next_deadline().unwrap();
+    v.scroll_settings(1);
+    assert_eq!(v.next_deadline(), None, "same row under pointer");
+    assert!(!v.tooltip_due(due));
+    v.hover_at(r.x + 10, r.y + 1);
+    assert!(v.tick(v.next_deadline().unwrap()));
+    v.scroll_settings(8);
+    assert_ne!(v.settings_layout().unwrap().rows[0].0, i);
+    assert_eq!(
+        v.next_deadline(),
+        None,
+        "scroll moved a new row under the pointer"
+    );
+    v.scroll_settings(-9);
+    v.set_tooltips(false);
+    v.hover_at(r.x + 8, r.y + 1);
+    assert_eq!(v.next_deadline(), None);
+    assert!(v.settings_tooltip(&v.settings_layout().unwrap()).is_none());
+    assert!(v.settings().unwrap().row_parts(i, r, 8).warning.is_some());
+    v.set_tooltips(true);
+    let due = v.next_deadline().unwrap();
+    let (text, anchor) = v.settings_tooltip(&v.settings_layout().unwrap()).unwrap();
+    assert!(text.contains("Invalid theme") && text.contains(all()[i].description));
+    assert_eq!((anchor.x, anchor.y, anchor.h), (r.x + 8, r.y, r.h));
+    v.pointer_left(due);
+    assert_eq!(v.next_deadline(), None);
+    assert!(!v.tooltip_due(due));
+}
+
+#[test]
+fn settings_control_has_its_own_wait_even_on_the_same_row() {
+    use bratan_client::settings::{RowState, SettingsHit, SettingsView, Sources};
+    use bratan_config::edit::Origin;
+    use bratan_config::settings::all;
+    let mut v = view();
+    let rows = all()
+        .iter()
+        .map(|_| RowState {
+            origin: Origin::Default,
+            warning: None,
+        })
+        .collect();
+    v.open_settings(SettingsView::new(Sources::default(), rows));
+    let layout = v.settings_layout().unwrap();
+    let &(hit, inc) = layout
+        .targets
+        .iter()
+        .find(|(h, _)| matches!(h, SettingsHit::Inc(_)))
+        .unwrap();
+    v.hover_at(layout.rows[0].1.x + 12, inc.y + 1);
+    assert!(v.tick(v.next_deadline().unwrap()));
+    let label = v.settings_tooltip(&layout).unwrap();
+    v.hover_at(inc.x + 1, inc.y + 1);
+    assert_eq!(v.hovered(), Some(&Hit::Settings(hit)));
+    let due = v.next_deadline().unwrap();
+    assert!(!v.tooltip_due(due - Duration::from_millis(1)));
+    assert!(v.tick(due));
+    let control = v.settings_tooltip(&layout).unwrap();
+    assert_eq!(label.0, control.0);
+    assert_eq!(control.1.x, inc.x + 1);
 }
 
 #[test]
@@ -1034,7 +1995,11 @@ fn snapshot_under_still_pointer_keeps_palette_selection() {
     v.hover_at(r.x + 20, r.y + 2); // resting where the panel will be
     v.open_palette(Mode::Palette, &ctx());
     v.on_snapshot(snap(10), &ctx()); // a title change, say
-    assert_eq!(v.palette().unwrap().selected, 0, "only a pointer that moves selects");
+    assert_eq!(
+        v.palette().unwrap().selected,
+        0,
+        "only a pointer that moves selects"
+    );
 }
 
 #[test]
@@ -1043,7 +2008,11 @@ fn pointer_leaving_clears_press() {
     v.on_snapshot(snap(10), &ctx());
     v.press(Hit::NewTab);
     v.pointer_left(std::time::Instant::now());
-    assert_eq!(v.pressed(), None, "released outside the window: no stuck highlight");
+    assert_eq!(
+        v.pressed(),
+        None,
+        "released outside the window: no stuck highlight"
+    );
 }
 
 #[test]
@@ -1060,17 +2029,90 @@ fn focus_local_targets_actions_before_the_server_answers() {
 #[test]
 fn open_settings_asks_for_the_panel() {
     let mut v = WindowView::new(geom(), Duration::from_millis(500));
-    assert_eq!(v.action(Action::OpenSettings, &ctx()).ui, Some(Ui::Settings));
+    assert_eq!(
+        v.action(Action::OpenSettings, &ctx()).ui,
+        Some(Ui::Settings)
+    );
+}
+
+#[test]
+fn dropdown_scrollbar_wakes_on_hover_and_scroll_then_hides_while_idle() {
+    use bratan_client::settings::{RowState, SettingsHit, SettingsView, Sources};
+    let mut v = view();
+    let rows = bratan_config::settings::all()
+        .iter()
+        .map(|_| RowState {
+            origin: bratan_config::edit::Origin::Default,
+            warning: None,
+        })
+        .collect();
+    let cfg = Config::default();
+    v.open_settings(SettingsView::new(
+        Sources {
+            themes: (0..20).map(|i| format!("Theme {i}")).collect(),
+            ..Sources::default()
+        },
+        rows,
+    ));
+    v.settings_mut().unwrap().key(&key(KeyCode::Enter), &cfg);
+    let list = v.settings_layout().unwrap().list.unwrap();
+    let (_, r) = list.items[2];
+    let (x, y) = (r.x + 5, r.y + 5);
+    assert_eq!(v.hit(x, y), Hit::Settings(SettingsHit::ListItem(2)));
+    assert_eq!(v.next_deadline(), None);
+    assert!(v.hover_at(x, y));
+    let deadline = v.next_deadline().unwrap();
+    assert!(!v.tick(deadline - Duration::from_millis(1)));
+    assert!(v.tick(deadline));
+    assert_eq!(v.next_deadline(), None);
+    assert!(
+        !v.hover_at(x, y),
+        "synthetic motion must not rearm the timer"
+    );
+    let s = v.settings_mut().unwrap();
+    s.list_wheel(-120, deadline);
+    let second = v.next_deadline().unwrap();
+    assert!(second > deadline);
+    assert!(v.tick(second));
+    assert!(!v.tick(second));
+    v.settings_mut().unwrap().key(&key(KeyCode::End), &cfg);
+    assert!(v.next_deadline().is_some());
+    let l = v.settings_layout().unwrap().list.unwrap();
+    assert_eq!(l.items.last().unwrap().0, 19);
+    v.hover_at(x, y);
+    assert_eq!(v.settings().unwrap().list().unwrap().selected, 19);
+    v.settings_mut().unwrap().key(&key(KeyCode::Escape), &cfg);
+    assert_eq!(v.next_deadline(), None);
+    assert!(!matches!(v.hit(x, y), Hit::Settings(hit) if hit.in_list()));
+    assert!(v.settings().unwrap().closing_list().is_some());
+    v.settings_mut().unwrap().finish_close();
+    assert!(v.settings().unwrap().closing_list().is_none());
 }
 
 #[test]
 fn open_settings_panel_takes_hits() {
-    use wraith_client::settings::{RowState, SettingsView, Sources};
+    use bratan_client::settings::{RowState, SettingsView, Sources};
     let mut v = WindowView::new(geom(), Duration::from_millis(500));
-    let rows = wraith_config::settings::all().iter().map(|_| RowState { origin: wraith_config::edit::Origin::Default, warning: None }).collect();
-    v.open_settings(SettingsView::new(Sources { themes: vec![], fonts: vec![], profiles: vec![] }, rows));
+    let rows = bratan_config::settings::all()
+        .iter()
+        .map(|_| RowState {
+            origin: bratan_config::edit::Origin::Default,
+            warning: None,
+        })
+        .collect();
+    v.open_settings(SettingsView::new(
+        Sources {
+            themes: vec![],
+            fonts: vec![],
+            profiles: vec![],
+        },
+        rows,
+    ));
     let l = v.settings_layout().unwrap();
-    assert!(matches!(v.hit(l.panel.x + 1, l.panel.y + 1), Hit::Settings(_)));
+    assert!(matches!(
+        v.hit(l.panel.x + 1, l.panel.y + 1),
+        Hit::Settings(_)
+    ));
     v.close_settings();
     assert!(v.settings().is_none() && v.settings_layout().is_none());
 }
@@ -1080,8 +2122,16 @@ fn ctx_profiles() -> SpawnCtx {
     let mut c = ctx();
     c.profiles[1].dir = Some(r"C:\cmdhome".into());
     c.profiles[1].scheme = Some("Mine".into());
-    let rgb = wraith_config::Rgb;
-    c.schemes.insert("Mine".into(), wraith_config::Scheme { fg: rgb(1, 2, 3), bg: rgb(4, 5, 6), cursor: None, palette: [rgb(9, 9, 9); 16] });
+    let rgb = bratan_config::Rgb;
+    c.schemes.insert(
+        "Mine".into(),
+        bratan_config::Scheme {
+            fg: rgb(1, 2, 3),
+            bg: rgb(4, 5, 6),
+            cursor: None,
+            palette: [rgb(9, 9, 9); 16],
+        },
+    );
     c
 }
 
@@ -1090,10 +2140,19 @@ fn new_tab_profile_spawns_nth_with_its_dir() {
     let mut v = view();
     v.on_snapshot(snap(10), &ctx_profiles());
     let out = v.action(Action::NewTabProfile(2), &ctx_profiles());
-    let [ClientMsg::Model(ModelCmd::NewTab { profile, spawn, .. })] = out.msgs.as_slice() else { panic!("{out:?}") };
-    assert_eq!((profile.as_str(), spawn.cwd.as_deref()), ("cmd", Some(r"C:\cmdhome")));
+    let [ClientMsg::Model(ModelCmd::NewTab { profile, spawn, .. })] = out.msgs.as_slice() else {
+        panic!("{out:?}")
+    };
+    assert_eq!(
+        (profile.as_str(), spawn.cwd.as_deref()),
+        ("cmd", Some(r"C:\cmdhome"))
+    );
     assert_eq!(spawn.default_bg, (4, 5, 6), "the profile's scheme");
-    assert!(v.action(Action::NewTabProfile(9), &ctx_profiles()).msgs.is_empty());
+    assert!(
+        v.action(Action::NewTabProfile(9), &ctx_profiles())
+            .msgs
+            .is_empty()
+    );
 }
 
 #[test]
@@ -1101,8 +2160,13 @@ fn split_keeps_focused_cwd_not_profile_dir() {
     let mut v = view();
     v.on_snapshot(snap(10), &ctx_profiles());
     let out = v.action(Action::NewSplit(Dir::Right), &ctx_profiles());
-    let [ClientMsg::Model(ModelCmd::Split { profile, spawn, .. })] = out.msgs.as_slice() else { panic!("{out:?}") };
-    assert_eq!((profile.as_str(), spawn.cwd.as_deref()), ("cmd", Some(r"C:\work")));
+    let [ClientMsg::Model(ModelCmd::Split { profile, spawn, .. })] = out.msgs.as_slice() else {
+        panic!("{out:?}")
+    };
+    assert_eq!(
+        (profile.as_str(), spawn.cwd.as_deref()),
+        ("cmd", Some(r"C:\work"))
+    );
 }
 
 #[test]
@@ -1112,31 +2176,51 @@ fn subscription_colors_follow_each_panes_profile() {
     let bg = |pane: PaneId| {
         msgs.iter()
             .find_map(|m| match m {
-                ClientMsg::Cmd { pane: p, cmd: PaneCmd::SetColors { bg, .. } } if *p == pane => Some(*bg),
+                ClientMsg::Cmd {
+                    pane: p,
+                    cmd: PaneCmd::SetColors { bg, .. },
+                } if *p == pane => Some(*bg),
                 _ => None,
             })
             .unwrap()
     };
     let g = Config::default().background;
-    assert_eq!(bg(1), (g.0, g.1, g.2), "pane 1 runs pwsh, which has no scheme");
+    assert_eq!(
+        bg(1),
+        (g.0, g.1, g.2),
+        "pane 1 runs pwsh, which has no scheme"
+    );
     assert_eq!(bg(2), (4, 5, 6), "pane 2 runs cmd");
 }
 
 #[test]
 fn open_menu_closes_palette_and_settings() {
-    use wraith_client::palette::Mode;
+    use bratan_client::palette::Mode;
     let mut v = view();
     v.on_snapshot(snap(10), &ctx());
-    assert_eq!(v.action(Action::OpenNewTabMenu, &ctx()).ui, Some(Ui::NewTabMenu));
+    assert_eq!(
+        v.action(Action::OpenNewTabMenu, &ctx()).ui,
+        Some(Ui::NewTabMenu)
+    );
     v.open_palette(Mode::Palette, &ctx());
     v.open_menu(&ctx());
     assert!(v.menu().is_some() && v.palette().is_none());
     v.open_palette(Mode::Palette, &ctx());
     assert!(v.menu().is_none(), "the palette closes the menu");
     v.open_menu(&ctx());
-    let s = wraith_client::settings::SettingsView::new(
-        wraith_client::settings::Sources { themes: vec![], fonts: vec![], profiles: vec![] },
-        wraith_config::settings::all().iter().map(|_| wraith_client::settings::RowState { origin: wraith_config::edit::Origin::Default, warning: None }).collect(),
+    let s = bratan_client::settings::SettingsView::new(
+        bratan_client::settings::Sources {
+            themes: vec![],
+            fonts: vec![],
+            profiles: vec![],
+        },
+        bratan_config::settings::all()
+            .iter()
+            .map(|_| bratan_client::settings::RowState {
+                origin: bratan_config::edit::Origin::Default,
+                warning: None,
+            })
+            .collect(),
     );
     v.open_settings(s);
     assert!(v.menu().is_none(), "settings close the menu");
@@ -1149,12 +2233,19 @@ fn hit_prefers_menu_over_tabs() {
     let mut v = view();
     v.on_snapshot(snap(10), &ctx());
     let (_, plus) = v.tab_layout();
-    assert_eq!(v.hit(plus.x + plus.w + 2, 5), Hit::NewTabMenu);
+    assert_eq!(v.hit(plus.x + 2, 5), Hit::NewTab);
     v.open_menu(&ctx());
     let l = v.menu_layout().unwrap();
     let (i, r) = l.rows[0];
-    assert_eq!(v.hit(r.x + 2, r.y + 2), Hit::Menu(wraith_client::new_tab_menu::MenuHit::Row(i)));
-    assert_eq!(v.menu().unwrap().rows.len(), 5, "pwsh, cmd, separator, Settings, Command palette");
+    assert_eq!(
+        v.hit(r.x + 2, r.y + 2),
+        Hit::Menu(bratan_client::new_tab_menu::MenuHit::Row(i))
+    );
+    assert_eq!(
+        v.menu().unwrap().rows.len(),
+        5,
+        "pwsh, cmd, separator, Settings, Command palette"
+    );
 }
 
 #[test]
@@ -1162,8 +2253,23 @@ fn split_profile_uses_chosen_profile_along_longer_side() {
     let mut v = view();
     v.on_snapshot(snap(11), &ctx());
     let out = v.split_profile(1, &ctx());
-    let [ClientMsg::Model(ModelCmd::Split { pane, axis, new_first, profile, .. })] = out.msgs.as_slice() else { panic!("{out:?}") };
-    assert_eq!((*pane, *axis, *new_first, profile.as_str()), (3, Axis::Horizontal, false, "cmd"), "pane 3 is wider than tall: split right");
+    let [
+        ClientMsg::Model(ModelCmd::Split {
+            pane,
+            axis,
+            new_first,
+            profile,
+            ..
+        }),
+    ] = out.msgs.as_slice()
+    else {
+        panic!("{out:?}")
+    };
+    assert_eq!(
+        (*pane, *axis, *new_first, profile.as_str()),
+        (3, Axis::Horizontal, false, "cmd"),
+        "pane 3 is wider than tall: split right"
+    );
     assert!(v.split_profile(7, &ctx()).msgs.is_empty());
 }
 
@@ -1179,16 +2285,24 @@ fn hovering_a_menu_row_selects_it() {
 
 // Per-pane looks (spec §3.3, §3.4).
 use std::collections::{HashMap, HashSet};
-use wraith_client::view::Look;
+use bratan_client::view::Look;
 
 fn look(font: u16, cell: (u32, u32), pad: i32) -> Look {
-    Look { font, cell, pad: (pad, pad), opacity: 1.0 }
+    Look {
+        font,
+        cell,
+        pad: (pad, pad),
+        opacity: 1.0,
+    }
 }
 
 /// Window 8x16 pad 2 (as `geom()`), cmd 10x20 pad 4 in font 1.
 fn looked_view() -> WindowView {
     let mut v = view();
-    v.set_looks(look(0, (8, 16), 2), HashMap::from([("cmd".to_string(), look(1, (10, 20), 4))]));
+    v.set_looks(
+        look(0, (8, 16), 2),
+        HashMap::from([("cmd".to_string(), look(1, (10, 20), 4))]),
+    );
     v
 }
 
@@ -1196,7 +2310,16 @@ fn looked_view() -> WindowView {
 fn resizes_px(msgs: &[ClientMsg]) -> Vec<(PaneId, u16, u16, u32, u32)> {
     msgs.iter()
         .filter_map(|m| match m {
-            ClientMsg::Cmd { pane, cmd: PaneCmd::Resize { cols, rows, cell_w_px, cell_h_px } } => Some((*pane, *cols, *rows, *cell_w_px, *cell_h_px)),
+            ClientMsg::Cmd {
+                pane,
+                cmd:
+                    PaneCmd::Resize {
+                        cols,
+                        rows,
+                        cell_w_px,
+                        cell_h_px,
+                    },
+            } => Some((*pane, *cols, *rows, *cell_w_px, *cell_h_px)),
             _ => None,
         })
         .collect()
@@ -1209,7 +2332,16 @@ fn panes_resize_with_their_own_cell() {
     let r2 = v.visible()[1].1;
     let got = resizes_px(&msgs);
     assert_eq!(got[0], (1, 62, 35, 8, 16), "pwsh keeps the window look");
-    assert_eq!(got[1], (2, ((r2.w - 8) / 10) as u16, ((r2.h - 8) / 20) as u16, 10, 20));
+    assert_eq!(
+        got[1],
+        (
+            2,
+            ((r2.w - 8) / 10) as u16,
+            ((r2.h - 8) / 20) as u16,
+            10,
+            20
+        )
+    );
 }
 
 #[test]
@@ -1220,11 +2352,16 @@ fn split_spawns_with_new_profiles_cell() {
     v.on_snapshot(s, &ctx());
     let r1 = v.visible()[0].1;
     let out = v.split_profile(1, &ctx());
-    let [ClientMsg::Model(ModelCmd::Split { profile, spawn, .. })] = out.msgs.as_slice() else { panic!("{out:?}") };
+    let [ClientMsg::Model(ModelCmd::Split { profile, spawn, .. })] = out.msgs.as_slice() else {
+        panic!("{out:?}")
+    };
     assert_eq!(profile, "cmd");
     assert_eq!((spawn.cell_w_px, spawn.cell_h_px), (10, 20));
     // Pane 1 is taller than wide, so it splits down: half its height, in cmd cells.
-    assert_eq!((spawn.cols, spawn.rows), (((r1.w - 8) / 10) as u16, ((r1.h / 2 - 8) / 20) as u16));
+    assert_eq!(
+        (spawn.cols, spawn.rows),
+        (((r1.w - 8) / 10) as u16, ((r1.h / 2 - 8) / 20) as u16)
+    );
 }
 
 #[test]
@@ -1238,7 +2375,10 @@ fn zoom_changes_only_that_pane() {
     assert_eq!((v.zoom(2), v.zoom(1)), (2.0, 0.0));
     assert_eq!(v.zoomed_panes(), vec![(2, "cmd".to_string(), 2.0)]);
     let back = resizes_px(&v.set_zoom(2, 0.0, look(9, (1, 1), 0)));
-    assert_eq!(back.iter().map(|r| (r.0, r.3, r.4)).collect::<Vec<_>>(), vec![(2, 10, 20)]);
+    assert_eq!(
+        back.iter().map(|r| (r.0, r.3, r.4)).collect::<Vec<_>>(),
+        vec![(2, 10, 20)]
+    );
     assert_eq!(v.look(2), look(1, (10, 20), 4));
     assert!(v.zoomed_panes().is_empty());
 }
@@ -1270,9 +2410,17 @@ fn zoom_past_min_size_keeps_at_least_2x1() {
 #[test]
 fn tab_min_size_uses_largest_pane_look() {
     let mut v = view();
-    v.set_looks(look(0, (8, 16), 2), HashMap::from([("cmd".to_string(), look(1, (20, 40), 2))]));
+    v.set_looks(
+        look(0, (8, 16), 2),
+        HashMap::from([("cmd".to_string(), look(1, (20, 40), 2))]),
+    );
     let mut s = snap(10);
-    s.tabs[0].root = PaneNode::Split { axis: Axis::Horizontal, ratio: 0.01, a: Box::new(leaf(1)), b: Box::new(leaf(2)) };
+    s.tabs[0].root = PaneNode::Split {
+        axis: Axis::Horizontal,
+        ratio: 0.01,
+        a: Box::new(leaf(1)),
+        b: Box::new(leaf(2)),
+    };
     v.on_snapshot(s, &ctx());
     for (p, r) in v.visible() {
         assert!(r.w >= 2 * 20 + 2 * 2, "pane {p} is {r:?}");
@@ -1305,6 +2453,133 @@ fn next_workspace_skips_the_quick_workspace() {
     let mut s = three_workspaces();
     s.workspaces[1].quick = true; // 2 is the quick terminal's
     v.on_snapshot(s, &ctx());
-    assert_eq!(v.action(Action::NextWorkspace, &ctx()).msgs, vec![ClientMsg::AttachWindow { workspace: Some(3) }]);
-    assert_eq!(v.action(Action::PreviousWorkspace, &ctx()).msgs, vec![ClientMsg::AttachWindow { workspace: Some(3) }]);
+    assert_eq!(
+        v.action(Action::NextWorkspace, &ctx()).msgs,
+        vec![ClientMsg::AttachWindow { workspace: Some(3) }]
+    );
+    assert_eq!(
+        v.action(Action::PreviousWorkspace, &ctx()).msgs,
+        vec![ClientMsg::AttachWindow { workspace: Some(3) }]
+    );
+}
+
+#[test]
+fn settings_page_has_its_own_tab_and_fills_the_content() {
+    use bratan_client::settings::{RowState, SettingsView, Sources};
+    use bratan_config::edit::Origin;
+    use bratan_config::settings::all;
+    let mut v = view();
+    v.on_snapshot(snap(10), &ctx());
+    let before = v.tab_layout();
+    assert!(
+        v.settings_tab_rect().is_none(),
+        "no settings tab while the page is closed"
+    );
+    let rows = all()
+        .iter()
+        .map(|_| RowState {
+            origin: Origin::Default,
+            warning: None,
+        })
+        .collect();
+    v.open_settings(SettingsView::new(Sources::default(), rows));
+    let (tabs, plus) = v.tab_layout();
+    let st = v
+        .settings_tab_rect()
+        .expect("the page has a tab of its own");
+    assert_eq!(tabs.len(), 2);
+    assert!(st.x >= tabs[1].1.x + tabs[1].1.w, "after the real tabs");
+    assert!(plus.x >= st.x + st.w, "before the + button");
+    assert!(st.w > 0 && st.h > 0);
+    assert_eq!(plus, before.1);
+    let l = v.settings_layout().unwrap();
+    assert_eq!(
+        l.panel,
+        v.regions().content,
+        "the page fills the content area, not a popup"
+    );
+}
+
+#[test]
+fn settings_drag_reorders_locally_and_can_be_cancelled() {
+    use bratan_client::settings::{SettingsView, Sources};
+    let mut window = view();
+    window.on_snapshot(snap(10), &ctx());
+    window.open_settings(SettingsView::new(Sources::default(), vec![]));
+    let last = window.settings_tab_rect().unwrap();
+    let first = window.tab_layout().0[0].1;
+    window.hide_settings();
+    window.grab_settings(last.x + 8);
+    assert!(window.drag_tab(first.x + 8, first.y + 8).is_empty());
+    assert!(window.drop_tab().is_empty());
+    assert_eq!(window.settings_tab_rect(), Some(first));
+    assert!(window.settings().is_some());
+    window.grab_settings(first.x + 8);
+    window.drag_tab(last.x + 8, last.y + 8);
+    assert_eq!(window.settings_tab_rect(), Some(last));
+    assert!(window.cancel_tab_drag().is_empty());
+    assert_eq!(window.settings_tab_rect(), Some(first));
+}
+
+#[test]
+fn settings_tab_stays_open_when_another_tab_is_selected() {
+    use bratan_client::settings::{RowState, SettingsView, Sources};
+    use bratan_config::edit::Origin;
+    use bratan_config::settings::all;
+    let mut v = view();
+    v.on_snapshot(snap(10), &ctx());
+    let rows = all()
+        .iter()
+        .map(|_| RowState {
+            origin: Origin::Default,
+            warning: None,
+        })
+        .collect();
+    v.open_settings(SettingsView::new(Sources::default(), rows));
+    assert!(v.settings().is_some() && v.settings_open());
+    v.hide_settings();
+    assert!(
+        v.settings().is_none(),
+        "the page is not shown on another tab"
+    );
+    assert!(
+        v.settings_open() && v.settings_tab_rect().is_some(),
+        "but its tab stays in the bar"
+    );
+    assert!(v.settings_layout().is_none());
+    v.show_settings();
+    assert!(
+        v.settings().is_some(),
+        "clicking the tab brings the page back"
+    );
+    v.close_settings();
+    assert!(
+        !v.settings_open() && v.settings_tab_rect().is_none(),
+        "its close button removes the tab"
+    );
+}
+
+#[test]
+fn rename_inactive_tab_and_restore_automatic_title() {
+    use bratan_client::palette::Mode;
+    let mut v = view();
+    let mut snapshot = snap(10);
+    snapshot
+        .tabs
+        .iter_mut()
+        .find(|t| t.id == 11)
+        .unwrap()
+        .title_override = Some("x".into());
+    v.on_snapshot(snapshot, &ctx());
+    for (typed, expected) in [(" api ", Some("api".to_string())), ("", None)] {
+        v.open_palette(Mode::RenameTab(11), &ctx());
+        assert!(v.palette().unwrap().query.is_empty());
+        type_all(&mut v, typed);
+        assert_eq!(v.palette().unwrap().query, typed);
+        let out = v.palette_key(&key(KeyCode::Enter), &ctx()).unwrap();
+        assert_eq!(
+            out.msgs,
+            vec![ClientMsg::Model(ModelCmd::RenameTab(11, expected))]
+        );
+    }
 }

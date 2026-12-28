@@ -1,4 +1,4 @@
-# Build a release and package it as dist\wraith-<version>-x64.zip (per-user install; spec M5).
+# Build a release and package it as dist\bratan-<version>-x64.zip (per-user install; spec M5).
 #   scripts\dist.ps1            build, then package
 #   scripts\dist.ps1 -NoBuild   package the existing target\release build
 # Prints the zip's SHA256.
@@ -10,15 +10,15 @@ Set-Location $root
 $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
 if (-not $NoBuild) {
     & (Join-Path $PSScriptRoot 'check-zig.ps1') | Out-Null
-    cargo build --release -p wraith-client -p wraith-cli
+    cargo build --release -p bratan-client -p bratan-cli
     if ($LASTEXITCODE) { throw "cargo build failed" }
 }
 
-$name = "wraith-$version-x64"
+$name = "bratan-$version-x64"
 $stage = Join-Path $root "dist\$name"
 Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $stage | Out-Null
-foreach ($f in 'wraith.exe', 'wr.exe', 'OpenConsole.exe', 'conpty.dll') {
+foreach ($f in 'bratan.exe', 'bratan-cli.exe', 'wr.exe', 'OpenConsole.exe', 'conpty.dll') {
     Copy-Item (Join-Path 'target\release' $f) $stage
 }
 Copy-Item -Recurse 'assets\themes' (Join-Path $stage 'themes')

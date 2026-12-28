@@ -1,4 +1,4 @@
-use wraith_proto::*;
+use bratan_proto::*;
 
 fn rt<T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug>(v: T) {
     let bytes = postcard::to_allocvec(&v).unwrap();
@@ -23,14 +23,43 @@ fn roundtrip_all_types() {
                 text: "héllo 日本 😀".into(),
             }],
         }],
-        cursor: CursorState { x: 5, y: 3, visible: true, style: CursorShape::Bar },
-        colors: Colors { fg: (1, 1, 1), bg: (2, 2, 2), cursor: Some((3, 3, 3)), palette: vec![(4, 4, 4); 256] },
-        scrollbar: Scrollbar { total: 10_000, offset: 9_960, len: 40 },
+        cursor: CursorState {
+            x: 5,
+            y: 3,
+            visible: true,
+            style: CursorShape::Bar,
+        },
+        colors: Colors {
+            fg: (1, 1, 1),
+            bg: (2, 2, 2),
+            cursor: Some((3, 3, 3)),
+            palette: vec![(4, 4, 4); 256],
+        },
+        scrollbar: Scrollbar {
+            total: 10_000,
+            offset: 9_960,
+            len: 40,
+        },
         title: Some("pwsh".into()),
-        images: vec![ImagePlacement { image_id: 7, col: 2, row: -3, cols: 10, rows: 5, x_off: 1, y_off: 2, src: (0, 4, 80, 76), px: (80, 76), z: -1 }],
+        images: vec![ImagePlacement {
+            image_id: 7,
+            col: 2,
+            row: -3,
+            cols: 10,
+            rows: 5,
+            x_off: 1,
+            y_off: 2,
+            src: (0, 4, 80, 76),
+            px: (80, 76),
+            z: -1,
+        }],
         search: None,
     });
-    rt(SelRange { start: (1, 2), end: (30, 4), rectangle: true });
+    rt(SelRange {
+        start: (1, 2),
+        end: (30, 4),
+        rectangle: true,
+    });
     rt(KeyEvent {
         code: KeyCode::KeyA,
         mods: Mods(Mods::CTRL | Mods::SHIFT),
@@ -38,7 +67,20 @@ fn roundtrip_all_types() {
         action: KeyAction::Repeat,
         composing: false,
         unshifted: Some('a'),
+        win32: Some(bratan_proto::Win32Key {
+            vk: 65,
+            scan: 30,
+            control_state: 24,
+            repeat_count: 2,
+            units: vec![1],
+        }),
     });
-    rt(MouseEvent { x_px: 10.5, y_px: 3.25, button: Some(MouseButton::WheelUp), action: MouseAction::Press, mods: Mods(Mods::ALT) });
+    rt(MouseEvent {
+        x_px: 10.5,
+        y_px: 3.25,
+        button: Some(MouseButton::WheelUp),
+        action: MouseAction::Press,
+        mods: Mods(Mods::ALT),
+    });
     rt(Color::Default);
 }

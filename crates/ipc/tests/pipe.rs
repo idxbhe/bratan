@@ -4,22 +4,29 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use wraith_ipc::security::{current_user_sid, is_elevated, pipe_sddl, process_owner_sid};
-use wraith_ipc::{PipeListener, connect, pipe_name};
-use wraith_proto::wire::{read_frame, write_frame};
+use bratan_ipc::security::{current_user_sid, is_elevated, pipe_sddl, process_owner_sid};
+use bratan_ipc::{PipeListener, connect, pipe_name};
+use bratan_proto::wire::{read_frame, write_frame};
 
 fn unique() -> String {
     static N: AtomicU32 = AtomicU32::new(0);
-    format!(r"\\.\pipe\wraith-test-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed))
+    format!(
+        r"\\.\pipe\bratan-test-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    )
 }
 
 #[test]
 fn default_name_is_per_user() {
     // SAFETY-free: only reads the variable we may have set; tests that need the override pass names directly.
-    if std::env::var_os("WRAITH_PIPE_NAME").is_none() {
+    if std::env::var_os("BRATAN_PIPE_NAME").is_none() {
         // CI runners are elevated, and elevated servers get their own "-admin" pipe.
         let suffix = if is_elevated() { "-admin" } else { "" };
-        assert_eq!(pipe_name(), format!(r"\\.\pipe\wraith-{}{suffix}", current_user_sid()));
+        assert_eq!(
+            pipe_name(),
+            format!(r"\\.\pipe\bratan-{}{suffix}", current_user_sid())
+        );
     }
 }
 
@@ -69,7 +76,11 @@ fn full_duplex_does_not_deadlock() {
     }
     writer.join().unwrap();
     server.join().unwrap();
-    assert!(start.elapsed() < Duration::from_secs(10), "took {:?}", start.elapsed());
+    assert!(
+        start.elapsed() < Duration::from_secs(10),
+        "took {:?}",
+        start.elapsed()
+    );
 }
 
 #[test]
@@ -81,7 +92,10 @@ fn connect_without_server_is_not_found() {
 fn second_listener_is_addr_in_use() {
     let name = unique();
     let _first = PipeListener::bind(&name).unwrap();
-    assert_eq!(PipeListener::bind(&name).unwrap_err().kind(), ErrorKind::AddrInUse);
+    assert_eq!(
+        PipeListener::bind(&name).unwrap_err().kind(),
+        ErrorKind::AddrInUse
+    );
 }
 
 #[test]
@@ -136,7 +150,9 @@ fn write_to_dropped_peer_is_broken_pipe() {
     let server = thread::spawn(move || l.accept().unwrap());
     let (_r, mut w) = connect(&name).unwrap().split();
     drop(server.join().unwrap());
-    let err = (0..100).find_map(|_| w.write_all(&[0u8; 1024]).err()).expect("write must fail once the server is gone");
+    let err = (0..100)
+        .find_map(|_| w.write_all(&[0u8; 1024]).err())
+        .expect("write must fail once the server is gone");
     assert_eq!(err.kind(), ErrorKind::BrokenPipe);
 }
 
@@ -154,7 +170,10 @@ fn sddl_names_only_current_user() {
 
 #[test]
 fn client_checks_server_owner() {
-    assert_eq!(process_owner_sid(std::process::id()).unwrap(), current_user_sid());
+    assert_eq!(
+        process_owner_sid(std::process::id()).unwrap(),
+        current_user_sid()
+    );
 }
 
 #[test]
@@ -187,20 +206,23 @@ fn accept_survives_client_that_drops_before_accept() {
 
 #[test]
 fn elevated_and_normal_use_different_pipes() {
-    use wraith_ipc::security::{is_elevated, pipe_name_for, sddl_for};
+    use bratan_ipc::security::{is_elevated, pipe_name_for, sddl_for};
     let sid = current_user_sid();
     assert_ne!(pipe_name_for(&sid, false), pipe_name_for(&sid, true));
     assert!(pipe_name_for(&sid, true).ends_with("-admin"));
     // An admin pipe carries a High mandatory label: medium-integrity processes can't open it.
     assert!(sddl_for(true).contains("S:(ML;;NWNR;;;HI)"));
     assert!(!sddl_for(false).contains("S:(ML"));
-    if std::env::var_os("WRAITH_PIPE_NAME").is_none() {
+    if std::env::var_os("BRATAN_PIPE_NAME").is_none() {
         assert_eq!(pipe_name(), pipe_name_for(&sid, is_elevated()));
     }
 }
 
 #[test]
 fn server_elevation_is_checked() {
-    use wraith_ipc::security::{is_elevated, process_is_elevated};
-    assert_eq!(process_is_elevated(std::process::id()).unwrap(), is_elevated());
+    use bratan_ipc::security::{is_elevated, process_is_elevated};
+    assert_eq!(
+        process_is_elevated(std::process::id()).unwrap(),
+        is_elevated()
+    );
 }

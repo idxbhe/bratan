@@ -77,7 +77,10 @@ pub fn step(a: Option<Agent>, sig: &Signal, src: Source, ctx: &Ctx) -> Option<Ag
     }
     // State signals need an agent: a bell or a notification alone is not one.
     let mut a = a?;
-    if src == Source::Passive && a.last_hook.is_some_and(|t| ctx.now.saturating_duration_since(t) < HOOK_PRIORITY) {
+    if src == Source::Passive
+        && a.last_hook
+            .is_some_and(|t| ctx.now.saturating_duration_since(t) < HOOK_PRIORITY)
+    {
         return Some(a);
     }
     if src == Source::Hook {
@@ -86,7 +89,9 @@ pub fn step(a: Option<Agent>, sig: &Signal, src: Source, ctx: &Ctx) -> Option<Ag
     let (state, attention, message) = match sig {
         Signal::Working => (State::Working, false, String::new()),
         Signal::Ask { message } => (State::Waiting(Wait::Ask), true, message.clone()),
-        Signal::TurnEnd { message } => (State::Waiting(Wait::TurnEnd), !ctx.visible, message.clone()),
+        Signal::TurnEnd { message } => {
+            (State::Waiting(Wait::TurnEnd), !ctx.visible, message.clone())
+        }
         _ => (State::Idle, false, String::new()),
     };
     if state != a.state {

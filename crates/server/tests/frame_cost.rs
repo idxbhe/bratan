@@ -1,8 +1,8 @@
 //! Per-frame work must scale with the viewport, not the history (spec §6.3).
 use std::time::{Duration, Instant};
 
+use bratan_server::frame_build::build_frame;
 use libghostty_vt::{RenderState, Terminal};
-use wraith_server::frame_build::build_frame;
 
 fn time_full_frames(scrollback_lines: usize) -> Duration {
     let mut t = Terminal::new(200, 60).unwrap();
@@ -25,12 +25,15 @@ fn frame_cost_independent_of_scrollback() {
     let empty = time_full_frames(0);
     let full = time_full_frames(10_000);
     let ratio = full.as_secs_f64() / empty.as_secs_f64();
-    assert!(ratio < 1.5, "empty {empty:?} vs 10k scrollback {full:?} (ratio {ratio:.2})");
+    assert!(
+        ratio < 1.5,
+        "empty {empty:?} vs 10k scrollback {full:?} (ratio {ratio:.2})"
+    );
 }
 
 #[test]
 fn style_runs_respect_selection_and_inline_backgrounds() {
-    use wraith_proto::{Color, StyleFlags};
+    use bratan_proto::{Color, StyleFlags};
     use libghostty_vt::selection::Selection;
     use libghostty_vt::terminal::{Point, PointCoordinate};
 
@@ -52,4 +55,27 @@ fn style_runs_respect_selection_and_inline_backgrounds() {
     assert!(runs[3].flags.has(StyleFlags::BOLD));
     assert_eq!(runs[4].bg, Color::Rgb(12, 34, 56));
     assert_eq!(frame.dirty_rows[1].runs[0].bg, Color::Default);
+}
+
+#[test]
+fn full_and_delta_preserve_empty_wide_and_combined_cells() {
+    let mut term = Terminal::new(8, 2).unwrap();
+    let mut state = RenderState::new().unwrap();
+    term.vt_write("\x1b[1m界e\u{301}\x1b[0m\x1b[2;2H".as_bytes());
+    let full = build_frame(&state.update(&term).unwrap(), 1, true).unwrap();
+    assert_eq!(full.dirty_rows.len(), 2);
+    assert_eq!(full.dirty_rows[0].runs.len(), 2);
+    assert_eq!(full.dirty_rows[0].runs[0].text, "界e\u{301}");
+    assert_eq!(full.dirty_rows[0].runs[1].text, "     ");
+    assert_eq!(full.dirty_rows[1].runs[0].text, "        ");
+
+    term.vt_write("\x1b[2;2H\x1b[1me\u{301}界\x1b[0m".as_bytes());
+    let delta = build_frame(&state.update(&term).unwrap(), 2, false).unwrap();
+    assert!(!delta.full);
+    let [row] = delta.dirty_rows.as_slice() else {
+        panic!("expected only the modified row");
+    };
+    assert_eq!(row.y, 1);
+    let text: Vec<_> = row.runs.iter().map(|run| run.text.as_str()).collect();
+    assert_eq!(text, [" ", "e\u{301}界", "    "]);
 }

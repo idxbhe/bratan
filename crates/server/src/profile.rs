@@ -8,7 +8,9 @@ pub enum ShellKind {
     Cmd,
     Bash,
     Zsh,
-    Wsl { distro: String },
+    Wsl {
+        distro: String,
+    },
     #[default]
     Other,
 }
@@ -21,7 +23,7 @@ pub struct Profile {
     pub command: String,
     /// Where a new tab of this profile starts.
     pub dir: Option<String>,
-    /// An emoji, a glyph or an image path, for the new-tab menu.
+    /// An explicit emoji, glyph or image path for this profile.
     pub icon: Option<String>,
     /// The colour scheme's name.
     pub scheme: Option<String>,
@@ -34,7 +36,7 @@ pub struct Profile {
 }
 
 /// First word of a command line (quoted or not) and the rest.
-fn split_command(command: &str) -> (&str, &str) {
+pub fn split_command(command: &str) -> (&str, &str) {
     let c = command.trim_start();
     if let Some(rest) = c.strip_prefix('"') {
         return match rest.find('"') {
@@ -49,8 +51,28 @@ fn split_command(command: &str) -> (&str, &str) {
 }
 
 fn exe_stem(exe: &str) -> String {
-    let name = exe.rsplit(['\\', '/']).next().unwrap_or(exe).to_ascii_lowercase();
-    name.strip_suffix(".exe").map_or(name.clone(), str::to_string)
+    let name = exe
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(exe)
+        .to_ascii_lowercase();
+    name.strip_suffix(".exe")
+        .map_or(name.clone(), str::to_string)
+}
+
+pub(crate) fn interactive_shell(command: &str) -> bool {
+    let (exe, args) = split_command(command);
+    let args = args.to_ascii_lowercase();
+    let has = |flags: &[&str]| args.split_whitespace().any(|word| flags.contains(&word));
+    match exe_stem(exe).as_str() {
+        "cmd" => !has(&["/c"]),
+        "powershell" | "pwsh" => {
+            has(&["-noexit"]) || !has(&["-command", "-c", "-file", "-f", "-encodedcommand", "-enc"])
+        }
+        "bash" | "sh" | "zsh" | "fish" => !has(&["-c", "-lc"]),
+        "wsl" => !has(&["-e", "--exec", "--"]) || args.contains("bratan_orig_zdotdir="),
+        _ => false,
+    }
 }
 
 /// A profile from `profile = name:command`; the kind comes from the executable's name.
@@ -62,37 +84,65 @@ pub fn from_config(name: &str, command: &str) -> Profile {
         "cmd" => ShellKind::Cmd,
         "bash" => ShellKind::Bash,
         "zsh" => ShellKind::Zsh,
-        "wsl" => {
-            let mut words = args.split_whitespace();
-            let mut distro = String::new();
-            while let Some(w) = words.next() {
-                if matches!(w, "-d" | "--distribution") {
-                    distro = words.next().unwrap_or_default().to_string();
-                }
-            }
-            ShellKind::Wsl { distro }
-        }
+        "wsl" => ShellKind::Wsl {
+            distro: wsl_distro(args).to_string(),
+        },
         _ => ShellKind::Other,
     };
-    Profile { name: name.to_string(), kind, command: command.to_string(), ..Profile::default() }
+    Profile {
+        name: name.to_string(),
+        kind,
+        command: command.to_string(),
+        ..Profile::default()
+    }
+}
+
+/// Keep quoted distro names intact and ignore flags passed to a Linux command.
+fn wsl_distro(mut args: &str) -> &str {
+    while !args.is_empty() {
+        if let Some(value) = args.strip_prefix("--distribution=") {
+            return split_command(value).0;
+        }
+        let (arg, rest) = split_command(args);
+        match arg {
+            "-d" | "--distribution" => return split_command(rest).0,
+            "--" | "-e" | "--exec" => break,
+            _ => args = rest,
+        }
+    }
+    ""
 }
 
 /// The profile named `wanted` (any case), else `pwsh`, else the first. `profiles` is never empty
 /// because `detect()` always finds cmd.
 pub fn resolve<'a>(profiles: &'a [Profile], wanted: Option<&str>) -> &'a Profile {
     let find = |n: &str| profiles.iter().find(|p| p.name.eq_ignore_ascii_case(n));
-    wanted.and_then(find).or_else(|| find("pwsh")).or_else(|| profiles.first()).expect("at least one profile")
+    wanted
+        .and_then(find)
+        .or_else(|| find("pwsh"))
+        .or_else(|| profiles.first())
+        .expect("at least one profile")
 }
 
 /// Git for Windows' bash under `program_files`, if installed.
 pub fn git_bash_profile(program_files: &Path) -> Option<Profile> {
     let exe = program_files.join("Git").join("bin").join("bash.exe");
-    exe.is_file().then(|| Profile { name: "git-bash".into(), kind: ShellKind::Bash, command: format!("\"{}\" -i", exe.display()), ..Profile::default() })
+    exe.is_file().then(|| Profile {
+        name: "git-bash".into(),
+        kind: ShellKind::Bash,
+        command: format!("\"{}\" -i", exe.display()),
+        ..Profile::default()
+    })
 }
 
 /// Distro names from `wsl.exe -l -q` output (UTF-16LE). Docker's internal distros are not shells.
 pub fn decode_wsl_list(bytes: &[u8]) -> Vec<String> {
-    let units: Vec<u16> = bytes.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes(*b)).collect();
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| u16::from_le_bytes(*b))
+        .collect();
     String::from_utf16_lossy(&units)
         .trim_start_matches('\u{feff}')
         .lines()
@@ -102,7 +152,8 @@ pub fn decode_wsl_list(bytes: &[u8]) -> Vec<String> {
 }
 
 fn on_path(exe: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(exe).is_file()))
+    std::env::var_os("PATH")
+        .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(exe).is_file()))
 }
 
 /// pwsh, Windows PowerShell, cmd, Git Bash and every WSL distro that is installed.
@@ -110,27 +161,59 @@ pub fn detect() -> Vec<Profile> {
     use std::os::windows::process::CommandExt;
     let mut out = Vec::new();
     if on_path("pwsh.exe") {
-        out.push(Profile { name: "pwsh".into(), kind: ShellKind::Pwsh, command: "pwsh.exe".into(), ..Profile::default() });
+        out.push(Profile {
+            name: "pwsh".into(),
+            kind: ShellKind::Pwsh,
+            command: "pwsh.exe".into(),
+            ..Profile::default()
+        });
     }
-    let sysroot = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
-    let ps = sysroot.join("System32").join("WindowsPowerShell").join("v1.0").join("powershell.exe");
+    let sysroot =
+        std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+    let ps = sysroot
+        .join("System32")
+        .join("WindowsPowerShell")
+        .join("v1.0")
+        .join("powershell.exe");
     if ps.is_file() {
-        out.push(Profile { name: "powershell".into(), kind: ShellKind::WindowsPowerShell, command: format!("\"{}\"", ps.display()), ..Profile::default() });
+        out.push(Profile {
+            name: "powershell".into(),
+            kind: ShellKind::WindowsPowerShell,
+            command: format!("\"{}\"", ps.display()),
+            ..Profile::default()
+        });
     }
     let cmd = std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".into());
-    out.push(Profile { name: "cmd".into(), kind: ShellKind::Cmd, command: if cmd.contains(' ') { format!("\"{cmd}\"") } else { cmd }, ..Profile::default() });
+    out.push(Profile {
+        name: "cmd".into(),
+        kind: ShellKind::Cmd,
+        command: if cmd.contains(' ') {
+            format!("\"{cmd}\"")
+        } else {
+            cmd
+        },
+        ..Profile::default()
+    });
     if let Some(pf) = std::env::var_os("ProgramFiles")
         && let Some(p) = git_bash_profile(Path::new(&pf))
     {
         out.push(p);
     }
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    if let Ok(o) = std::process::Command::new("wsl.exe").args(["-l", "-q"]).creation_flags(CREATE_NO_WINDOW).output()
+    if let Ok(o) = std::process::Command::new("wsl.exe")
+        .args(["-l", "-q"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
         && o.status.success()
     {
         for distro in decode_wsl_list(&o.stdout) {
             let command = format!("wsl.exe -d {distro}");
-            out.push(Profile { name: distro.clone(), kind: ShellKind::Wsl { distro }, command, ..Profile::default() });
+            out.push(Profile {
+                name: distro.clone(),
+                kind: ShellKind::Wsl { distro },
+                command,
+                ..Profile::default()
+            });
         }
     }
     out
@@ -138,14 +221,21 @@ pub fn detect() -> Vec<Profile> {
 
 fn is_drive_path(p: &str) -> bool {
     let b = p.as_bytes();
-    b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b.len() == 2 || b[2] == b'\\' || b[2] == b'/')
+    b.len() >= 2
+        && b[0].is_ascii_alphabetic()
+        && b[1] == b':'
+        && (b.len() == 2 || b[2] == b'\\' || b[2] == b'/')
 }
 
 /// `C:\a\b` → `/mnt/c/a/b`; a POSIX path is returned as is.
 pub fn to_wsl_path(p: &str) -> String {
     if is_drive_path(p) {
         let rest = p[2..].replace('\\', "/");
-        return format!("/mnt/{}{}", p[..1].to_ascii_lowercase(), rest.trim_end_matches('/'));
+        return format!(
+            "/mnt/{}{}",
+            p[..1].to_ascii_lowercase(),
+            rest.trim_end_matches('/')
+        );
     }
     p.to_string()
 }
@@ -155,15 +245,21 @@ pub fn to_wsl_path(p: &str) -> String {
 pub fn process_cwd(p: &Profile, cwd: Option<&str>) -> Option<String> {
     match p.kind {
         ShellKind::Wsl { .. } => None,
-        _ => cwd.filter(|c| is_drive_path(c) || c.starts_with(r"\\")).map(str::to_string),
+        _ => cwd
+            .filter(|c| is_drive_path(c) || c.starts_with(r"\\"))
+            .map(str::to_string),
     }
 }
 
-/// `existing` WSLENV plus the variables the integration scripts and agent hooks (`wr.exe hook`) read.
+/// `existing` WSLENV plus the variables the integration scripts and agent hooks (`bratan-cli.exe hook`) read.
 pub fn wslenv_with(existing: Option<&str>) -> String {
-    let mut parts: Vec<&str> = existing.unwrap_or("").split(':').filter(|s| !s.is_empty()).collect();
-    for v in ["TERM_PROGRAM", "WRAITH_PANE_ID", "WRAITH_PIPE"] {
-        if !parts.contains(&v) {
+    let mut parts: Vec<&str> = existing
+        .unwrap_or("")
+        .split(':')
+        .filter(|s| !s.is_empty())
+        .collect();
+    for v in ["TERM_PROGRAM", "BRATAN_PANE_ID", "BRATAN_PIPE", "COLORTERM"] {
+        if !parts.iter().any(|part| part.split('/').next() == Some(v)) {
             parts.push(v);
         }
     }
@@ -171,7 +267,11 @@ pub fn wslenv_with(existing: Option<&str>) -> String {
 }
 
 fn quote_arg(s: &str) -> String {
-    if s.contains([' ', '\t', '"']) { format!("\"{}\"", s.replace('"', "\\\"")) } else { s.to_string() }
+    if s.contains([' ', '\t', '"']) {
+        format!("\"{}\"", s.replace('"', "\\\""))
+    } else {
+        s.to_string()
+    }
 }
 
 /// The command line that starts `p`. With `integrate`, a recognised shell is started so it loads the
@@ -179,15 +279,37 @@ fn quote_arg(s: &str) -> String {
 pub fn spawn_command(p: &Profile, cwd: Option<&str>, scripts: &Path, integrate: bool) -> String {
     let (_, args) = split_command(&p.command);
     let args = format!(" {} ", args.to_ascii_lowercase());
-    let has = |flags: &[&str]| flags.iter().any(|f| args.contains(&format!(" {f} ")) || args.contains(&format!(" {f}=")));
+    let has = |flags: &[&str]| {
+        flags
+            .iter()
+            .any(|f| args.contains(&format!(" {f} ")) || args.contains(&format!(" {f}=")))
+    };
     let script = |name: &str| scripts.join(name);
     match &p.kind {
-        ShellKind::Pwsh | ShellKind::WindowsPowerShell if integrate && !has(&["-command", "-c", "-file", "-f", "-encodedcommand", "-noexit"]) => {
-            let path = script("integration.ps1").display().to_string().replace('\'', "''");
+        ShellKind::Pwsh | ShellKind::WindowsPowerShell
+            if integrate
+                && !has(&[
+                    "-command",
+                    "-c",
+                    "-file",
+                    "-f",
+                    "-encodedcommand",
+                    "-noexit",
+                ]) =>
+        {
+            let path = script("integration.ps1")
+                .display()
+                .to_string()
+                .replace('\'', "''");
             format!("{} -NoExit -Command \". '{path}'\"", p.command)
         }
-        ShellKind::Bash if integrate && !has(&["--rcfile", "--init-file", "--login", "-l", "-c", "--norc"]) => {
-            let path = script("integration.bash").display().to_string().replace('\\', "/");
+        ShellKind::Bash
+            if integrate && !has(&["--rcfile", "--init-file", "--login", "-l", "-c", "--norc"]) =>
+        {
+            let path = script("integration.bash")
+                .display()
+                .to_string()
+                .replace('\\', "/");
             format!("{} --rcfile \"{path}\"", p.command)
         }
         ShellKind::Wsl { .. } => {
@@ -200,7 +322,7 @@ pub fn spawn_command(p: &Profile, cwd: Option<&str>, scripts: &Path, integrate: 
                 let zdir = to_wsl_path(&script("zsh").display().to_string());
                 // Run the user's own shell (bash or zsh) with the integration loaded; anything else, plain.
                 cmd.push_str(&format!(
-                    " -e sh -c \"s=${{SHELL:-/bin/sh}}; case $s in *bash) exec $s --rcfile '{rc}' -i;; *zsh) WRAITH_ORIG_ZDOTDIR=${{ZDOTDIR:-$HOME}} ZDOTDIR='{zdir}' exec $s -i;; *) exec $s -l;; esac\""
+                    " -e sh -c \"s=${{SHELL:-/bin/sh}}; case $s in *bash) exec $s --rcfile '{rc}' -i;; *zsh) BRATAN_ORIG_ZDOTDIR=${{ZDOTDIR:-$HOME}} ZDOTDIR='{zdir}' exec $s -i;; *) exec $s -l;; esac\""
                 ));
             }
             cmd

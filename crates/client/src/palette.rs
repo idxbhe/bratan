@@ -1,7 +1,7 @@
 //! Command palette and workspace picker (spec §4.2): fuzzy matching and the list state. Pure; the
 //! window draws it and routes keys here while it is open.
-use wraith_config::{Action, Keybind, TriggerKey, WorkspaceDef, all_actions};
-use wraith_proto::model::{ModelSnapshot, WorkspaceId};
+use bratan_config::{Action, Keybind, TriggerKey, WorkspaceDef, all_actions};
+use bratan_proto::model::{ModelSnapshot, TabId, WorkspaceId};
 
 /// Subsequence match of `query` in `text`, case-insensitive. Higher is better: consecutive letters and
 /// word starts score more, gaps cost a little. Empty query matches everything with 0.
@@ -37,6 +37,9 @@ pub enum Mode {
     MoveTab,
     /// The query is the new name for this workspace; there are no rows.
     Rename(WorkspaceId),
+    RenameTab(TabId),
+    ConfirmTab(TabId),
+    TabMenu(TabId, i32, i32),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -71,13 +74,23 @@ pub struct Palette {
 
 impl Palette {
     pub fn new(mode: Mode, items: Vec<Item>) -> Palette {
-        Palette { mode, query: String::new(), items, selected: 0, top: 0 }
+        Palette {
+            mode,
+            query: String::new(),
+            items,
+            selected: 0,
+            top: 0,
+        }
     }
 
     /// The rows that match the query, best first (original order for an empty query).
     pub fn visible(&self) -> Vec<&Item> {
-        let mut scored: Vec<(i32, usize, &Item)> =
-            self.items.iter().enumerate().filter_map(|(i, it)| fuzzy(&self.query, &it.label).map(|s| (s, i, it))).collect();
+        let mut scored: Vec<(i32, usize, &Item)> = self
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(i, it)| fuzzy(&self.query, &it.label).map(|s| (s, i, it)))
+            .collect();
         scored.sort_by_key(|&(s, i, _)| (-s, i));
         scored.into_iter().map(|(_, _, it)| it).collect()
     }
@@ -89,7 +102,11 @@ impl Palette {
 
     fn keep_visible(&mut self) {
         let n = self.visible().len();
-        self.top = self.top.min(self.selected).max((self.selected + 1).saturating_sub(SHOWN)).min(n.saturating_sub(SHOWN));
+        self.top = self
+            .top
+            .min(self.selected)
+            .max((self.selected + 1).saturating_sub(SHOWN))
+            .min(n.saturating_sub(SHOWN));
     }
 
     /// Select row `i` of `visible()` (clamped).
@@ -128,12 +145,17 @@ impl Palette {
 
 /// `Ctrl+Shift+T`, or `Ctrl+A > C` for a sequence.
 pub fn trigger_text(kb: &Keybind) -> String {
-    use wraith_proto::Mods;
+    use bratan_proto::Mods;
     kb.trigger
         .iter()
         .map(|t| {
             let mut s = String::new();
-            for (bit, name) in [(Mods::CTRL, "Ctrl"), (Mods::ALT, "Alt"), (Mods::SHIFT, "Shift"), (Mods::SUPER, "Super")] {
+            for (bit, name) in [
+                (Mods::CTRL, "Ctrl"),
+                (Mods::ALT, "Alt"),
+                (Mods::SHIFT, "Shift"),
+                (Mods::SUPER, "Super"),
+            ] {
                 if t.mods.has(bit) {
                     s.push_str(name);
                     s.push('+');
@@ -142,22 +164,26 @@ pub fn trigger_text(kb: &Keybind) -> String {
             match &t.key {
                 TriggerKey::Char(c) => s.extend(c.to_uppercase()),
                 TriggerKey::Physical(code) => s.push_str(code),
-                TriggerKey::Named(n) => s.push_str(match n.as_str() {
-                    "plus" => "+".to_string(),
-                    "minus" => "-".to_string(),
-                    "equal" => "=".to_string(),
-                    "comma" => ",".to_string(),
-                    "period" => ".".to_string(),
-                    other => other
-                        .split('_')
-                        .map(|w| {
-                            let mut c = w.chars();
-                            c.next().map(|f| f.to_uppercase().chain(c).collect::<String>()).unwrap_or_default()
-                        })
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                }
-                .as_str()),
+                TriggerKey::Named(n) => s.push_str(
+                    match n.as_str() {
+                        "plus" => "+".to_string(),
+                        "minus" => "-".to_string(),
+                        "equal" => "=".to_string(),
+                        "comma" => ",".to_string(),
+                        "period" => ".".to_string(),
+                        other => other
+                            .split('_')
+                            .map(|w| {
+                                let mut c = w.chars();
+                                c.next()
+                                    .map(|f| f.to_uppercase().chain(c).collect::<String>())
+                                    .unwrap_or_default()
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" "),
+                    }
+                    .as_str(),
+                ),
             }
             s
         })
@@ -168,9 +194,12 @@ pub fn trigger_text(kb: &Keybind) -> String {
 fn group_of(a: Action) -> (usize, &'static str) {
     use Action::*;
     match a {
-        NewWorkspace | CloseWorkspace | RenameWorkspace | NextWorkspace | PreviousWorkspace | WorkspacePicker => (0, "Workspaces"),
-        NewTab | CloseTab | NextTab | PreviousTab | GotoTab(_) | MoveTabToWorkspace | NewTabProfile(_) | OpenNewTabMenu => (1, "Tabs"),
-        NewSplit(_) | GotoSplit(_) | ToggleSplitZoom | ResizeSplit(..) | EqualizeSplits | CloseSurface | Find => (2, "Panes"),
+        NewWorkspace | CloseWorkspace | RenameWorkspace | NextWorkspace | PreviousWorkspace
+        | WorkspacePicker => (0, "Workspaces"),
+        NewTab | CloseTab | NextTab | PreviousTab | GotoTab(_) | MoveTabToWorkspace
+        | NewTabProfile(_) | OpenNewTabMenu => (1, "Tabs"),
+        NewSplit(_) | GotoSplit(_) | ToggleSplitZoom | ResizeSplit(..) | EqualizeSplits
+        | CloseSurface | Find => (2, "Panes"),
         _ => (3, "Window"),
     }
 }
@@ -178,7 +207,9 @@ fn group_of(a: Action) -> (usize, &'static str) {
 fn humanize(name: &str) -> String {
     let s = name.replace(['_', ':', ','], " ");
     let mut c = s.chars();
-    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
 }
 
 /// Every named action with its current keybinding, grouped Workspaces / Tabs / Panes / Window.
@@ -187,8 +218,20 @@ pub fn palette_items(binds: &[Keybind]) -> Vec<Item> {
         .into_iter()
         .map(|(a, name)| {
             let (rank, group) = group_of(a);
-            let detail = binds.iter().find(|k| k.action == a).map(trigger_text).unwrap_or_default();
-            (rank, Item { label: humanize(name), detail, group, choice: Choice::Action(a) })
+            let detail = binds
+                .iter()
+                .find(|k| k.action == a)
+                .map(trigger_text)
+                .unwrap_or_default();
+            (
+                rank,
+                Item {
+                    label: humanize(name),
+                    detail,
+                    group,
+                    choice: Choice::Action(a),
+                },
+            )
         })
         .collect();
     items.sort_by_key(|(rank, _)| *rank);
@@ -202,32 +245,64 @@ pub fn profile_items(profiles: &[String], binds: &[Keybind]) -> Vec<Item> {
         .enumerate()
         .filter_map(|(i, name)| {
             let a = Action::NewTabProfile(u8::try_from(i + 1).ok()?);
-            let detail = binds.iter().find(|k| k.action == a).map(trigger_text).unwrap_or_default();
-            Some(Item { label: format!("New tab: {name}"), detail, group: "Tabs", choice: Choice::Action(a) })
+            let detail = binds
+                .iter()
+                .find(|k| k.action == a)
+                .map(trigger_text)
+                .unwrap_or_default();
+            Some(Item {
+                label: format!("New tab: {name}"),
+                detail,
+                group: "Tabs",
+                choice: Choice::Action(a),
+            })
         })
         .collect()
 }
 
 fn last_component(path: &str) -> String {
-    path.trim_end_matches(['\\', '/']).rsplit(['\\', '/']).next().unwrap_or(path).to_string()
+    path.trim_end_matches(['\\', '/'])
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(path)
+        .to_string()
 }
 
 /// Open workspaces, then configured ones not open yet, then directories recently used by a pane.
 pub fn picker_items(snap: &ModelSnapshot, configured: &[WorkspaceDef]) -> Vec<Item> {
     let mut items = Vec::new();
     for w in &snap.workspaces {
-        let detail = if w.attached { "open in a window" } else { "open" };
-        items.push(Item { label: w.name.clone(), detail: detail.into(), group: "Open", choice: Choice::Workspace(w.id) });
+        let detail = if w.attached {
+            "open in a window"
+        } else {
+            "open"
+        };
+        items.push(Item {
+            label: w.name.clone(),
+            detail: detail.into(),
+            group: "Open",
+            choice: Choice::Workspace(w.id),
+        });
     }
     for (i, def) in configured.iter().enumerate() {
         if !snap.workspaces.iter().any(|w| w.name == def.name) {
-            items.push(Item { label: def.name.clone(), detail: def.dir.clone().unwrap_or_default(), group: "Configured", choice: Choice::ConfiguredWorkspace(i) });
+            items.push(Item {
+                label: def.name.clone(),
+                detail: def.dir.clone().unwrap_or_default(),
+                group: "Configured",
+                choice: Choice::ConfiguredWorkspace(i),
+            });
         }
     }
     let mut seen = std::collections::HashSet::new();
     for dir in snap.panes.iter().filter_map(|p| p.cwd.as_deref()) {
         if seen.insert(dir.to_lowercase().trim_end_matches(['\\', '/']).to_string()) {
-            items.push(Item { label: last_component(dir), detail: dir.to_string(), group: "Recent", choice: Choice::Directory(dir.to_string()) });
+            items.push(Item {
+                label: last_component(dir),
+                detail: dir.to_string(),
+                group: "Recent",
+                choice: Choice::Directory(dir.to_string()),
+            });
         }
     }
     items
@@ -238,6 +313,11 @@ pub fn move_tab_items(snap: &ModelSnapshot, current: WorkspaceId) -> Vec<Item> {
     snap.workspaces
         .iter()
         .filter(|w| w.id != current)
-        .map(|w| Item { label: w.name.clone(), detail: String::new(), group: "Workspaces", choice: Choice::Workspace(w.id) })
+        .map(|w| Item {
+            label: w.name.clone(),
+            detail: String::new(),
+            group: "Workspaces",
+            choice: Choice::Workspace(w.id),
+        })
         .collect()
 }

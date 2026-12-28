@@ -1,14 +1,16 @@
-//! Win32 keyboard and IME → `wraith_proto::KeyEvent`.
+//! Win32 keyboard and IME → `bratan_proto::KeyEvent`.
 //! We translate keys ourselves (no `TranslateMessage`), so dead-key state lives in exactly one place.
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows::Win32::UI::Input::Ime::{
-    CANDIDATEFORM, CFS_EXCLUDE, CFS_POINT, COMPOSITIONFORM, GCS_COMPSTR, GCS_RESULTSTR, ImmGetCompositionStringW,
-    ImmGetContext, ImmReleaseContext, ImmSetCandidateWindow, ImmSetCompositionWindow,
+    CANDIDATEFORM, CFS_EXCLUDE, CFS_POINT, COMPOSITIONFORM, GCS_COMPSTR, GCS_RESULTSTR,
+    ImmGetCompositionStringW, ImmGetContext, ImmReleaseContext, ImmSetCandidateWindow,
+    ImmSetCompositionWindow,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    HKL, ToUnicodeEx, VK_CAPITAL, VK_PROCESSKEY, VK_CONTROL, VK_LCONTROL, VK_LWIN, VK_MENU, VK_NUMLOCK, VK_RMENU, VK_RWIN, VK_SHIFT,
+    HKL, ToUnicodeEx, VK_CAPITAL, VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LWIN, VK_MENU, VK_NUMLOCK,
+    VK_PACKET, VK_PROCESSKEY, VK_RCONTROL, VK_RMENU, VK_RWIN, VK_SCROLL, VK_SHIFT,
 };
-use wraith_proto::{KeyAction, KeyCode, KeyEvent, Mods};
+use bratan_proto::{KeyAction, KeyCode, KeyEvent, Mods};
 
 #[derive(Default)]
 pub struct KeyTranslator {
@@ -46,9 +48,24 @@ fn mods(s: &[u8; 256]) -> Mods {
 ///
 /// Flags 0 lets the kernel keep dead-key state (we are its only caller, no TranslateMessage);
 /// `KEEP_DEAD_KEYS` leaves that state alone.
-fn to_unicode(vk: u16, scancode: u16, state: &[u8; 256], flags: u32, hkl: HKL) -> Result<Option<String>, ()> {
+fn to_unicode(
+    vk: u16,
+    scancode: u16,
+    state: &[u8; 256],
+    flags: u32,
+    hkl: HKL,
+) -> Result<Option<String>, ()> {
     let mut buf = [0u16; 8];
-    let n = unsafe { ToUnicodeEx(u32::from(vk), u32::from(scancode), state, &mut buf, flags, Some(hkl)) };
+    let n = unsafe {
+        ToUnicodeEx(
+            u32::from(vk),
+            u32::from(scancode),
+            state,
+            &mut buf,
+            flags,
+            Some(hkl),
+        )
+    };
     match n {
         n if n < 0 => Err(()),
         0 => Ok(None),
@@ -62,12 +79,59 @@ const KEEP_DEAD_KEYS: u32 = 1 << 2;
 fn unshifted(vk: u16, scancode: u16, hkl: HKL) -> Option<char> {
     let text = to_unicode(vk, scancode, &[0; 256], KEEP_DEAD_KEYS, hkl).ok()??;
     let mut chars = text.chars();
-    chars.next().filter(|c| !c.is_control() && chars.next().is_none())
+    chars
+        .next()
+        .filter(|c| !c.is_control() && chars.next().is_none())
+}
+
+fn win32_key(
+    vk: u16,
+    scan: u16,
+    extended: bool,
+    state: &[u8; 256],
+    text: Option<&str>,
+) -> Option<bratan_proto::Win32Key> {
+    if vk == VK_PACKET.0 || vk == VK_PROCESSKEY.0 {
+        return None;
+    }
+    // KEY_EVENT_RECORD.dwControlKeyState uses different bits from Mods.
+    let mut control_state = if extended { 0x100 } else { 0 };
+    for (key, bit) in [
+        (VK_RMENU, 1),
+        (VK_LMENU, 2),
+        (VK_RCONTROL, 4),
+        (VK_LCONTROL, 8),
+        (VK_SHIFT, 16),
+    ] {
+        if down(state, key.0) {
+            control_state |= bit;
+        }
+    }
+    for (key, bit) in [(VK_NUMLOCK, 32), (VK_SCROLL, 64), (VK_CAPITAL, 128)] {
+        if state[key.0 as usize] & 1 != 0 {
+            control_state |= bit;
+        }
+    }
+    Some(bratan_proto::Win32Key {
+        vk,
+        scan,
+        control_state,
+        repeat_count: 1,
+        units: text.unwrap_or_default().encode_utf16().collect(),
+    })
 }
 
 impl KeyTranslator {
     /// `None` for a dead key (its text arrives with the next key) or a key that produces nothing to send.
-    pub fn on_keydown(&mut self, vk: u16, scancode: u16, extended: bool, repeat: bool, state: &[u8; 256], hkl: HKL) -> Option<KeyEvent> {
+    pub fn on_keydown(
+        &mut self,
+        vk: u16,
+        scancode: u16,
+        extended: bool,
+        repeat: bool,
+        state: &[u8; 256],
+        hkl: HKL,
+    ) -> Option<KeyEvent> {
         if vk == VK_PROCESSKEY.0 {
             return None; // The IME owns it; text arrives as WM_IME_COMPOSITION.
         }
@@ -79,6 +143,7 @@ impl KeyTranslator {
             Err(()) => return None,
             Ok(t) => t,
         };
+        let win32 = win32_key(vk, scancode, extended, state, text.as_deref());
         let text = match text {
             Some(t) if t.chars().any(char::is_control) => None,
             Some(t) if altgr => {
@@ -89,11 +154,42 @@ impl KeyTranslator {
             Some(_) if m.has(Mods::CTRL) => None,
             t => t,
         };
-        Some(KeyEvent { code, mods: m, text, action: if repeat { KeyAction::Repeat } else { KeyAction::Press }, composing: false, unshifted: unshifted(vk, scancode, hkl) })
+        Some(KeyEvent {
+            code,
+            mods: m,
+            text,
+            action: if repeat {
+                KeyAction::Repeat
+            } else {
+                KeyAction::Press
+            },
+            composing: false,
+            unshifted: unshifted(vk, scancode, hkl),
+            win32,
+        })
     }
 
-    pub fn on_keyup(&mut self, vk: u16, scancode: u16, extended: bool, state: &[u8; 256], hkl: HKL) -> KeyEvent {
-        KeyEvent { code: scancode_to_code(scancode, extended), mods: mods(state), text: None, action: KeyAction::Release, composing: false, unshifted: unshifted(vk, scancode, hkl) }
+    pub fn on_keyup(
+        &mut self,
+        vk: u16,
+        scancode: u16,
+        extended: bool,
+        state: &[u8; 256],
+        hkl: HKL,
+    ) -> KeyEvent {
+        let translated = to_unicode(vk, scancode, state, KEEP_DEAD_KEYS, hkl)
+            .ok()
+            .flatten();
+        let win32 = win32_key(vk, scancode, extended, state, translated.as_deref());
+        KeyEvent {
+            code: scancode_to_code(scancode, extended),
+            mods: mods(state),
+            text: None,
+            action: KeyAction::Release,
+            composing: false,
+            unshifted: unshifted(vk, scancode, hkl),
+            win32,
+        }
     }
 }
 
@@ -213,7 +309,19 @@ pub fn scancode_to_code(sc: u16, extended: bool) -> KeyCode {
         t
     };
     match sc {
-        0x64..=0x6E => [K::F13, K::F14, K::F15, K::F16, K::F17, K::F18, K::F19, K::F20, K::F21, K::F22, K::F23][(sc - 0x64) as usize],
+        0x64..=0x6E => [
+            K::F13,
+            K::F14,
+            K::F15,
+            K::F16,
+            K::F17,
+            K::F18,
+            K::F19,
+            K::F20,
+            K::F21,
+            K::F22,
+            K::F23,
+        ][(sc - 0x64) as usize],
         0x76 => K::F24,
         _ => ROW.get(sc as usize).copied().unwrap_or(K::Unidentified),
     }
@@ -226,7 +334,7 @@ pub enum ImeUpdate {
     None,
 }
 
-/// IME state: the text being composed, which Wraith draws at the cursor (spec §6.2).
+/// IME state: the text being composed, which Bratan draws at the cursor (spec §6.2).
 #[derive(Default)]
 pub struct Ime {
     preedit: String,
@@ -234,7 +342,12 @@ pub struct Ime {
 
 /// Cell where composition text of `width_cells` starts: the cursor, moved left so the text fits in
 /// `cols`; the bottom-left cell when the cursor is hidden.
-pub fn preedit_origin(cursor: Option<(u16, u16)>, cols: u16, rows: u16, width_cells: u16) -> (u16, u16) {
+pub fn preedit_origin(
+    cursor: Option<(u16, u16)>,
+    cols: u16,
+    rows: u16,
+    width_cells: u16,
+) -> (u16, u16) {
     match cursor {
         Some((x, y)) => (x.min(cols.saturating_sub(width_cells)), y),
         None => (0, rows.saturating_sub(1)),
@@ -310,13 +423,22 @@ impl Ime {
             if ctx.is_invalid() {
                 return;
             }
-            let comp = COMPOSITIONFORM { dwStyle: CFS_POINT, ptCurrentPos: POINT { x: x_px, y: y_px }, rcArea: RECT::default() };
+            let comp = COMPOSITIONFORM {
+                dwStyle: CFS_POINT,
+                ptCurrentPos: POINT { x: x_px, y: y_px },
+                rcArea: RECT::default(),
+            };
             let _ = ImmSetCompositionWindow(ctx, &comp);
             let cand = CANDIDATEFORM {
                 dwIndex: 0,
                 dwStyle: CFS_EXCLUDE,
                 ptCurrentPos: POINT { x: x_px, y: y_px },
-                rcArea: RECT { left: x_px, top: y_px, right: x_px + 1, bottom: y_px + cell_h },
+                rcArea: RECT {
+                    left: x_px,
+                    top: y_px,
+                    right: x_px + 1,
+                    bottom: y_px + cell_h,
+                },
             };
             let _ = ImmSetCandidateWindow(ctx, &cand);
             let _ = ImmReleaseContext(hwnd, ctx);

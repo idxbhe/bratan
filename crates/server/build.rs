@@ -10,12 +10,15 @@ const VERSION: &str = "1.25.260930003";
 const SHA256: &str = "02b07b349af66d801159bdf9e440d4a1ce78bb951f37fc8609731665afdae7ee";
 const FILES: &[(&str, &str)] = &[
     ("runtimes/win-x64/native/conpty.dll", "conpty.dll"),
-    ("build/native/runtimes/x64/OpenConsole.exe", "OpenConsole.exe"),
+    (
+        "build/native/runtimes/x64/OpenConsole.exe",
+        "OpenConsole.exe",
+    ),
 ];
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-env-changed=WRAITH_CONPTY_DIR");
+    println!("cargo:rerun-if-env-changed=BRATAN_CONPTY_DIR");
     if env::var("CARGO_CFG_WINDOWS").is_err() {
         return;
     }
@@ -32,14 +35,19 @@ fn main() {
     let dests = [profile.clone(), profile.join("deps")];
     // Cargo 1.100 runs each test exe from its own directory, so nothing we copy lands beside it;
     // debug builds fall back to this fixed path (see pty::default_backend).
-    println!("cargo:rustc-env=WRAITH_CONPTY_DEV_DLL={}", profile.join("conpty.dll").display());
+    println!(
+        "cargo:rustc-env=BRATAN_CONPTY_DEV_DLL={}",
+        profile.join("conpty.dll").display()
+    );
 
-    let result = match env::var_os("WRAITH_CONPTY_DIR") {
+    let result = match env::var_os("BRATAN_CONPTY_DIR") {
         Some(dir) => copy_dir(Path::new(&dir), &dests),
         None => fetch(&out).and_then(|pkg| extract(&pkg, &dests)),
     };
     if let Err(e) = result {
-        println!("cargo:warning=bundled ConPTY unavailable ({e}); panes will use inbox ConPTY without inline images");
+        println!(
+            "cargo:warning=bundled ConPTY unavailable ({e}); panes will use inbox ConPTY without inline images"
+        );
     }
 }
 
@@ -70,7 +78,10 @@ fn fetch(out: &Path) -> Result<PathBuf, String> {
 
 fn sha256(p: &Path) -> Result<String, String> {
     let bytes = fs::read(p).map_err(|e| e.to_string())?;
-    Ok(Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect())
+    Ok(Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
 }
 
 fn extract(pkg: &Path, dests: &[PathBuf]) -> Result<(), String> {

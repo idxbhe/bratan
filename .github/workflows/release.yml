@@ -24,7 +24,7 @@ jobs:
           version: ${{ steps.zig.outputs.version }}
       - run: ./scripts/check-zig.ps1
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --workspace
+      - run: cargo test --workspace --no-fail-fast -- --test-threads=1
       - name: Build dist zip
         id: dist
         run: |
@@ -34,4 +34,4 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:GITHUB_REF_NAME "${{ steps.dist.outputs.zip }}" --title "Wraith $env:GITHUB_REF_NAME" --generate-notes --verify-tag
+        run: gh release create $env:GITHUB_REF_NAME "${{ steps.dist.outputs.zip }}" --title "Bratan $env:GITHUB_REF_NAME" --generate-notes --verify-tag

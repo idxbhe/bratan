@@ -1,13 +1,20 @@
 //! The layout state machine (spec §4.1): workspaces, tabs and pane trees. It never touches a
 //! process; every command returns the `Effect`s the session must carry out, so each rule is
 //! testable without ConPTY.
+mod migration;
+
 use serde::{Deserialize, Serialize};
-use wraith_proto::model::{AgentInfo, Axis, ModelCmd, ModelSnapshot, PaneMeta, PaneNode, Removal, Tab, TabId, Workspace, WorkspaceId};
-use wraith_proto::pane::SpawnOpts;
-use wraith_proto::wire::PaneId;
+use bratan_proto::model::{
+    AgentInfo, Axis, ModelCmd, ModelSnapshot, PaneMeta, PaneNode, Removal, Tab, TabId, Workspace,
+    WorkspaceId,
+};
+use bratan_proto::pane::SpawnOpts;
+use bratan_proto::wire::PaneId;
 
 const FILE_VERSION: u32 = 1;
-const COLORS: [u32; 8] = [0x3b82f6, 0x10b981, 0xf59e0b, 0xef4444, 0x8b5cf6, 0xec4899, 0x14b8a6, 0xf97316];
+const COLORS: [u32; 8] = [
+    0x3b82f6, 0x10b981, 0xf59e0b, 0xef4444, 0x8b5cf6, 0xec4899, 0x14b8a6, 0xf97316,
+];
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
@@ -44,13 +51,27 @@ impl Default for Model {
 
 impl Model {
     pub fn new() -> Model {
-        let mut m = Model { rev: 0, workspaces: vec![], tabs: vec![], panes: vec![], next_ws: 1, next_tab: 1, next_pane: 1, clock: 0 };
+        let mut m = Model {
+            rev: 0,
+            workspaces: vec![],
+            tabs: vec![],
+            panes: vec![],
+            next_ws: 1,
+            next_tab: 1,
+            next_pane: 1,
+            clock: 0,
+        };
         m.add_workspace(None, None, "");
         m
     }
 
     pub fn snapshot(&self) -> ModelSnapshot {
-        ModelSnapshot { rev: self.rev, workspaces: self.workspaces.clone(), tabs: self.tabs.clone(), panes: self.panes.clone() }
+        ModelSnapshot {
+            rev: self.rev,
+            workspaces: self.workspaces.clone(),
+            tabs: self.tabs.clone(),
+            panes: self.panes.clone(),
+        }
     }
 
     pub fn pane_ids(&self) -> Vec<PaneId> {
@@ -58,7 +79,10 @@ impl Model {
     }
 
     pub fn workspace_of(&self, pane: PaneId) -> Option<WorkspaceId> {
-        self.tabs.iter().find(|t| t.root.contains(pane)).map(|t| t.workspace)
+        self.tabs
+            .iter()
+            .find(|t| t.root.contains(pane))
+            .map(|t| t.workspace)
     }
 
     pub fn rev(&self) -> u64 {
@@ -101,12 +125,24 @@ impl Model {
         self.rev += 1;
     }
 
-    fn add_workspace(&mut self, name: Option<String>, root_dir: Option<String>, profile: &str) -> WorkspaceId {
+    fn add_workspace(
+        &mut self,
+        name: Option<String>,
+        root_dir: Option<String>,
+        profile: &str,
+    ) -> WorkspaceId {
         let id = self.next_ws;
         self.next_ws += 1;
         // The lowest "Workspace N" not already shown, so names follow what the user sees, not the id counter.
         let name = name.unwrap_or_else(|| {
-            let n = (1..).find(|n| !self.workspaces.iter().any(|w| w.name == format!("Workspace {n}"))).unwrap_or(id);
+            let n = (1..)
+                .find(|n| {
+                    !self
+                        .workspaces
+                        .iter()
+                        .any(|w| w.name == format!("Workspace {n}"))
+                })
+                .unwrap_or(id);
             format!("Workspace {n}")
         });
         self.workspaces.push(Workspace {
@@ -127,42 +163,86 @@ impl Model {
     fn add_pane(&mut self, profile: &str, spawn: &SpawnOpts) -> PaneId {
         let id = self.next_pane;
         self.next_pane += 1;
-        self.panes.push(PaneMeta { id, title: String::new(), cwd: spawn.cwd.clone(), exit: None, profile: profile.into(), cmdline: spawn.cmdline.clone(), agent: None });
+        self.panes.push(PaneMeta {
+            id,
+            title: String::new(),
+            cwd: spawn.cwd.clone(),
+            exit: None,
+            profile: profile.into(),
+            cmdline: spawn.cmdline.clone(),
+            agent: None,
+            unread: false,
+        });
         id
     }
 
-    fn add_tab(&mut self, workspace: WorkspaceId, profile: &str, spawn: &SpawnOpts, fx: &mut Vec<Effect>) -> (TabId, PaneId) {
+    fn add_tab(
+        &mut self,
+        workspace: WorkspaceId,
+        profile: &str,
+        spawn: &SpawnOpts,
+        fx: &mut Vec<Effect>,
+    ) -> (TabId, PaneId) {
         let pane = self.add_pane(profile, spawn);
         let id = self.next_tab;
         self.next_tab += 1;
-        self.tabs.push(Tab { id, workspace, title_override: None, root: PaneNode::Leaf(pane), focused: pane, zoomed: None });
+        self.tabs.push(Tab {
+            id,
+            workspace,
+            title_override: None,
+            root: PaneNode::Leaf(pane),
+            focused: pane,
+            zoomed: None,
+        });
         let ws = self.ws_mut(workspace).expect("checked by caller");
         ws.tabs.push(id);
         ws.active_tab = Some(id);
-        fx.push(Effect::Spawn { pane, spawn: spawn.clone() });
+        fx.push(Effect::Spawn {
+            pane,
+            spawn: spawn.clone(),
+        });
         (id, pane)
     }
 
     fn ws_mut(&mut self, id: WorkspaceId) -> Result<&mut Workspace, String> {
-        self.workspaces.iter_mut().find(|w| w.id == id).ok_or_else(|| format!("no workspace {id}"))
+        self.workspaces
+            .iter_mut()
+            .find(|w| w.id == id)
+            .ok_or_else(|| format!("no workspace {id}"))
     }
 
     fn tab_idx(&self, id: TabId) -> Result<usize, String> {
-        self.tabs.iter().position(|t| t.id == id).ok_or_else(|| format!("no tab {id}"))
+        self.tabs
+            .iter()
+            .position(|t| t.id == id)
+            .ok_or_else(|| format!("no tab {id}"))
     }
 
     fn tab_of_pane(&self, pane: PaneId) -> Result<usize, String> {
-        self.tabs.iter().position(|t| t.root.contains(pane)).ok_or_else(|| format!("no pane {pane}"))
+        self.tabs
+            .iter()
+            .position(|t| t.root.contains(pane))
+            .ok_or_else(|| format!("no pane {pane}"))
     }
 
     fn check_ws(&self, id: WorkspaceId) -> Result<(), String> {
-        self.workspaces.iter().any(|w| w.id == id).then_some(()).ok_or_else(|| format!("no workspace {id}"))
+        self.workspaces
+            .iter()
+            .any(|w| w.id == id)
+            .then_some(())
+            .ok_or_else(|| format!("no workspace {id}"))
     }
 
     pub fn apply(&mut self, cmd: ModelCmd) -> Result<Vec<Effect>, String> {
         let mut fx = Vec::new();
         match cmd {
-            ModelCmd::NewWorkspace { name, root_dir, profile, layout, spawn } => {
+            ModelCmd::NewWorkspace {
+                name,
+                root_dir,
+                profile,
+                layout,
+                spawn,
+            } => {
                 if !["single", "cols", "rows", "grid"].contains(&layout.as_str()) {
                     return Err(format!("unknown layout `{layout}`"));
                 }
@@ -172,7 +252,10 @@ impl Model {
                 let grow = |this: &mut Model, target: PaneId, axis: Axis, fx: &mut Vec<Effect>| {
                     let new = this.add_pane(&profile, &spawn);
                     this.tabs[idx].root.split(target, new, axis, false);
-                    fx.push(Effect::Spawn { pane: new, spawn: spawn.clone() });
+                    fx.push(Effect::Spawn {
+                        pane: new,
+                        spawn: spawn.clone(),
+                    });
                     new
                 };
                 match layout.as_str() {
@@ -195,7 +278,11 @@ impl Model {
                 self.remove_workspace(id, &mut fx);
             }
             ModelCmd::RenameWorkspace(id, name) => self.ws_mut(id)?.name = name,
-            ModelCmd::NewTab { workspace, profile, spawn } => {
+            ModelCmd::NewTab {
+                workspace,
+                profile,
+                spawn,
+            } => {
                 self.check_ws(workspace)?;
                 self.add_tab(workspace, &profile, &spawn, &mut fx);
             }
@@ -216,7 +303,13 @@ impl Model {
                 let i = self.tab_idx(tab)?;
                 self.tabs[i].title_override = title.filter(|t| !t.is_empty());
             }
-            ModelCmd::Split { pane, axis, new_first, profile, spawn } => {
+            ModelCmd::Split {
+                pane,
+                axis,
+                new_first,
+                profile,
+                spawn,
+            } => {
                 let i = self.tab_of_pane(pane)?;
                 let new = self.add_pane(&profile, &spawn);
                 self.tabs[i].root.split(pane, new, axis, new_first);
@@ -268,7 +361,11 @@ impl Model {
             ModelCmd::ToggleZoom(tab) => {
                 let i = self.tab_idx(tab)?;
                 let t = &mut self.tabs[i];
-                t.zoomed = if t.zoomed.is_some() { None } else { Some(t.focused) };
+                t.zoomed = if t.zoomed.is_some() {
+                    None
+                } else {
+                    Some(t.focused)
+                };
             }
         }
         self.touch();
@@ -282,11 +379,17 @@ impl Model {
             self.panes.retain(|m| m.id != p);
             fx.push(Effect::Kill(p));
         }
-        let ws = self.ws_mut(t.workspace).expect("tab belongs to a workspace");
+        let ws = self
+            .ws_mut(t.workspace)
+            .expect("tab belongs to a workspace");
         let at = ws.tabs.iter().position(|&x| x == tab).unwrap_or(0);
         ws.tabs.retain(|&x| x != tab);
         if ws.active_tab == Some(tab) {
-            ws.active_tab = ws.tabs.get(at).or_else(|| at.checked_sub(1).and_then(|p| ws.tabs.get(p))).copied();
+            ws.active_tab = ws
+                .tabs
+                .get(at)
+                .or_else(|| at.checked_sub(1).and_then(|p| ws.tabs.get(p)))
+                .copied();
         }
         if ws.tabs.is_empty() {
             let id = ws.id;
@@ -295,7 +398,12 @@ impl Model {
     }
 
     fn remove_workspace(&mut self, id: WorkspaceId, fx: &mut Vec<Effect>) {
-        let tabs: Vec<TabId> = self.tabs.iter().filter(|t| t.workspace == id).map(|t| t.id).collect();
+        let tabs: Vec<TabId> = self
+            .tabs
+            .iter()
+            .filter(|t| t.workspace == id)
+            .map(|t| t.id)
+            .collect();
         for tab in tabs {
             let i = self.tab_idx(tab).expect("listed above");
             let t = self.tabs.remove(i);
@@ -317,7 +425,11 @@ impl Model {
         let at = src.tabs.iter().position(|&x| x == tab).unwrap_or(0);
         src.tabs.retain(|&x| x != tab);
         if src.active_tab == Some(tab) {
-            src.active_tab = src.tabs.get(at).or_else(|| at.checked_sub(1).and_then(|p| src.tabs.get(p))).copied();
+            src.active_tab = src
+                .tabs
+                .get(at)
+                .or_else(|| at.checked_sub(1).and_then(|p| src.tabs.get(p)))
+                .copied();
         }
         let emptied = src.tabs.is_empty();
         let dst = self.ws_mut(to).expect("checked by caller");
@@ -339,15 +451,44 @@ impl Model {
     }
 
     pub fn note_cwd(&mut self, pane: PaneId, cwd: String) -> bool {
-        self.edit_meta(pane, |p| (p.cwd.as_deref() != Some(cwd.as_str())).then(|| p.cwd = Some(cwd)))
+        self.edit_meta(pane, |p| {
+            (p.cwd.as_deref() != Some(cwd.as_str())).then(|| p.cwd = Some(cwd))
+        })
     }
 
     pub fn note_exit(&mut self, pane: PaneId, code: u32) -> bool {
-        self.edit_meta(pane, |p| (p.exit != Some(code)).then(|| p.exit = Some(code)))
+        self.edit_meta(pane, |p| {
+            (p.exit != Some(code)).then(|| p.exit = Some(code))
+        })
     }
 
     pub fn note_agent(&mut self, pane: PaneId, agent: Option<AgentInfo>) -> bool {
         self.edit_meta(pane, |p| (p.agent != agent).then(|| p.agent = agent))
+    }
+
+    pub fn note_notification(&mut self, pane: PaneId) -> bool {
+        self.edit_meta(pane, |p| (!p.unread).then(|| p.unread = true))
+    }
+
+    /// Seeing a tab acknowledges all its splits, independently of agent attention.
+    pub fn tab_seen(&mut self, tab: TabId) -> bool {
+        if !self.workspaces.iter().any(|w| w.active_tab == Some(tab)) {
+            return false;
+        }
+        let Some(t) = self.tabs.iter().find(|t| t.id == tab) else {
+            return false;
+        };
+        let mut changed = false;
+        for p in &mut self.panes {
+            if p.unread && t.root.contains(p.id) {
+                p.unread = false;
+                changed = true;
+            }
+        }
+        if changed {
+            self.touch();
+        }
+        changed
     }
 
     pub fn clear_exit(&mut self, pane: PaneId) -> bool {
@@ -374,15 +515,29 @@ impl Model {
 
     /// The detached workspace used most recently (highest `last_used`, then highest id).
     pub fn most_recent_detached(&self) -> Option<WorkspaceId> {
-        self.workspaces.iter().filter(|w| !w.attached && !w.quick).max_by_key(|w| (w.last_used, w.id)).map(|w| w.id)
+        self.workspaces
+            .iter()
+            .filter(|w| !w.attached && !w.quick)
+            .max_by_key(|w| (w.last_used, w.id))
+            .map(|w| w.id)
     }
 
     pub fn to_json(&self) -> String {
         let mut workspaces = self.workspaces.clone();
         workspaces.iter_mut().for_each(|w| w.attached = false);
         let mut panes = self.panes.clone();
-        panes.iter_mut().for_each(|p| p.agent = None); // agents are live state, gone after a restart
-        let saved = Saved { version: FILE_VERSION, workspaces, tabs: self.tabs.clone(), panes, clock: self.clock };
+        // Agent activity and unread bells belong to the running shells only.
+        for p in &mut panes {
+            p.agent = None;
+            p.unread = false;
+        }
+        let saved = Saved {
+            version: FILE_VERSION,
+            workspaces,
+            tabs: self.tabs.clone(),
+            panes,
+            clock: self.clock,
+        };
         serde_json::to_string_pretty(&saved).expect("model serializes")
     }
 
@@ -390,7 +545,10 @@ impl Model {
     pub fn from_json(s: &str) -> Result<Model, String> {
         let mut saved: Saved = serde_json::from_str(s).map_err(|e| e.to_string())?;
         if saved.version != FILE_VERSION {
-            return Err(format!("layout file version {} is not supported", saved.version));
+            return Err(format!(
+                "layout file version {} is not supported",
+                saved.version
+            ));
         }
         for w in &saved.workspaces {
             for t in &w.tabs {
@@ -401,10 +559,14 @@ impl Model {
         }
         for t in &saved.tabs {
             let leaves = t.root.leaves();
-            if !saved.workspaces.iter().any(|w| w.id == t.workspace) || !leaves.contains(&t.focused) {
+            if !saved.workspaces.iter().any(|w| w.id == t.workspace) || !leaves.contains(&t.focused)
+            {
                 return Err(format!("tab {} is inconsistent", t.id));
             }
-            if let Some(p) = leaves.iter().find(|p| !saved.panes.iter().any(|m| m.id == **p)) {
+            if let Some(p) = leaves
+                .iter()
+                .find(|p| !saved.panes.iter().any(|m| m.id == **p))
+            {
                 return Err(format!("tab {} names a missing pane {p}", t.id));
             }
         }
@@ -439,8 +601,10 @@ impl Model {
                     cmdline: p.cmdline.clone(),
                     // The last cwd may be a WSL path (its cmdline has its own --cd) or since deleted:
                     // CreateProcess fails on either, so such a pane starts in the server's directory.
-                    cwd: p.cwd.clone().filter(|c| std::path::Path::new(c).is_absolute() && std::path::Path::new(c).is_dir()),
-                    // The server's own environment dates from its start (after `wr update`, from the pane
+                    cwd: p.cwd.clone().filter(|c| {
+                        std::path::Path::new(c).is_absolute() && std::path::Path::new(c).is_dir()
+                    }),
+                    // The server's own environment dates from its start (after `bratan-cli update`, from the pane
                     // that ran it): take PATH and the rest from the registry, as new tabs do.
                     env: crate::pty::registry_env().unwrap_or_default(),
                     cols: 80,

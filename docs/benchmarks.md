@@ -1,20 +1,20 @@
 # Benchmarks
 
-`scripts\bench.ps1` measures a Wraith build and prints a markdown table. Each part of the run uses
-its own pipe, `APPDATA` and `LOCALAPPDATA`, so your own Wraith, config and layout are not touched.
-Wraith windows open on screen while it runs, so leave the machine alone for about a minute.
+`scripts\bench.ps1` measures a Bratan build and prints a markdown table. Each part of the run uses
+its own pipe, `APPDATA` and `LOCALAPPDATA`, so your own Bratan, config and layout are not touched.
+Bratan windows open on screen while it runs, so leave the machine alone for about a minute.
 
 ```powershell
-cargo build --release -p wraith-client -p wraith-cli
-scripts\bench.ps1                     # benches target\release\wraith.exe
-scripts\bench.ps1 -Exe other\wraith.exe -MB 64 -Keys 400 -Keep
+cargo build --release -p bratan-client -p bratan-cli
+scripts\bench.ps1                     # benches target\release\bratan.exe
+scripts\bench.ps1 -Exe other\bratan.exe -MB 64 -Keys 400 -Keep
 ```
 
-`-Keep` keeps the logs in `%TEMP%\wraith-bench-<pid>` so you can check the numbers.
+`-Keep` keeps the logs in `%TEMP%\bratan-bench-<pid>` so you can check the numbers.
 
 ## Results
 
-Wraith 0.5.0 (release build) · 13th Gen Intel Core i9-13900K · NVIDIA GeForce RTX 5070 Ti ·
+Wraith 0.5.0 (release build, before the Bratan rename) · 13th Gen Intel Core i9-13900K · NVIDIA GeForce RTX 5070 Ti ·
 Windows 11 · 2026-11-04
 
 | Measure | Result | Notes |

@@ -1,4 +1,4 @@
-//! The Wraith server: owns the layout model and every pane, and routes panes to the window that has
+//! The Bratan server: owns the layout model and every pane, and routes panes to the window that has
 //! their workspace attached (spec §3.3, §3.4, §4.1). One main loop owns all state; clients and panes
 //! talk to it through a channel, so a slow or dead client can never stall it.
 use std::collections::{HashMap, HashSet};
@@ -10,11 +10,11 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TrySendError, bounded, unbounded};
-use wraith_ipc::PipeListener;
-use wraith_proto::model::{ModelCmd, TabId, WorkspaceId};
-use wraith_agent::{Agent, Ctx, Source, became_visible, step, typed};
-use wraith_proto::pane::{AgentSignal, PaneCmd, PaneEvent, SpawnOpts};
-use wraith_proto::wire::{
+use bratan_agent::{Agent, Ctx, Source, became_visible, step, typed};
+use bratan_ipc::PipeListener;
+use bratan_proto::model::{ModelCmd, TabId, WorkspaceId};
+use bratan_proto::pane::{AgentSignal, PaneCmd, PaneEvent, SpawnOpts};
+use bratan_proto::wire::{
     ClientKind, ClientMsg, PROTO_VERSION, PaneId, PaneInfo, ServerMsg, read_frame, write_frame,
 };
 
@@ -43,9 +43,18 @@ fn snapshot_dir(layout: &Path) -> Option<PathBuf> {
 
 /// Delete saved histories of panes the layout no longer has.
 fn remove_stale_snapshots(layout: &Path, model: &Model) {
-    let Some(dir) = snapshot_dir(layout) else { return };
-    let Ok(entries) = std::fs::read_dir(&dir) else { return };
-    let live: HashSet<String> = model.snapshot().panes.iter().map(|p| format!("{}.snap", p.id)).collect();
+    let Some(dir) = snapshot_dir(layout) else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    let live: HashSet<String> = model
+        .snapshot()
+        .panes
+        .iter()
+        .map(|p| format!("{}.snap", p.id))
+        .collect();
     for e in entries.flatten() {
         if !live.contains(&e.file_name().to_string_lossy().to_string()) {
             let _ = std::fs::remove_file(e.path());
@@ -73,31 +82,38 @@ struct Client {
     /// When this window last came to the foreground, and whether it is there now.
     focused_at: Option<Instant>,
     foreground: bool,
-    /// `wr events`: gets every snapshot, like a window.
+    /// `bratan-cli events`: gets every snapshot, like a window.
     watch: bool,
     /// The quick terminal: it only ever shows a quick workspace (quick-terminal spec §4).
     quick: bool,
 }
 
-/// `WRAITH_LAYOUT_PATH`, else `%LOCALAPPDATA%\wraith\layout.json` (`wraith\admin\` when elevated).
+/// `BRATAN_LAYOUT_PATH`, else `%LOCALAPPDATA%\bratan\layout.json` (`bratan\admin\` when elevated).
 pub fn default_layout_path() -> PathBuf {
-    if let Some(p) = std::env::var_os("WRAITH_LAYOUT_PATH") {
+    if let Some(p) = std::env::var_os("BRATAN_LAYOUT_PATH") {
         return PathBuf::from(p);
     }
     let local = std::env::var_os("LOCALAPPDATA").map_or_else(|| PathBuf::from("."), PathBuf::from);
-    layout_path_in(&local, wraith_ipc::security::is_elevated())
+    layout_path_in(&local, bratan_ipc::security::is_elevated())
 }
 
 /// An elevated server has its own pipe and so its own layout and history: both number panes from 1.
 pub fn layout_path_in(local_app_data: &Path, elevated: bool) -> PathBuf {
-    let dir = local_app_data.join("wraith");
+    let dir = local_app_data.join("bratan");
     if elevated { dir.join("admin") } else { dir }.join("layout.json")
 }
 
 /// Serve `pipe` until a `ServerStop`, persisting the layout at `default_layout_path()`.
 /// `AddrInUse` if another server already owns the pipe.
 pub fn run_server(pipe: &str) -> io::Result<()> {
-    serve(pipe.to_string(), PipeListener::bind(pipe)?, Some(default_layout_path()))
+    let listener = PipeListener::bind(pipe)?;
+    if std::env::var_os("BRATAN_LAYOUT_PATH").is_none()
+        && let Some(local) = std::env::var_os("LOCALAPPDATA")
+        && let Err(e) = Model::import_wraith(Path::new(&local), bratan_ipc::security::is_elevated())
+    {
+        tracing::warn!("could not import Wraith session: {e}");
+    }
+    serve(pipe.to_string(), listener, Some(default_layout_path()))
 }
 
 /// Bind now (so clients can connect as soon as this returns), serve on a new thread without persistence.
@@ -106,7 +122,10 @@ pub fn spawn_server_thread(pipe: &str) -> io::Result<JoinHandle<io::Result<()>>>
 }
 
 /// Like `spawn_server_thread`, persisting the layout to `layout` when given.
-pub fn spawn_server_thread_at(pipe: &str, layout: Option<PathBuf>) -> io::Result<JoinHandle<io::Result<()>>> {
+pub fn spawn_server_thread_at(
+    pipe: &str,
+    layout: Option<PathBuf>,
+) -> io::Result<JoinHandle<io::Result<()>>> {
     let listener = PipeListener::bind(pipe)?;
     let pipe = pipe.to_string();
     Ok(thread::spawn(move || serve(pipe, listener, layout)))
@@ -122,12 +141,18 @@ fn load_model(path: &Path) -> Model {
             return Model::new();
         }
     };
-    let parsed = String::from_utf8(bytes).map_err(|e| e.to_string()).and_then(|s| Model::from_json(&s));
+    let parsed = String::from_utf8(bytes)
+        .map_err(|e| e.to_string())
+        .and_then(|s| Model::from_json(&s));
     match parsed {
         Ok(m) => m,
         Err(e) => {
             let bad = PathBuf::from(format!("{}.bad", path.display()));
-            tracing::warn!("layout {} is unusable ({e}); moved to {}", path.display(), bad.display());
+            tracing::warn!(
+                "layout {} is unusable ({e}); moved to {}",
+                path.display(),
+                bad.display()
+            );
             let _ = std::fs::remove_file(&bad);
             if let Err(e) = std::fs::rename(path, &bad) {
                 tracing::warn!("could not quarantine the layout file: {e}");
@@ -143,48 +168,50 @@ fn serve(pipe: String, mut listener: PipeListener, layout: Option<PathBuf>) -> i
     let accept = {
         let tx = tx.clone();
         let stopping = stopping.clone();
-        thread::Builder::new().name("wraith-accept".into()).spawn(move || {
-            let mut next: ClientId = 1;
-            loop {
-                let conn = match listener.accept() {
-                    Ok(c) => c,
-                    Err(e) => {
-                        // One bad connection must never stop the server from accepting the next.
-                        tracing::warn!("accept: {e}");
-                        thread::sleep(Duration::from_millis(100));
-                        continue;
-                    }
-                };
-                if stopping.load(Ordering::Acquire) {
-                    return; // drops the listener: the pipe name is free again
-                }
-                let id = next;
-                next += 1;
-                let (mut r, mut w) = conn.split();
-                let (out_tx, out_rx) = bounded::<ServerMsg>(CLIENT_QUEUE);
-                if tx.send(Ev::Connected(id, out_tx)).is_err() {
-                    return;
-                }
-                thread::spawn(move || {
-                    for m in out_rx {
-                        if write_frame(&mut w, &m).is_err() {
-                            break;
+        thread::Builder::new()
+            .name("bratan-accept".into())
+            .spawn(move || {
+                let mut next: ClientId = 1;
+                loop {
+                    let conn = match listener.accept() {
+                        Ok(c) => c,
+                        Err(e) => {
+                            // One bad connection must never stop the server from accepting the next.
+                            tracing::warn!("accept: {e}");
+                            thread::sleep(Duration::from_millis(100));
+                            continue;
                         }
+                    };
+                    if stopping.load(Ordering::Acquire) {
+                        return; // drops the listener: the pipe name is free again
                     }
-                    // Dropped (or gone): close the pipe so the client sees EOF instead of a silent server.
-                    w.disconnect();
-                });
-                let tx = tx.clone();
-                thread::spawn(move || {
-                    while let Ok(m) = read_frame::<ClientMsg>(&mut r) {
-                        if tx.send(Ev::Msg(id, m)).is_err() {
-                            return;
+                    let id = next;
+                    next += 1;
+                    let (mut r, mut w) = conn.split();
+                    let (out_tx, out_rx) = bounded::<ServerMsg>(CLIENT_QUEUE);
+                    if tx.send(Ev::Connected(id, out_tx)).is_err() {
+                        return;
+                    }
+                    thread::spawn(move || {
+                        for m in out_rx {
+                            if write_frame(&mut w, &m).is_err() {
+                                break;
+                            }
                         }
-                    }
-                    let _ = tx.send(Ev::Gone(id));
-                });
-            }
-        })?
+                        // Dropped (or gone): close the pipe so the client sees EOF instead of a silent server.
+                        w.disconnect();
+                    });
+                    let tx = tx.clone();
+                    thread::spawn(move || {
+                        while let Ok(m) = read_frame::<ClientMsg>(&mut r) {
+                            if tx.send(Ev::Msg(id, m)).is_err() {
+                                return;
+                            }
+                        }
+                        let _ = tx.send(Ev::Gone(id));
+                    });
+                }
+            })?
     };
     let model = layout.as_deref().map_or_else(Model::new, load_model);
     if let Some(l) = &layout {
@@ -205,12 +232,14 @@ fn serve(pipe: String, mut listener: PipeListener, layout: Option<PathBuf>) -> i
         push_due: None,
         last_push: now,
         epoch: now,
+        exit_when_idle: false,
+        stop_due: false,
     };
     server.restore();
     server.run(&rx);
     // Shells are gone (run dropped every pane). Wake the accept thread so it releases the pipe.
     stopping.store(true, Ordering::Release);
-    let _ = wraith_ipc::connect(&pipe);
+    let _ = bratan_ipc::connect(&pipe);
     let _ = accept.join();
     Ok(())
 }
@@ -232,6 +261,10 @@ struct Server {
     last_push: Instant,
     /// Zero of `AgentInfo::since`.
     epoch: Instant,
+    /// `server-exit-on-last-window`, as the window last told us.
+    exit_when_idle: bool,
+    /// Set when the last normal window is gone and the server must stop.
+    stop_due: bool,
 }
 
 impl Server {
@@ -264,12 +297,30 @@ impl Server {
             };
             match ev {
                 Ev::Connected(id, tx) => {
-                    self.clients.insert(id, Client { tx, kind: None, workspace: None, subs: HashSet::new(), refused: false, focused_at: None, foreground: false, watch: false, quick: false });
+                    self.clients.insert(
+                        id,
+                        Client {
+                            tx,
+                            kind: None,
+                            workspace: None,
+                            subs: HashSet::new(),
+                            refused: false,
+                            focused_at: None,
+                            foreground: false,
+                            watch: false,
+                            quick: false,
+                        },
+                    );
                 }
-                Ev::Gone(id) => self.drop_client(id),
+                Ev::Gone(id) => self.drop_client(id, true),
                 Ev::Pane(pane, ev) => self.pane_event(pane, ev),
                 // A greeted GUI or CLI client; a hook may only send agent events (see `client_msg`).
-                Ev::Msg(id, ClientMsg::ServerStop) if self.clients.get(&id).is_some_and(|c| c.kind.is_some_and(|k| k != ClientKind::Hook)) => {
+                Ev::Msg(id, ClientMsg::ServerStop)
+                    if self
+                        .clients
+                        .get(&id)
+                        .is_some_and(|c| c.kind.is_some_and(|k| k != ClientKind::Hook)) =>
+                {
                     tracing::info!("server stop requested by client {id}");
                     self.save();
                     self.save_scrollback(rx);
@@ -278,7 +329,19 @@ impl Server {
                 }
                 Ev::Msg(id, m) => self.client_msg(id, m),
             }
-            if self.layout.is_some() && self.model.rev() != self.saved_rev && self.save_due.is_none() {
+            if self.stop_due {
+                tracing::info!(
+                    "the last window closed; stopping the server (server-exit-on-last-window)"
+                );
+                self.save();
+                self.save_scrollback(rx);
+                self.panes.clear();
+                return;
+            }
+            if self.layout.is_some()
+                && self.model.rev() != self.saved_rev
+                && self.save_due.is_none()
+            {
                 self.save_due = Some(Instant::now() + SAVE_DELAY);
             }
         }
@@ -311,32 +374,74 @@ impl Server {
     }
 
     fn send(&mut self, id: ClientId, m: ServerMsg) {
-        let Some(c) = self.clients.get(&id) else { return };
+        let Some(c) = self.clients.get(&id) else {
+            return;
+        };
+        if c.kind == Some(ClientKind::Gui)
+            && c.tx.len() >= CLIENT_QUEUE / 4
+            && matches!(
+                m,
+                ServerMsg::Event {
+                    ev: PaneEvent::InputWritten { .. }
+                        | PaneEvent::Title(_)
+                        | PaneEvent::Cwd(_)
+                        | PaneEvent::Bell,
+                    ..
+                }
+            )
+        {
+            return;
+        }
         match c.tx.try_send(m) {
             Ok(()) => {}
-            // Too slow or dead: never let one client stall the server.
-            Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => {
-                tracing::warn!("client {id} not keeping up; dropping it");
-                self.drop_client(id);
+            Err(TrySendError::Full(_)) => {
+                tracing::warn!("client {id} output queue full; detaching without stopping shells");
+                self.drop_client(id, false);
             }
+            Err(TrySendError::Disconnected(_)) => self.drop_client(id, true),
         }
     }
 
     fn push_snapshot(&mut self) {
         (self.push_due, self.last_push) = (None, Instant::now());
+        let to: Vec<ClientId> = self
+            .clients
+            .iter()
+            .filter(|(_, c)| c.kind == Some(ClientKind::Gui) || c.watch)
+            .map(|(&id, _)| id)
+            .collect();
+        let Some((&last, rest)) = to.split_last() else {
+            return;
+        };
         let snap = self.model.snapshot();
-        let to: Vec<ClientId> =
-            self.clients.iter().filter(|(_, c)| c.kind == Some(ClientKind::Gui) || c.watch).map(|(&id, _)| id).collect();
-        for id in to {
+        for &id in rest {
             self.send(id, ServerMsg::Snapshot(snap.clone()));
         }
+        self.send(last, ServerMsg::Snapshot(snap));
     }
 
-    fn drop_client(&mut self, id: ClientId) {
-        let Some(c) = self.clients.remove(&id) else { return };
+    fn drop_client(&mut self, id: ClientId, closed: bool) {
+        let Some(c) = self.clients.remove(&id) else {
+            return;
+        };
         if let Some(ws) = c.workspace {
             self.model.set_attached(ws, false);
             self.push_snapshot();
+        }
+        if closed && c.kind == Some(ClientKind::Gui) && !c.quick && c.workspace.is_some() {
+            self.check_idle();
+        }
+    }
+
+    /// `server-exit-on-last-window`: nobody shows a workspace any more, so the shells have no window
+    /// to come back to. The quick terminal does not count as a window (it is hidden most of the time).
+    fn check_idle(&mut self) {
+        let showing = self
+            .clients
+            .values()
+            .any(|c| c.kind == Some(ClientKind::Gui) && !c.quick && c.workspace.is_some());
+        if self.exit_when_idle && !showing {
+            self.stop_due = true;
         }
     }
 
@@ -349,7 +454,12 @@ impl Server {
         if let Some(old) = old {
             self.model.set_attached(old, false);
         }
-        let holders: Vec<ClientId> = self.clients.iter().filter(|(_, c)| c.workspace == Some(ws)).map(|(&h, _)| h).collect();
+        let holders: Vec<ClientId> = self
+            .clients
+            .iter()
+            .filter(|(_, c)| c.workspace == Some(ws))
+            .map(|(&h, _)| h)
+            .collect();
         for h in holders {
             if let Some(c) = self.clients.get_mut(&h) {
                 c.workspace = None;
@@ -373,9 +483,15 @@ impl Server {
         }
         if let Some(w) = requested
             && self.model.is_quick(w)
-            && self.clients.iter().any(|(&h, c)| h != id && c.quick && c.workspace == Some(w))
+            && self
+                .clients
+                .iter()
+                .any(|(&h, c)| h != id && c.quick && c.workspace == Some(w))
         {
-            return self.send(id, ServerMsg::Error("the quick terminal is showing that workspace".into()));
+            return self.send(
+                id,
+                ServerMsg::Error("the quick terminal is showing that workspace".into()),
+            );
         }
         let ws = match requested {
             Some(w) if self.model.has_workspace(w) => w,
@@ -403,6 +519,7 @@ impl Server {
         };
         self.model.set_attached(ws, false);
         self.push_snapshot();
+        self.check_idle();
     }
 
     fn mine(&self, c: &Client, ws: Option<WorkspaceId>) -> bool {
@@ -411,15 +528,23 @@ impl Server {
 
     /// A GUI client may only touch its own workspace's panes and tabs (a CLI client, anything).
     fn owns_pane(&self, id: ClientId, pane: PaneId) -> bool {
-        self.clients.get(&id).is_some_and(|c| c.kind == Some(ClientKind::Cli) || self.mine(c, self.model.workspace_of(pane)))
+        self.clients.get(&id).is_some_and(|c| {
+            c.kind == Some(ClientKind::Cli) || self.mine(c, self.model.workspace_of(pane))
+        })
     }
 
     fn permitted(&self, id: ClientId, cmd: &ModelCmd) -> bool {
-        let Some(c) = self.clients.get(&id) else { return false };
+        let Some(c) = self.clients.get(&id) else {
+            return false;
+        };
         if c.kind == Some(ClientKind::Cli) {
             return true;
         }
-        let held_by_other = |ws: WorkspaceId| self.clients.iter().any(|(&h, o)| h != id && o.workspace == Some(ws));
+        let held_by_other = |ws: WorkspaceId| {
+            self.clients
+                .iter()
+                .any(|(&h, o)| h != id && o.workspace == Some(ws))
+        };
         let tab = |t: TabId| self.mine(c, self.model.workspace_of_tab(t));
         let free_or_mine = |ws: WorkspaceId| c.workspace == Some(ws) || !held_by_other(ws);
         match cmd {
@@ -433,9 +558,10 @@ impl Server {
             | ModelCmd::Equalize(t)
             | ModelCmd::ToggleZoom(t) => tab(*t),
             ModelCmd::MoveTab { tab: t, to, .. } => tab(*t) && free_or_mine(*to),
-            ModelCmd::Split { pane, .. } | ModelCmd::ClosePane(pane) | ModelCmd::FocusPane(pane) | ModelCmd::NudgeSplit { pane, .. } => {
-                self.mine(c, self.model.workspace_of(*pane))
-            }
+            ModelCmd::Split { pane, .. }
+            | ModelCmd::ClosePane(pane)
+            | ModelCmd::FocusPane(pane)
+            | ModelCmd::NudgeSplit { pane, .. } => self.mine(c, self.model.workspace_of(*pane)),
         }
     }
 
@@ -446,17 +572,35 @@ impl Server {
     }
 
     fn client_msg(&mut self, id: ClientId, m: ClientMsg) {
-        let Some((kind, refused)) = self.clients.get(&id).map(|c| (c.kind, c.refused)) else { return };
+        let Some((kind, refused)) = self.clients.get(&id).map(|c| (c.kind, c.refused)) else {
+            return;
+        };
         if refused {
             return;
         }
         let m = match (kind, m) {
-            (None, ClientMsg::Hello { proto_version, kind }) => {
+            (
+                None,
+                ClientMsg::Hello {
+                    proto_version,
+                    kind,
+                },
+            ) => {
                 if proto_version == PROTO_VERSION {
                     self.clients.get_mut(&id).unwrap().kind = Some(kind);
-                    self.send(id, ServerMsg::Welcome { server_version: env!("CARGO_PKG_VERSION").into() });
+                    self.send(
+                        id,
+                        ServerMsg::Welcome {
+                            server_version: env!("CARGO_PKG_VERSION").into(),
+                        },
+                    );
                 } else {
-                    self.send(id, ServerMsg::VersionMismatch { server_version: env!("CARGO_PKG_VERSION").into() });
+                    self.send(
+                        id,
+                        ServerMsg::VersionMismatch {
+                            server_version: env!("CARGO_PKG_VERSION").into(),
+                        },
+                    );
                     self.refuse(id);
                 }
                 return;
@@ -473,22 +617,42 @@ impl Server {
         };
         match m {
             ClientMsg::Hello { .. } | ClientMsg::ServerStop => {}
-            ClientMsg::AgentEvent { pane, harness, signal } => {
+            ClientMsg::AgentEvent {
+                pane,
+                harness,
+                signal,
+            } => {
                 if kind != Some(ClientKind::Gui) && self.panes.contains_key(&pane) {
                     self.agent_signal(pane, harness.as_deref(), signal, Source::Hook);
                 }
             }
             ClientMsg::Foreground(fg) => {
-                let Some(c) = self.clients.get_mut(&id) else { return };
+                let Some(c) = self.clients.get_mut(&id) else {
+                    return;
+                };
                 c.focused_at = fg.then(Instant::now).or(c.focused_at);
                 c.foreground = fg;
                 // Bringing a window up is seeing what it draws.
-                let shown: Vec<PaneId> = if fg { c.subs.iter().copied().collect() } else { Vec::new() };
+                let shown: Vec<PaneId> = if fg {
+                    c.subs.iter().copied().collect()
+                } else {
+                    Vec::new()
+                };
                 for p in shown {
                     self.agent_edit(p, became_visible);
                 }
             }
             ClientMsg::AttachWindow { workspace } => self.attach_window(id, workspace),
+            ClientMsg::TabSeen(tab) => {
+                if kind == Some(ClientKind::Gui)
+                    && self.clients.get(&id).is_some_and(|c| {
+                        c.foreground && self.mine(c, self.model.workspace_of_tab(tab))
+                    })
+                    && self.model.tab_seen(tab)
+                {
+                    self.push_snapshot();
+                }
+            }
             ClientMsg::AttachQuick => {
                 if let Some(c) = self.clients.get_mut(&id) {
                     c.quick = true;
@@ -497,6 +661,26 @@ impl Server {
                 self.take_workspace(id, ws);
             }
             ClientMsg::DetachWindow => self.detach_window(id),
+            ClientMsg::CloseTabIfIdle(tab) => {
+                let close = ModelCmd::CloseTab(tab);
+                if !self.permitted(id, &close) {
+                    return self.send(id, ServerMsg::Error("not your workspace".into()));
+                }
+                let snapshot = self.model.snapshot();
+                let Some(target) = snapshot.tab(tab) else {
+                    return;
+                };
+                if target
+                    .root
+                    .leaves()
+                    .iter()
+                    .any(|pane| self.panes.get(pane).is_some_and(PaneHandle::busy))
+                {
+                    self.send(id, ServerMsg::ConfirmTabClose(tab));
+                } else {
+                    self.model_cmd(id, close);
+                }
+            }
             ClientMsg::Model(cmd) => {
                 if !self.permitted(id, &cmd) {
                     return self.send(id, ServerMsg::Error("not your workspace".into()));
@@ -504,8 +688,13 @@ impl Server {
                 self.model_cmd(id, cmd);
             }
             ClientMsg::Subscribe { panes } => {
-                let wanted: HashSet<PaneId> = panes.into_iter().filter(|&p| self.owns_pane(id, p)).collect();
-                let Some(c) = self.clients.get_mut(&id) else { return };
+                let wanted: HashSet<PaneId> = panes
+                    .into_iter()
+                    .filter(|&p| self.owns_pane(id, p))
+                    .collect();
+                let Some(c) = self.clients.get_mut(&id) else {
+                    return;
+                };
                 let added: Vec<PaneId> = wanted.difference(&c.subs).copied().collect();
                 c.subs = wanted;
                 let seen = c.foreground;
@@ -520,14 +709,17 @@ impl Server {
                 }
             }
             // Shutdown and Reattach are the server's own lifecycle commands, never a client's.
-            ClientMsg::Cmd { cmd: PaneCmd::Shutdown | PaneCmd::Reattach | PaneCmd::SaveScrollback(_), .. } => {}
+            ClientMsg::Cmd {
+                cmd: PaneCmd::Shutdown | PaneCmd::Reattach | PaneCmd::SaveScrollback(_),
+                ..
+            } => {}
             ClientMsg::Cmd { pane, cmd } => {
                 if !self.owns_pane(id, pane) {
                     return;
                 }
                 let restart = matches!(cmd, PaneCmd::Restart);
                 let typing = match &cmd {
-                    PaneCmd::Key(k) => k.action != wraith_proto::KeyAction::Release,
+                    PaneCmd::Key(k) => k.action != bratan_proto::KeyAction::Release,
                     PaneCmd::Text(_) | PaneCmd::Paste(_) | PaneCmd::PasteConfirmed(_) => true,
                     _ => false,
                 };
@@ -544,6 +736,16 @@ impl Server {
             ClientMsg::Kill { pane } => {
                 if self.owns_pane(id, pane) {
                     self.model_cmd(id, ModelCmd::ClosePane(pane));
+                }
+            }
+            ClientMsg::QuickTerminal => {
+                if let Some(c) = self.clients.get_mut(&id) {
+                    c.quick = true;
+                }
+            }
+            ClientMsg::ExitOnLastWindow(on) => {
+                if kind == Some(ClientKind::Gui) {
+                    self.exit_when_idle = on;
                 }
             }
             ClientMsg::Watch => {
@@ -579,7 +781,11 @@ impl Server {
     }
 
     fn model_cmd(&mut self, id: ClientId, cmd: ModelCmd) {
-        let follow = if let ModelCmd::MoveTab { to, .. } = cmd { Some(to) } else { None };
+        let follow = if let ModelCmd::MoveTab { to, .. } = cmd {
+            Some(to)
+        } else {
+            None
+        };
         match self.model.apply(cmd) {
             Ok(fx) => {
                 self.run_effects(fx);
@@ -595,7 +801,10 @@ impl Server {
         let lost: Vec<ClientId> = self
             .clients
             .iter()
-            .filter(|(_, c)| c.kind == Some(ClientKind::Gui) && c.workspace.is_some_and(|w| !self.model.has_workspace(w)))
+            .filter(|(_, c)| {
+                c.kind == Some(ClientKind::Gui)
+                    && c.workspace.is_some_and(|w| !self.model.has_workspace(w))
+            })
             .map(|(&id, _)| id)
             .collect();
         for id in lost {
@@ -631,8 +840,24 @@ impl Server {
 
     fn start_pane(&mut self, pane: PaneId, spawn: SpawnOpts) {
         let mut env = spawn.env;
-        let ours = [("WRAITH_PANE_ID", pane.to_string()), ("WRAITH_PIPE", self.pipe.clone()), ("TERM_PROGRAM", "wraith".to_string())];
-        let wslenv = crate::profile::wslenv_with(env.iter().find(|(k, _)| k == "WSLENV").map(|(_, v)| v.clone()).or_else(|| std::env::var("WSLENV").ok()).as_deref());
+        if !env
+            .iter()
+            .any(|(key, _)| key.eq_ignore_ascii_case("COLORTERM"))
+        {
+            env.push(("COLORTERM".into(), "truecolor".into()));
+        }
+        let ours = [
+            ("BRATAN_PANE_ID", pane.to_string()),
+            ("BRATAN_PIPE", self.pipe.clone()),
+            ("TERM_PROGRAM", "bratan".to_string()),
+        ];
+        let wslenv = crate::profile::wslenv_with(
+            env.iter()
+                .find(|(k, _)| k == "WSLENV")
+                .map(|(_, v)| v.clone())
+                .or_else(|| std::env::var("WSLENV").ok())
+                .as_deref(),
+        );
         env.retain(|(k, _)| k != "WSLENV" && !ours.iter().any(|(o, _)| o == k));
         env.extend(ours.into_iter().map(|(k, v)| (k.to_string(), v)));
         env.push(("WSLENV".into(), wslenv));
@@ -683,14 +908,17 @@ impl Server {
         let mut pending: HashSet<PaneId> = HashSet::new();
         for (&pane, h) in &self.panes {
             if let Some(path) = self.snapshot_path(pane)
-                && h.send(PaneCmd::SaveScrollback(path.display().to_string())).is_ok()
+                && h.send(PaneCmd::SaveScrollback(path.display().to_string()))
+                    .is_ok()
             {
                 pending.insert(pane);
             }
         }
         let deadline = Instant::now() + SNAPSHOT_BUDGET;
         while !pending.is_empty() {
-            let Some(left) = deadline.checked_duration_since(Instant::now()) else { break };
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                break;
+            };
             match rx.recv_timeout(left) {
                 Ok(Ev::Pane(p, PaneEvent::ScrollbackSaved)) => {
                     pending.remove(&p);
@@ -706,17 +934,30 @@ impl Server {
 
     /// The user can see `pane`: a window in the foreground draws it (one behind others does not count).
     fn visible(&self, pane: PaneId) -> bool {
-        self.clients.values().any(|c| c.kind == Some(ClientKind::Gui) && c.foreground && c.subs.contains(&pane))
+        self.clients
+            .values()
+            .any(|c| c.kind == Some(ClientKind::Gui) && c.foreground && c.subs.contains(&pane))
     }
 
     /// Feed one agent event through the state engine. A hook event for a pane with no agent yet
     /// attaches one first (named by `harness`).
     fn agent_signal(&mut self, pane: PaneId, harness: Option<&str>, sig: AgentSignal, src: Source) {
-        let ctx = Ctx { visible: self.visible(pane), now: Instant::now() };
+        let ctx = Ctx {
+            visible: self.visible(pane),
+            now: Instant::now(),
+        };
         let before = self.agents.get(&pane).is_some_and(|a| a.attention);
         let mut a = self.agents.remove(&pane);
-        if a.is_none() && src == Source::Hook && !matches!(sig, AgentSignal::Detached | AgentSignal::Attached) {
-            a = step(None, &crate::agents::signal(AgentSignal::Attached, harness), src, &ctx);
+        if a.is_none()
+            && src == Source::Hook
+            && !matches!(sig, AgentSignal::Detached | AgentSignal::Attached)
+        {
+            a = step(
+                None,
+                &crate::agents::signal(AgentSignal::Attached, harness),
+                src,
+                &ctx,
+            );
         }
         if let Some(a) = step(a, &crate::agents::signal(sig, harness), src, &ctx) {
             self.agents.insert(pane, a);
@@ -726,7 +967,9 @@ impl Server {
 
     /// Apply a user-side change (typed, became visible) to the pane's agent.
     fn agent_edit(&mut self, pane: PaneId, f: fn(&mut Agent)) {
-        let Some(a) = self.agents.get_mut(&pane) else { return };
+        let Some(a) = self.agents.get_mut(&pane) else {
+            return;
+        };
         let before = a.attention;
         f(a);
         self.agent_changed(pane, before);
@@ -734,16 +977,38 @@ impl Server {
 
     /// Mirror the agent into the model (coalesced push) and notify one window when attention rises.
     fn agent_changed(&mut self, pane: PaneId, attention_before: bool) {
-        let info = self.agents.get(&pane).map(|a| crate::agents::info(a, self.epoch));
+        let info = self
+            .agents
+            .get(&pane)
+            .map(|a| crate::agents::info(a, self.epoch));
         if self.model.note_agent(pane, info) && self.push_due.is_none() {
             self.push_due = Some((self.last_push + AGENT_PUSH_GAP).max(Instant::now()));
         }
-        let Some(a) = self.agents.get(&pane).filter(|a| a.attention && !attention_before) else { return };
+        let Some(a) = self
+            .agents
+            .get(&pane)
+            .filter(|a| a.attention && !attention_before)
+        else {
+            return;
+        };
+        // Record this with the snapshot that precedes Notify. The system notification
+        // still goes to just one window, even when the workspace is detached.
+        self.model.note_notification(pane);
         let snap = self.model.snapshot();
         let ws = self.model.workspace_of(pane);
-        let ws_name = ws.and_then(|w| snap.workspace(w)).map_or(String::new(), |w| w.name.clone());
-        let tab = snap.tabs.iter().find(|t| t.root.contains(pane)).map_or(String::new(), |t| snap.tab_title(t.id));
-        let msg = ServerMsg::Notify { pane, title: crate::agents::notify_title(a, &ws_name, &tab), body: a.message.clone() };
+        let ws_name = ws
+            .and_then(|w| snap.workspace(w))
+            .map_or(String::new(), |w| w.name.clone());
+        let tab = snap
+            .tabs
+            .iter()
+            .find(|t| t.root.contains(pane))
+            .map_or(String::new(), |t| snap.tab_title(t.id));
+        let msg = ServerMsg::Notify {
+            pane,
+            title: crate::agents::notify_title(a, &ws_name, &tab),
+            body: a.message.clone(),
+        };
         // The window showing the workspace, else the one the user used last.
         let gui = |c: &&Client| c.kind == Some(ClientKind::Gui);
         let target = self
@@ -752,7 +1017,13 @@ impl Server {
             .filter(|(_, c)| gui(c) && ws.is_some() && c.workspace == ws)
             .map(|(&id, _)| id)
             .next()
-            .or_else(|| self.clients.iter().filter(|(_, c)| gui(c)).max_by_key(|(id, c)| (c.focused_at, **id)).map(|(&id, _)| id));
+            .or_else(|| {
+                self.clients
+                    .iter()
+                    .filter(|(_, c)| gui(c))
+                    .max_by_key(|(id, c)| (c.focused_at, **id))
+                    .map(|(&id, _)| id)
+            });
         if let Some(id) = target {
             // The snapshot carrying the new state goes first, so the window draws what it is told about.
             self.push_snapshot();
@@ -772,29 +1043,51 @@ impl Server {
         }
         if let PaneEvent::AgentProcess(found) = ev {
             return match found {
-                Some(h) => self.agent_signal(pane, Some(&h), AgentSignal::Attached, Source::Passive),
+                Some(h) => {
+                    self.agent_signal(pane, Some(&h), AgentSignal::Attached, Source::Passive)
+                }
                 None => self.agent_signal(pane, None, AgentSignal::Detached, Source::Passive),
             };
         }
         if let PaneEvent::Title(t) = &ev
             && let Some(a) = self.agents.get(&pane)
-            && wraith_agent::harness(&a.harness).and_then(|h| h.ask_title.as_ref()).is_some_and(|r| r.is_match(t))
+            && bratan_agent::harness(&a.harness)
+                .and_then(|h| h.ask_title.as_ref())
+                .is_some_and(|r| r.is_match(t))
         {
-            self.agent_signal(pane, None, AgentSignal::Ask { message: t.clone() }, Source::Passive);
+            self.agent_signal(
+                pane,
+                None,
+                AgentSignal::Ask { message: t.clone() },
+                Source::Passive,
+            );
         }
         let changed = match &ev {
+            PaneEvent::Bell => self.model.note_notification(pane),
             PaneEvent::Title(t) => self.model.note_title(pane, t.clone()),
             PaneEvent::Exited(code) => self.model.note_exit(pane, *code),
             PaneEvent::Cwd(c) => self.model.note_cwd(pane, c.clone()),
             _ => false,
         };
-        if changed {
+        if changed
+            && matches!(
+                ev,
+                PaneEvent::Title(_) | PaneEvent::Cwd(_) | PaneEvent::Bell
+            )
+        {
+            self.push_due
+                .get_or_insert((self.last_push + AGENT_PUSH_GAP).max(Instant::now()));
+        } else if changed {
             self.push_snapshot();
         }
         // Frames and images only go to windows that draw this pane; everything else to the workspace's window.
         let subscribed_only = matches!(
             ev,
-            PaneEvent::Frame(_) | PaneEvent::ImageUpload { .. } | PaneEvent::ImageDelete { .. } | PaneEvent::MouseTracking(_) | PaneEvent::InputWritten { .. }
+            PaneEvent::Frame(_)
+                | PaneEvent::ImageUpload { .. }
+                | PaneEvent::ImageDelete { .. }
+                | PaneEvent::MouseTracking(_)
+                | PaneEvent::InputWritten { .. }
         );
         // With nobody subscribed, frames go unacked and the pane stops producing them by itself.
         let ws = self.model.workspace_of(pane);
@@ -802,11 +1095,23 @@ impl Server {
             .clients
             .iter()
             .filter(|(_, c)| c.kind == Some(ClientKind::Gui) || c.subs.contains(&pane))
-            .filter(|(_, c)| if subscribed_only { c.subs.contains(&pane) } else { c.workspace.is_some() && c.workspace == ws })
+            .filter(|(_, c)| {
+                if subscribed_only {
+                    c.subs.contains(&pane)
+                } else {
+                    c.workspace.is_some() && c.workspace == ws
+                }
+            })
             .map(|(&id, _)| id)
             .collect();
         for id in to {
-            self.send(id, ServerMsg::Event { pane, ev: ev.clone() });
+            self.send(
+                id,
+                ServerMsg::Event {
+                    pane,
+                    ev: ev.clone(),
+                },
+            );
         }
     }
 }

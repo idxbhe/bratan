@@ -1,11 +1,16 @@
-use wraith_proto::model::*;
+use bratan_proto::model::*;
 
 fn leaf(id: u64) -> PaneNode {
     PaneNode::Leaf(id)
 }
 
 fn split(axis: Axis, a: PaneNode, b: PaneNode) -> PaneNode {
-    PaneNode::Split { axis, ratio: 0.5, a: Box::new(a), b: Box::new(b) }
+    PaneNode::Split {
+        axis,
+        ratio: 0.5,
+        a: Box::new(a),
+        b: Box::new(b),
+    }
 }
 
 fn area(w: i32, h: i32) -> Rect {
@@ -24,7 +29,11 @@ fn split_inserts_new_leaf_by_side() {
 
 #[test]
 fn remove_returns_sibling_as_focus() {
-    let mut t = split(Axis::Horizontal, leaf(1), split(Axis::Vertical, leaf(2), leaf(3)));
+    let mut t = split(
+        Axis::Horizontal,
+        leaf(1),
+        split(Axis::Vertical, leaf(2), leaf(3)),
+    );
     assert_eq!(t.remove(1), Removal::Removed { focus: 2 });
     assert_eq!(t.leaves(), vec![2, 3]);
     assert_eq!(t.remove(3), Removal::Removed { focus: 2 });
@@ -45,10 +54,17 @@ fn remove_missing_reports_not_found() {
 
 #[test]
 fn layout_tiles_area_exactly() {
-    let t = split(Axis::Horizontal, leaf(1), split(Axis::Vertical, leaf(2), leaf(3)));
+    let t = split(
+        Axis::Horizontal,
+        leaf(1),
+        split(Axis::Vertical, leaf(2), leaf(3)),
+    );
     let rects = t.layout(area(1000, 600), 1, (16, 16));
     assert_eq!(rects.len(), 3);
-    let covered: i64 = rects.iter().map(|(_, r)| i64::from(r.w) * i64::from(r.h)).sum();
+    let covered: i64 = rects
+        .iter()
+        .map(|(_, r)| i64::from(r.w) * i64::from(r.h))
+        .sum();
     // 1000x600 minus the vertical divider column (600) and the horizontal divider row in the right half.
     let right_w = i64::from(rects[1].1.w);
     assert_eq!(covered, 1000 * 600 - 600 - right_w);
@@ -64,14 +80,26 @@ fn layout_tiles_area_exactly() {
 fn layout_never_below_min() {
     let mut t = leaf(1);
     for id in 2..=10 {
-        t.split(id - 1, id, if id % 2 == 0 { Axis::Horizontal } else { Axis::Vertical }, false);
+        t.split(
+            id - 1,
+            id,
+            if id % 2 == 0 {
+                Axis::Horizontal
+            } else {
+                Axis::Vertical
+            },
+            false,
+        );
     }
     let a = area(40, 20);
     let rects = t.layout(a, 1, (16, 16));
     assert_eq!(rects.len(), 10);
     for (_, r) in &rects {
         assert!(r.w >= 0 && r.h >= 0, "{r:?}");
-        assert!(r.x >= 0 && r.y >= 0 && r.x + r.w <= a.w && r.y + r.h <= a.h, "{r:?} outside");
+        assert!(
+            r.x >= 0 && r.y >= 0 && r.x + r.w <= a.w && r.y + r.h <= a.h,
+            "{r:?} outside"
+        );
     }
     // Plenty of room: every pane honors the minimum.
     let big = split(Axis::Horizontal, leaf(1), leaf(2)).layout(area(100, 40), 1, (16, 16));
@@ -99,7 +127,11 @@ fn ratio_is_clamped_so_both_sides_keep_min() {
 }
 
 fn grid() -> PaneNode {
-    split(Axis::Vertical, split(Axis::Horizontal, leaf(1), leaf(2)), split(Axis::Horizontal, leaf(3), leaf(4)))
+    split(
+        Axis::Vertical,
+        split(Axis::Horizontal, leaf(1), leaf(2)),
+        split(Axis::Horizontal, leaf(3), leaf(4)),
+    )
 }
 
 #[test]
@@ -123,9 +155,13 @@ fn focus_neighbor_none_at_edge() {
 fn nudge_moves_nearest_ancestor_split_on_that_axis() {
     let mut t = grid();
     assert!(t.nudge(1, Dir::Right, 0.1));
-    let PaneNode::Split { ratio, a, .. } = &t else { panic!() };
+    let PaneNode::Split { ratio, a, .. } = &t else {
+        panic!()
+    };
     assert_eq!(*ratio, 0.5, "outer vertical split untouched");
-    let PaneNode::Split { ratio, .. } = &**a else { panic!() };
+    let PaneNode::Split { ratio, .. } = &**a else {
+        panic!()
+    };
     assert!((ratio - 0.6).abs() < 1e-6);
     assert!(t.nudge(1, Dir::Down, 0.1));
     assert!(!leaf(1).nudge(1, Dir::Right, 0.1));
@@ -133,7 +169,11 @@ fn nudge_moves_nearest_ancestor_split_on_that_axis() {
 
 #[test]
 fn dividers_report_path_and_parent() {
-    let t = split(Axis::Horizontal, leaf(1), split(Axis::Vertical, leaf(2), leaf(3)));
+    let t = split(
+        Axis::Horizontal,
+        leaf(1),
+        split(Axis::Vertical, leaf(2), leaf(3)),
+    );
     let divs = t.dividers(area(1000, 600), 1, (16, 16));
     assert_eq!(divs.len(), 2);
     assert_eq!(divs[0].path, Vec::<bool>::new());
@@ -160,8 +200,24 @@ fn snapshot() -> ModelSnapshot {
             last_used: 3,
             quick: false,
         }],
-        tabs: vec![Tab { id: 10, workspace: 1, title_override: None, root: grid(), focused: 2, zoomed: None }],
-        panes: vec![PaneMeta { id: 2, title: "vim".into(), cwd: None, exit: Some(1), profile: "pwsh".into(), cmdline: "pwsh.exe".into(), agent: None }],
+        tabs: vec![Tab {
+            id: 10,
+            workspace: 1,
+            title_override: None,
+            root: grid(),
+            focused: 2,
+            zoomed: None,
+        }],
+        panes: vec![PaneMeta {
+            id: 2,
+            title: "vim".into(),
+            cwd: None,
+            exit: Some(1),
+            profile: "pwsh".into(),
+            cmdline: "pwsh.exe".into(),
+            agent: None,
+            unread: false,
+        }],
     }
 }
 
@@ -187,7 +243,11 @@ fn tab_title_prefers_override() {
     assert_eq!(s.tab_title(10), "build");
     s.tabs[0].title_override = None;
     s.panes[0].title.clear();
-    assert_eq!(s.tab_title(10), "pwsh", "an untitled shell is named by its profile");
+    assert_eq!(
+        s.tab_title(10),
+        "pwsh",
+        "an untitled shell is named by its profile"
+    );
     s.tabs[0].focused = 3;
     assert_eq!(s.tab_title(10), "shell");
 }

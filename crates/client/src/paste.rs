@@ -2,7 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use wraith_server::profile::to_wsl_path;
+use bratan_server::profile::to_wsl_path;
 
 /// Saved images older than this are deleted when the next one is saved; the agent reads the file
 /// some time after the paste, so it can't be deleted at once.
@@ -23,19 +23,31 @@ pub fn paths_text(paths: &[String], wsl: bool) -> String {
 }
 
 fn quote(p: &str, q: char, escaped: &str) -> String {
-    if p.chars().all(|c| c.is_ascii_alphanumeric() || "._-/\\:~+@=".contains(c)) { p.to_string() } else { format!("{q}{}{q}", p.replace(q, escaped)) }
+    if p.chars()
+        .all(|c| c.is_ascii_alphanumeric() || "._-/\\:~+@=".contains(c))
+    {
+        p.to_string()
+    } else {
+        format!("{q}{}{q}", p.replace(q, escaped))
+    }
 }
 
 /// Write `png` to `dir` as `paste-<ms>.png`, first deleting saved pastes older than a day.
 pub fn save_png(dir: &Path, png: &[u8], now: SystemTime) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     for e in std::fs::read_dir(dir)?.flatten() {
-        let old = e.metadata().and_then(|m| m.modified()).is_ok_and(|t| now.duration_since(t).is_ok_and(|age| age > KEEP));
+        let old = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| now.duration_since(t).is_ok_and(|age| age > KEEP));
         if old && e.file_name().to_string_lossy().starts_with("paste-") {
             let _ = std::fs::remove_file(e.path());
         }
     }
-    let ms = now.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
+    let ms = now
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
     let path = dir.join(format!("paste-{ms}.png"));
     std::fs::write(&path, png)?;
     Ok(path)
@@ -45,7 +57,10 @@ pub fn save_png(dir: &Path, png: &[u8], now: SystemTime) -> std::io::Result<Path
 /// shortcut: 24/32-bit only, with BI_BITFIELDS taken as the usual BGRA masks; add palette and
 /// mask handling if a program puts only such bitmaps on the clipboard.
 pub fn dib_to_png(d: &[u8]) -> Option<Vec<u8>> {
-    let u32_at = |o: usize| d.get(o..o + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
+    let u32_at = |o: usize| {
+        d.get(o..o + 4)
+            .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+    };
     let header = u32_at(0)? as usize;
     let (w, h) = (u32_at(4)? as i32, u32_at(8)? as i32);
     let bpp = usize::from(u16::from_le_bytes(d.get(14..16)?.try_into().unwrap()));
@@ -55,8 +70,15 @@ pub fn dib_to_png(d: &[u8]) -> Option<Vec<u8>> {
     }
     // BI_BITFIELDS masks follow a plain BITMAPINFOHEADER. A V5 header holds them itself, but Windows
     // repeats them after it when it converts a bitmap.
-    let masks = if compression == 3 && (header == 40 || d.get(header..header + 12) == d.get(40..52)) { 12 } else { 0 };
-    let start = header.checked_add(masks)?.checked_add(colors.checked_mul(4)?)?;
+    let masks = if compression == 3 && (header == 40 || d.get(header..header + 12) == d.get(40..52))
+    {
+        12
+    } else {
+        0
+    };
+    let start = header
+        .checked_add(masks)?
+        .checked_add(colors.checked_mul(4)?)?;
     let (w, rows) = (w as usize, h.unsigned_abs() as usize);
     let stride = w.checked_mul(bpp / 8)?.checked_add(3)? & !3;
     let px = d.get(start..start.checked_add(stride.checked_mul(rows)?)?)?;

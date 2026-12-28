@@ -3,7 +3,7 @@
 Source: https://github.com/uzaaft/libghostty-rs at `575ed6b8ceb79ffaf247ecf7e34333876b0d5be4` (2026-10-30), crates only.
 License: MIT OR Apache-2.0 (see LICENSE).
 
-Why vendored: Wraith tracks a newer Ghostty than any published crate. The raw bindings are
+Why vendored: Bratan tracks a newer Ghostty than any published crate. The raw bindings are
 regenerated here against that Ghostty.
 
 Local changes:

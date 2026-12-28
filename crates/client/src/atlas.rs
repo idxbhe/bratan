@@ -4,12 +4,13 @@ use std::collections::HashMap;
 
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_BIND_SHADER_RESOURCE, D3D11_BOX, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, ID3D11ShaderResourceView,
-    ID3D11Texture2D,
+    D3D11_BIND_SHADER_RESOURCE, D3D11_BOX, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT,
+    ID3D11ShaderResourceView, ID3D11Texture2D,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    DWRITE_GLYPH_RUN, DWRITE_GRID_FIT_MODE_DEFAULT, DWRITE_MEASURING_MODE_NATURAL, DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
-    DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE, DWRITE_TEXTURE_ALIASED_1x1, IDWriteFontFace,
+    DWRITE_GLYPH_RUN, DWRITE_GRID_FIT_MODE_DEFAULT, DWRITE_MEASURING_MODE_NATURAL,
+    DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC, DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+    DWRITE_TEXTURE_ALIASED_1x1, IDWriteFontFace,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::core::Result;
@@ -74,7 +75,10 @@ impl GlyphAtlas {
             MipLevels: 1,
             ArraySize: 1,
             Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Usage: D3D11_USAGE_DEFAULT,
             BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
             ..Default::default()
@@ -83,7 +87,8 @@ impl GlyphAtlas {
         let mut srv = None;
         unsafe {
             gpu.device.CreateTexture2D(&desc, None, Some(&mut tex))?;
-            gpu.device.CreateShaderResourceView(tex.as_ref().unwrap(), None, Some(&mut srv))?;
+            gpu.device
+                .CreateShaderResourceView(tex.as_ref().unwrap(), None, Some(&mut srv))?;
         }
         Ok(GlyphAtlas {
             tex: tex.unwrap(),
@@ -193,7 +198,12 @@ struct Bitmap {
     color: bool,
 }
 
-fn run<'a>(face: &'a IDWriteFontFace, em: f32, glyph: &'a u16, advance: &'a f32) -> DWRITE_GLYPH_RUN {
+fn run<'a>(
+    face: &'a IDWriteFontFace,
+    em: f32,
+    glyph: &'a u16,
+    advance: &'a f32,
+) -> DWRITE_GLYPH_RUN {
     DWRITE_GLYPH_RUN {
         fontFace: std::mem::ManuallyDrop::new(Some(face.clone())),
         fontEmSize: em,
@@ -223,16 +233,25 @@ fn coverage(fonts: &FontStack, r: &DWRITE_GLYPH_RUN, x: f32) -> Option<(RECT, Ve
             )
             .ok()?;
         let rect = a.GetAlphaTextureBounds(DWRITE_TEXTURE_ALIASED_1x1).ok()?;
-        let (w, h) = ((rect.right - rect.left).max(0) as usize, (rect.bottom - rect.top).max(0) as usize);
+        let (w, h) = (
+            (rect.right - rect.left).max(0) as usize,
+            (rect.bottom - rect.top).max(0) as usize,
+        );
         let mut buf = vec![0u8; w * h];
         if w > 0 && h > 0 {
-            a.CreateAlphaTexture(DWRITE_TEXTURE_ALIASED_1x1, &rect, &mut buf).ok()?;
+            a.CreateAlphaTexture(DWRITE_TEXTURE_ALIASED_1x1, &rect, &mut buf)
+                .ok()?;
         }
         Some((rect, buf))
     }
 }
 
-fn rasterize(fonts: &FontStack, face: &IDWriteFontFace, color: bool, key: GlyphKey) -> Option<Bitmap> {
+fn rasterize(
+    fonts: &FontStack,
+    face: &IDWriteFontFace,
+    color: bool,
+    key: GlyphKey,
+) -> Option<Bitmap> {
     let em = fonts.em_px();
     let advance = 0.0f32;
     let x = f32::from(key.subpx) / 4.0;
@@ -258,14 +277,21 @@ fn rasterize(fonts: &FontStack, face: &IDWriteFontFace, color: bool, key: GlyphK
 /// COLR layers composited (premultiplied) into one RGBA bitmap. None if the glyph has no color layers.
 fn rasterize_color(fonts: &FontStack, base: &DWRITE_GLYPH_RUN, x: f32) -> Option<Bitmap> {
     let layers = unsafe {
-        fonts.factory().TranslateColorGlyphRun(x, 0.0, base, None, DWRITE_MEASURING_MODE_NATURAL, None, 0).ok()?
+        fonts
+            .factory()
+            .TranslateColorGlyphRun(x, 0.0, base, None, DWRITE_MEASURING_MODE_NATURAL, None, 0)
+            .ok()?
     };
     let mut parts = Vec::new();
     unsafe {
         while layers.MoveNext().ok()?.as_bool() {
             let l = &*layers.GetCurrentRun().ok()?;
             // 0xFFFF: draw in the text color; white keeps it neutral inside an emoji.
-            let c = if l.paletteIndex == 0xFFFF { [1.0, 1.0, 1.0, 1.0] } else { [l.runColor.r, l.runColor.g, l.runColor.b, l.runColor.a] };
+            let c = if l.paletteIndex == 0xFFFF {
+                [1.0, 1.0, 1.0, 1.0]
+            } else {
+                [l.runColor.r, l.runColor.g, l.runColor.b, l.runColor.a]
+            };
             let (rect, cov) = coverage(fonts, &l.glyphRun, l.baselineOriginX)?;
             parts.push((rect, cov, c));
         }
@@ -274,12 +300,18 @@ fn rasterize_color(fonts: &FontStack, base: &DWRITE_GLYPH_RUN, x: f32) -> Option
     let top = parts.iter().map(|p| p.0.top).min()?;
     let right = parts.iter().map(|p| p.0.right).max()?;
     let bottom = parts.iter().map(|p| p.0.bottom).max()?;
-    let (w, h) = ((right - left).max(0) as usize, (bottom - top).max(0) as usize);
+    let (w, h) = (
+        (right - left).max(0) as usize,
+        (bottom - top).max(0) as usize,
+    );
     let mut rgba = vec![0f32; w * h * 4];
     for (rect, cov, c) in &parts {
         let lw = (rect.right - rect.left) as usize;
         for (i, &a) in cov.iter().enumerate() {
-            let (px, py) = ((rect.left - left) as usize + i % lw, (rect.top - top) as usize + i / lw);
+            let (px, py) = (
+                (rect.left - left) as usize + i % lw,
+                (rect.top - top) as usize + i / lw,
+            );
             let a = f32::from(a) / 255.0 * c[3];
             let d = &mut rgba[(py * w + px) * 4..][..4];
             // Source-over with premultiplied alpha.
@@ -294,7 +326,10 @@ fn rasterize_color(fonts: &FontStack, base: &DWRITE_GLYPH_RUN, x: f32) -> Option
         h: h as u32,
         left,
         top,
-        rgba: rgba.iter().map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8).collect(),
+        rgba: rgba
+            .iter()
+            .map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
+            .collect(),
         color: true,
     })
 }

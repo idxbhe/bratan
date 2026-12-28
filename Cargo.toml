@@ -10,11 +10,11 @@ version = "0.6.10"
 license = "MIT"
 
 [workspace.dependencies]
-wraith-proto = { path = "crates/proto" }
-wraith-config = { path = "crates/config" }
-wraith-server = { path = "crates/server" }
-wraith-ipc = { path = "crates/ipc" }
-wraith-agent = { path = "crates/agent" }
+bratan-proto = { path = "crates/proto" }
+bratan-config = { path = "crates/config" }
+bratan-server = { path = "crates/server" }
+bratan-ipc = { path = "crates/ipc" }
+bratan-agent = { path = "crates/agent" }
 libghostty-vt = { path = "vendor/libghostty-rs/crates/libghostty-vt" }
 serde = { version = "1", features = ["derive"] }
 postcard = { version = "1", features = ["alloc"] }

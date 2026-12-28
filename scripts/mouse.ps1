@@ -1,4 +1,4 @@
-# Mouse input for one Wraith window, in client pixels, only while it is the foreground window:
+# Mouse input for one Bratan window, in client pixels, only while it is the foreground window:
 #   mouse.ps1 -ProcessId <pid> -Actions "click:100,10","drag:500,300,250,300","rightclick:10,10"
 param([int]$ProcessId, [string[]]$Actions, [int]$DelayMs = 350)
 Add-Type @'
@@ -27,13 +27,13 @@ function MoveTo($x, $y) {
 }
 # Never click unless the pointer is over this very window.
 function Guard($what) {
-  if ([Ms]::GetForegroundWindow() -ne $h) { throw "Wraith lost the foreground; stopped before '$what'" }
+  if ([Ms]::GetForegroundWindow() -ne $h) { throw "Bratan lost the foreground; stopped before '$what'" }
 }
 function OverWindow() {
   $p = New-Object PT; [Ms]::GetCursorPos([ref]$p) | Out-Null
   [Ms]::GetAncestor([Ms]::WindowFromPoint($p), 2) -eq $h
 }
-function Press($flags) { if (-not (OverWindow)) { throw 'pointer is not over Wraith; no click sent' }; [Ms]::mouse_event($flags, 0, 0, 0, [UIntPtr]::Zero) }
+function Press($flags) { if (-not (OverWindow)) { throw 'pointer is not over Bratan; no click sent' }; [Ms]::mouse_event($flags, 0, 0, 0, [UIntPtr]::Zero) }
 foreach ($a in $Actions) {
   Guard $a
   $kind, $args_ = $a.Split(':', 2)

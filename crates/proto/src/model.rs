@@ -40,7 +40,12 @@ impl Rect {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum PaneNode {
     Leaf(PaneId),
-    Split { axis: Axis, ratio: f32, a: Box<PaneNode>, b: Box<PaneNode> },
+    Split {
+        axis: Axis,
+        ratio: f32,
+        a: Box<PaneNode>,
+        b: Box<PaneNode>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,7 +54,9 @@ pub enum Removal {
     /// The target is the only pane: the caller closes the whole tab.
     Last,
     /// Removed; `focus` is the pane that takes its place in visual order.
-    Removed { focus: PaneId },
+    Removed {
+        focus: PaneId,
+    },
 }
 
 /// A draggable split line. `path` selects the split from the root (`false` = `a`, `true` = `b`).
@@ -90,20 +97,36 @@ impl PaneNode {
     pub fn split(&mut self, target: PaneId, new: PaneId, axis: Axis, new_first: bool) -> bool {
         match self {
             PaneNode::Leaf(id) if *id == target => {
-                let (a, b) = if new_first { (new, target) } else { (target, new) };
-                *self = PaneNode::Split { axis, ratio: 0.5, a: Box::new(PaneNode::Leaf(a)), b: Box::new(PaneNode::Leaf(b)) };
+                let (a, b) = if new_first {
+                    (new, target)
+                } else {
+                    (target, new)
+                };
+                *self = PaneNode::Split {
+                    axis,
+                    ratio: 0.5,
+                    a: Box::new(PaneNode::Leaf(a)),
+                    b: Box::new(PaneNode::Leaf(b)),
+                };
                 true
             }
             PaneNode::Leaf(_) => false,
-            PaneNode::Split { a, b, .. } => a.split(target, new, axis, new_first) || b.split(target, new, axis, new_first),
+            PaneNode::Split { a, b, .. } => {
+                a.split(target, new, axis, new_first) || b.split(target, new, axis, new_first)
+            }
         }
     }
 
     pub fn remove(&mut self, target: PaneId) -> Removal {
         let PaneNode::Split { a, b, .. } = self else {
-            return if matches!(self, PaneNode::Leaf(id) if *id == target) { Removal::Last } else { Removal::NotFound };
+            return if matches!(self, PaneNode::Leaf(id) if *id == target) {
+                Removal::Last
+            } else {
+                Removal::NotFound
+            };
         };
-        let sibling_of = |keep: &mut Box<PaneNode>| std::mem::replace(&mut **keep, PaneNode::Leaf(0));
+        let sibling_of =
+            |keep: &mut Box<PaneNode>| std::mem::replace(&mut **keep, PaneNode::Leaf(0));
         if matches!(**a, PaneNode::Leaf(id) if id == target) {
             let rest = sibling_of(b);
             let focus = rest.leaves()[0];
@@ -135,10 +158,24 @@ impl PaneNode {
         divs
     }
 
-    fn walk(&self, area: Rect, gap: i32, min: (i32, i32), path: &mut Vec<bool>, leaves: &mut Vec<(PaneId, Rect)>, divs: &mut Vec<Divider>) {
-        let area = Rect { w: area.w.max(0), h: area.h.max(0), ..area };
+    fn walk(
+        &self,
+        area: Rect,
+        gap: i32,
+        min: (i32, i32),
+        path: &mut Vec<bool>,
+        leaves: &mut Vec<(PaneId, Rect)>,
+        divs: &mut Vec<Divider>,
+    ) {
+        let area = Rect {
+            w: area.w.max(0),
+            h: area.h.max(0),
+            ..area
+        };
         let PaneNode::Split { axis, ratio, a, b } = self else {
-            let PaneNode::Leaf(id) = self else { unreachable!() };
+            let PaneNode::Leaf(id) = self else {
+                unreachable!()
+            };
             leaves.push((*id, area));
             return;
         };
@@ -156,16 +193,37 @@ impl PaneNode {
         let (ra, rb, line) = match axis {
             Axis::Horizontal => (
                 Rect { w: first, ..area },
-                Rect { x: area.x + (first + gap).min(total), w: second, ..area },
-                Rect { x: area.x + first, w: gap.min(total), ..area },
+                Rect {
+                    x: area.x + (first + gap).min(total),
+                    w: second,
+                    ..area
+                },
+                Rect {
+                    x: area.x + first,
+                    w: gap.min(total),
+                    ..area
+                },
             ),
             Axis::Vertical => (
                 Rect { h: first, ..area },
-                Rect { y: area.y + (first + gap).min(total), h: second, ..area },
-                Rect { y: area.y + first, h: gap.min(total), ..area },
+                Rect {
+                    y: area.y + (first + gap).min(total),
+                    h: second,
+                    ..area
+                },
+                Rect {
+                    y: area.y + first,
+                    h: gap.min(total),
+                    ..area
+                },
             ),
         };
-        divs.push(Divider { path: path.clone(), axis: *axis, parent: area, line });
+        divs.push(Divider {
+            path: path.clone(),
+            axis: *axis,
+            parent: area,
+            line,
+        });
         path.push(false);
         a.walk(ra, gap, min, path, leaves, divs);
         path.pop();
@@ -180,16 +238,28 @@ impl PaneNode {
                 *r = clamp_ratio(ratio);
                 true
             }
-            (PaneNode::Split { a, b, .. }, Some((&to_b, rest))) => (if to_b { b } else { a }).set_ratio(rest, ratio),
+            (PaneNode::Split { a, b, .. }, Some((&to_b, rest))) => {
+                (if to_b { b } else { a }).set_ratio(rest, ratio)
+            }
             (PaneNode::Leaf(_), _) => false,
         }
     }
 
     /// Move the nearest enclosing split on `dir`'s axis: Right/Down grow `a`, Left/Up shrink it.
     pub fn nudge(&mut self, target: PaneId, dir: Dir, delta: f32) -> bool {
-        let want = if matches!(dir, Dir::Left | Dir::Right) { Axis::Horizontal } else { Axis::Vertical };
-        let signed = if matches!(dir, Dir::Right | Dir::Down) { delta } else { -delta };
-        let PaneNode::Split { axis, ratio, a, b } = self else { return false };
+        let want = if matches!(dir, Dir::Left | Dir::Right) {
+            Axis::Horizontal
+        } else {
+            Axis::Vertical
+        };
+        let signed = if matches!(dir, Dir::Right | Dir::Down) {
+            delta
+        } else {
+            -delta
+        };
+        let PaneNode::Split { axis, ratio, a, b } = self else {
+            return false;
+        };
         if !a.contains(target) && !b.contains(target) {
             return false;
         }
@@ -272,6 +342,9 @@ pub struct PaneMeta {
     /// The coding agent running here, if any (live only; never saved; absent in older layout files).
     #[serde(default)]
     pub agent: Option<AgentInfo>,
+    /// A terminal bell or agent notification awaiting a view of this tab.
+    #[serde(default)]
+    pub unread: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -323,7 +396,9 @@ impl ModelSnapshot {
     /// The tab's name: its override, else the focused pane's title, else its profile's name (as in
     /// Windows Terminal, for shells that never set a title), else "shell".
     pub fn tab_title(&self, id: TabId) -> String {
-        let Some(t) = self.tab(id) else { return "shell".into() };
+        let Some(t) = self.tab(id) else {
+            return "shell".into();
+        };
         let pane = self.pane(t.focused);
         t.title_override
             .clone()
@@ -337,19 +412,47 @@ impl ModelSnapshot {
 /// resolved for them: profile command line, cwd, environment, colors.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ModelCmd {
-    NewWorkspace { name: Option<String>, root_dir: Option<String>, profile: String, layout: String, spawn: SpawnOpts },
+    NewWorkspace {
+        name: Option<String>,
+        root_dir: Option<String>,
+        profile: String,
+        layout: String,
+        spawn: SpawnOpts,
+    },
     CloseWorkspace(WorkspaceId),
     RenameWorkspace(WorkspaceId, String),
-    NewTab { workspace: WorkspaceId, profile: String, spawn: SpawnOpts },
+    NewTab {
+        workspace: WorkspaceId,
+        profile: String,
+        spawn: SpawnOpts,
+    },
     CloseTab(TabId),
     SelectTab(TabId),
-    MoveTab { tab: TabId, to: WorkspaceId, index: Option<usize> },
+    MoveTab {
+        tab: TabId,
+        to: WorkspaceId,
+        index: Option<usize>,
+    },
     RenameTab(TabId, Option<String>),
-    Split { pane: PaneId, axis: Axis, new_first: bool, profile: String, spawn: SpawnOpts },
+    Split {
+        pane: PaneId,
+        axis: Axis,
+        new_first: bool,
+        profile: String,
+        spawn: SpawnOpts,
+    },
     ClosePane(PaneId),
     FocusPane(PaneId),
-    SetRatio { tab: TabId, path: Vec<bool>, ratio: f32 },
-    NudgeSplit { pane: PaneId, dir: Dir, delta: f32 },
+    SetRatio {
+        tab: TabId,
+        path: Vec<bool>,
+        ratio: f32,
+    },
+    NudgeSplit {
+        pane: PaneId,
+        dir: Dir,
+        delta: f32,
+    },
     Equalize(TabId),
     ToggleZoom(TabId),
 }

@@ -1,12 +1,19 @@
 //! Typed key table: key name → setter on `Config`.
-use crate::{AgentNotify, CloseOnExit, Config, CursorStyle, QuickPosition, QuickScreen, Rgb, RightClick, WorkspaceDef};
+use crate::{
+    AgentNotify, CloseOnExit, Config, CursorStyle, QuickPosition, QuickScreen, Rgb, RightClick,
+    WorkspaceDef,
+};
 
 /// Set `key` from `value`. An empty value resets the key to its default.
 pub fn apply(c: &mut Config, key: &str, value: &str) -> Result<(), String> {
     let d = Config::default();
     macro_rules! set {
         ($field:ident, $parse:expr) => {{
-            c.$field = if value.is_empty() { d.$field } else { $parse(value)? };
+            c.$field = if value.is_empty() {
+                d.$field
+            } else {
+                $parse(value)?
+            };
         }};
     }
     match key {
@@ -30,9 +37,26 @@ pub fn apply(c: &mut Config, key: &str, value: &str) -> Result<(), String> {
                 c.font_feature.push(value.to_string());
             }
         }
-        "font-size" => set!(font_size, |v: &str| num(v).filter(|n| *n > 0.0).ok_or_else(|| bad(v))),
-        "background" => set!(background, rgb),
-        "foreground" => set!(foreground, rgb),
+        "font-size" => {
+            c.font_size = if value.is_empty() {
+                d.font_size
+            } else {
+                num(value).filter(|n| *n > 0.0).ok_or_else(|| bad(value))?
+            };
+            c.font_size_set = !value.is_empty();
+        }
+        "ui-font-family" => c.ui_font_family = (!value.is_empty()).then(|| value.to_owned()),
+        "ui-font-size" => set!(ui_font_size, |v: &str| num(v)
+            .filter(|n| *n > 0.0)
+            .ok_or_else(|| bad(v))),
+        "background" => {
+            set!(background, rgb);
+            c.colors_set = !value.is_empty();
+        }
+        "foreground" => {
+            set!(foreground, rgb);
+            c.colors_set = !value.is_empty();
+        }
         "cursor-color" => set!(cursor_color, |v| rgb(v).map(Some)),
         "cursor-text" => set!(cursor_text, |v| rgb(v).map(Some)),
         "selection-background" => set!(selection_background, |v| rgb(v).map(Some)),
@@ -44,36 +68,64 @@ pub fn apply(c: &mut Config, key: &str, value: &str) -> Result<(), String> {
                 let (i, col) = value.split_once('=').ok_or_else(|| bad(value))?;
                 let i: u8 = i.trim().parse().map_err(|_| bad(value))?;
                 c.palette[i as usize] = rgb(col.trim())?;
+                c.colors_set = true;
             }
         }
-        "background-opacity" => set!(background_opacity, |v: &str| num(v)
-            .filter(|n| (0.0..=1.0).contains(n))
-            .ok_or_else(|| bad(v))),
-        "cursor-style" => set!(cursor_style, |v| match v {
-            "block" => Ok(CursorStyle::Block),
-            "bar" => Ok(CursorStyle::Bar),
-            "underline" => Ok(CursorStyle::Underline),
-            "block_hollow" => Ok(CursorStyle::BlockHollow),
+        "background-opacity" => {
+            c.background_opacity = if value.is_empty() {
+                d.background_opacity
+            } else {
+                num(value)
+                    .filter(|n| (0.0..=1.0).contains(n))
+                    .ok_or_else(|| bad(value))?
+            };
+            c.background_opacity_set = !value.is_empty();
+        }
+        "background-blur" => set!(background_blur, |v| match v {
+            "false" | "0" => Ok(0),
+            "true" | "1" => Ok(1),
+            "2" => Ok(2),
             _ => Err(bad(v)),
         }),
+        "cursor-style" => {
+            set!(cursor_style, |v| match v {
+                "block" => Ok(CursorStyle::Block),
+                "bar" => Ok(CursorStyle::Bar),
+                "underline" => Ok(CursorStyle::Underline),
+                "block_hollow" => Ok(CursorStyle::BlockHollow),
+                _ => Err(bad(v)),
+            });
+            c.cursor_style_set = !value.is_empty();
+        }
         "cursor-style-blink" => set!(cursor_style_blink, boolean),
         "window-padding-x" => set!(window_padding_x, |v: &str| v.parse().map_err(|_| bad(v))),
         "window-padding-y" => set!(window_padding_y, |v: &str| v.parse().map_err(|_| bad(v))),
         "scrollback-limit" => {
             // Bytes, like Ghostty. Capped so a typo cannot make memory unbounded (spec 6.3).
-            let n: u64 = if value.is_empty() { d.scrollback_limit as u64 } else { value.parse().map_err(|_| bad(value))? };
+            let n: u64 = if value.is_empty() {
+                d.scrollback_limit as u64
+            } else {
+                value.parse().map_err(|_| bad(value))?
+            };
             c.scrollback_limit = n.min(crate::MAX_SCROLLBACK_BYTES as u64) as usize;
             if n > crate::MAX_SCROLLBACK_BYTES as u64 {
                 return Err(format!("scrollback-limit {n} exceeds 1 GiB; using 1 GiB"));
             }
         }
         "copy-on-select" => set!(copy_on_select, boolean),
+        "tooltips" => set!(tooltips, boolean),
         "right-click-action" => set!(right_click_action, |v| match v {
             "paste" => Ok(RightClick::Paste),
             "context-menu" | "menu" => Ok(RightClick::Menu),
             _ => Err(bad(v)),
         }),
         "command" => set!(command, |v: &str| Ok::<_, String>(Some(v.to_string()))),
+        "confirm-tab-close" => set!(confirm_tab_close, |v| match v {
+            "always" => Ok(crate::ConfirmTabClose::Always),
+            "when-running" => Ok(crate::ConfirmTabClose::WhenRunning),
+            "never" => Ok(crate::ConfirmTabClose::Never),
+            _ => Err(bad(v)),
+        }),
         "close-on-exit" => set!(close_on_exit, |v| match v {
             "clean" => Ok(CloseOnExit::Clean),
             "true" | "always" => Ok(CloseOnExit::Always),
@@ -81,12 +133,26 @@ pub fn apply(c: &mut Config, key: &str, value: &str) -> Result<(), String> {
             _ => Err(bad(v)),
         }),
         "agent-notify" => {
-            let mut n = AgentNotify { toast: false, flash: false, badge: false, sound: false, ..c.agent_notify };
+            let mut n = AgentNotify {
+                toast: false,
+                flash: false,
+                badge: false,
+                sound: false,
+                ..c.agent_notify
+            };
             if value.is_empty() {
-                n = AgentNotify { when_always: n.when_always, quiet: n.quiet, ..AgentNotify::default() };
+                n = AgentNotify {
+                    when_always: n.when_always,
+                    quiet: n.quiet,
+                    ..AgentNotify::default()
+                };
             }
             // `none`, alone, turns every way off (an empty value means the default instead).
-            for w in value.split(',').map(str::trim).filter(|w| !w.is_empty() && value.trim() != "none") {
+            for w in value
+                .split(',')
+                .map(str::trim)
+                .filter(|w| !w.is_empty() && value.trim() != "none")
+            {
                 match w {
                     "toast" => n.toast = true,
                     "flash" => n.flash = true,
@@ -114,15 +180,22 @@ pub fn apply(c: &mut Config, key: &str, value: &str) -> Result<(), String> {
                     (h < 24 && m < 60).then_some(h * 60 + m)
                 };
                 let (a, b) = value.split_once('-').ok_or_else(|| bad(value))?;
-                Some((hm(a).ok_or_else(|| bad(value))?, hm(b).ok_or_else(|| bad(value))?))
+                Some((
+                    hm(a).ok_or_else(|| bad(value))?,
+                    hm(b).ok_or_else(|| bad(value))?,
+                ))
             }
         }
         "agent-detect" => {
             if value.is_empty() {
                 c.agent_detect.clear();
             } else {
-                let (name, re) = value.split_once(':').filter(|(n, r)| !n.trim().is_empty() && !r.is_empty()).ok_or_else(|| bad(value))?;
-                c.agent_detect.push((name.trim().to_string(), re.to_string()));
+                let (name, re) = value
+                    .split_once(':')
+                    .filter(|(n, r)| !n.trim().is_empty() && !r.is_empty())
+                    .ok_or_else(|| bad(value))?;
+                c.agent_detect
+                    .push((name.trim().to_string(), re.to_string()));
             }
         }
         "workspace" => {
@@ -136,12 +209,16 @@ pub fn apply(c: &mut Config, key: &str, value: &str) -> Result<(), String> {
             if value.is_empty() {
                 c.profiles.clear();
             } else {
-                let (n, cmd) = value.split_once(':').filter(|(n, cmd)| !n.is_empty() && !cmd.is_empty()).ok_or_else(|| bad(value))?;
+                let (n, cmd) = value
+                    .split_once(':')
+                    .filter(|(n, cmd)| !n.is_empty() && !cmd.is_empty())
+                    .ok_or_else(|| bad(value))?;
                 c.profiles.retain(|(p, _)| p != n);
                 c.profiles.push((n.to_string(), cmd.to_string()));
             }
         }
-        "profile-dir" | "profile-theme" | "profile-icon" | "profile-font" | "profile-font-size" | "profile-padding" | "profile-opacity" => {
+        "profile-dir" | "profile-theme" | "profile-icon" | "profile-font" | "profile-font-size"
+        | "profile-padding" | "profile-opacity" => {
             use crate::ProfileExtra as E;
             let kind = match key {
                 "profile-dir" => E::Dir,
@@ -155,7 +232,10 @@ pub fn apply(c: &mut Config, key: &str, value: &str) -> Result<(), String> {
             if value.is_empty() {
                 c.profile_extras.retain(|(_, k, _)| *k != kind);
             } else {
-                let (n, v) = value.split_once(':').filter(|(n, v)| !n.is_empty() && !v.is_empty()).ok_or_else(|| bad(value))?;
+                let (n, v) = value
+                    .split_once(':')
+                    .filter(|(n, v)| !n.is_empty() && !v.is_empty())
+                    .ok_or_else(|| bad(value))?;
                 let ok = match kind {
                     E::Font => crate::font_list(v).is_some(),
                     E::FontSize => crate::font_size(v).is_some(),
@@ -171,28 +251,56 @@ pub fn apply(c: &mut Config, key: &str, value: &str) -> Result<(), String> {
             }
         }
         "windows-terminal-profiles" => set!(windows_terminal_profiles, boolean),
+        "server-exit-on-last-window" => set!(server_exit_on_last_window, boolean),
         "profile-detect" => set!(profile_detect, boolean),
-        "default-profile" => set!(default_profile, |v: &str| Ok::<_, String>(Some(v.to_string()))),
+        "default-profile" => set!(default_profile, |v: &str| Ok::<_, String>(Some(
+            v.to_string()
+        ))),
         "shell-integration" => set!(shell_integration, |v: &str| match v {
             "none" => Ok(false),
             "detect" | "pwsh" | "bash" | "zsh" => Ok(true),
             _ => Err(bad(v)),
         }),
         "sidebar-visible" => set!(sidebar_visible, boolean),
+        "tab-width" => set!(tab_width, |v: &str| v
+            .parse::<u16>()
+            .map(|n| n.clamp(crate::MIN_TAB_WIDTH, crate::MAX_TAB_WIDTH))
+            .map_err(|_| bad(v))),
+        "tab-profile-icons" => set!(tab_profile_icons, boolean),
         "agent-tab-pulse" => set!(agent_tab_pulse, boolean),
-        "sidebar-width" => set!(sidebar_width, |v: &str| v.parse::<u16>().map(|n| n.clamp(10, 60)).map_err(|_| bad(v))),
-        "unfocused-split-opacity" => set!(unfocused_split_opacity, |v: &str| num(v).map(|n| n.clamp(0.15, 1.0)).ok_or_else(|| bad(v))),
-        "image-storage-limit" => set!(image_storage_limit, |v: &str| v.parse::<u64>().map_err(|_| bad(v))),
+        "animations" => set!(animations, |v| if v == "system" {
+            Ok(None)
+        } else {
+            boolean(v).map(Some)
+        }),
+        "tab-transition-duration" => set!(tab_transition_duration, |v: &str| num(v)
+            .filter(|n| (0.0..=0.5).contains(n))
+            .ok_or_else(|| bad(v))),
+        "sidebar-width" => set!(sidebar_width, |v: &str| v
+            .parse::<u16>()
+            .map(|n| n.clamp(10, 60))
+            .map_err(|_| bad(v))),
+        "unfocused-split-opacity" => set!(unfocused_split_opacity, |v: &str| num(v)
+            .map(|n| n.clamp(0.15, 1.0))
+            .ok_or_else(|| bad(v))),
+        "image-storage-limit" => set!(image_storage_limit, |v: &str| v
+            .parse::<u64>()
+            .map_err(|_| bad(v))),
         "keybind" => {
             if let Some(global) = value.strip_prefix("global:") {
                 match crate::keybind::parse_global(global)? {
                     (t, true) => c.quick_terminal_hotkey = Some(t),
                     // Unbinding another key leaves the quick terminal's hotkey alone.
-                    (t, false) if c.quick_terminal_hotkey.as_ref() == Some(&t) => c.quick_terminal_hotkey = None,
+                    (t, false) if c.quick_terminal_hotkey.as_ref() == Some(&t) => {
+                        c.quick_terminal_hotkey = None
+                    }
                     (_, false) => {}
                 }
             } else {
-                if value.rsplit_once('=').is_some_and(|(_, a)| a.trim() == "toggle_quick_terminal") {
+                if value
+                    .rsplit_once('=')
+                    .is_some_and(|(_, a)| a.trim() == "toggle_quick_terminal")
+                {
                     return Err("toggle_quick_terminal needs `global:`".into());
                 }
                 crate::keybind::apply(&mut c.keybinds, value)?;
@@ -217,9 +325,13 @@ pub fn apply(c: &mut Config, key: &str, value: &str) -> Result<(), String> {
         }),
         "quick-terminal" => set!(quick_terminal, boolean),
         "quick-terminal-autohide" => set!(quick_terminal_autohide, boolean),
-        "quick-terminal-animation-duration" => set!(quick_terminal_animation_duration, |v: &str| num(v)
-            .filter(|n| (0.0..=1.0).contains(n))
-            .ok_or_else(|| format!("invalid quick-terminal-animation-duration `{v}`: use 0 to 1 seconds"))),
+        "quick-terminal-animation-duration" => {
+            set!(quick_terminal_animation_duration, |v: &str| num(v)
+                .filter(|n| (0.0..=1.0).contains(n))
+                .ok_or_else(|| format!(
+                    "invalid quick-terminal-animation-duration `{v}`: use 0 to 1 seconds"
+                )))
+        }
         _ => return Err(format!("unknown key `{key}`")),
     }
     Ok(())
@@ -238,13 +350,19 @@ fn workspace(v: &str) -> Result<WorkspaceDef, String> {
     let (dir, layout) = match rest.rsplit_once(':') {
         Some((d, l)) if !l.is_empty() && !l.contains(['\\', '/']) => {
             if !LAYOUTS.contains(&l) {
-                return Err(format!("unknown workspace layout `{l}` (single, cols, rows, grid)"));
+                return Err(format!(
+                    "unknown workspace layout `{l}` (single, cols, rows, grid)"
+                ));
             }
             (d, l)
         }
         _ => (rest, "single"),
     };
-    Ok(WorkspaceDef { name: name.to_string(), dir: (!dir.is_empty()).then(|| dir.to_string()), layout: layout.to_string() })
+    Ok(WorkspaceDef {
+        name: name.to_string(),
+        dir: (!dir.is_empty()).then(|| dir.to_string()),
+        layout: layout.to_string(),
+    })
 }
 
 fn bad(v: &str) -> String {

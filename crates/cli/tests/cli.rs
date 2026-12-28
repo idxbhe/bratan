@@ -1,22 +1,32 @@
 #![cfg(windows)]
-//! `wr ctl ...` against an in-process server on a private pipe.
+//! `bratan-cli ctl ...` against an in-process server on a private pipe.
 use std::process::Output;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use wraith_ipc::{PipeReader, PipeWriter, connect};
-use wraith_proto::model::ModelCmd;
-use wraith_proto::pane::{PaneCmd, PaneEvent, SpawnOpts};
-use wraith_proto::wire::{ClientKind, ClientMsg, PROTO_VERSION, PaneId, ServerMsg, read_frame, write_frame};
-use wraith_server::session::spawn_server_thread;
+use bratan_ipc::{PipeReader, PipeWriter, connect};
+use bratan_proto::model::ModelCmd;
+use bratan_proto::pane::{PaneCmd, PaneEvent, SpawnOpts};
+use bratan_proto::wire::{
+    ClientKind, ClientMsg, PROTO_VERSION, PaneId, ServerMsg, read_frame, write_frame,
+};
+use bratan_server::session::spawn_server_thread;
 
 fn unique() -> String {
     static N: AtomicU32 = AtomicU32::new(0);
-    format!(r"\\.\pipe\wraith-cli-test-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed))
+    format!(
+        r"\\.\pipe\bratan-cli-test-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    )
 }
 
 fn wr(pipe: &str, args: &[&str]) -> Output {
-    std::process::Command::new(env!("CARGO_BIN_EXE_wr")).args(args).env("WRAITH_PIPE_NAME", pipe).output().unwrap()
+    std::process::Command::new(env!("CARGO_BIN_EXE_bratan-cli"))
+        .args(args)
+        .env("BRATAN_PIPE_NAME", pipe)
+        .output()
+        .unwrap()
 }
 
 fn stdout(o: &Output) -> String {
@@ -26,7 +36,14 @@ fn stdout(o: &Output) -> String {
 /// A GUI client holding one pane.
 fn gui(pipe: &str) -> (PipeReader, PipeWriter, PaneId) {
     let (mut r, mut w) = connect(pipe).unwrap().split();
-    write_frame(&mut w, &ClientMsg::Hello { proto_version: PROTO_VERSION, kind: ClientKind::Gui }).unwrap();
+    write_frame(
+        &mut w,
+        &ClientMsg::Hello {
+            proto_version: PROTO_VERSION,
+            kind: ClientKind::Gui,
+        },
+    )
+    .unwrap();
     let _: ServerMsg = read_frame(&mut r).unwrap();
     let spawn = SpawnOpts {
         cmdline: "cmd.exe /k".into(),
@@ -49,7 +66,15 @@ fn gui(pipe: &str) -> (PipeReader, PipeWriter, PaneId) {
             break workspace;
         }
     };
-    write_frame(&mut w, &ClientMsg::Model(ModelCmd::NewTab { workspace, profile: "cmd".into(), spawn })).unwrap();
+    write_frame(
+        &mut w,
+        &ClientMsg::Model(ModelCmd::NewTab {
+            workspace,
+            profile: "cmd".into(),
+            spawn,
+        }),
+    )
+    .unwrap();
     let pane = loop {
         if let ServerMsg::Snapshot(s) = read_frame(&mut r).unwrap()
             && let Some(t) = s.workspace(workspace).and_then(|w| w.active_tab)
@@ -78,13 +103,25 @@ fn list_shows_panes() {
     assert_eq!(cols[0], pane.to_string(), "{line}");
     assert_eq!(cols[1], "attached");
     assert_eq!(cols[2], "running");
+    let alias = std::process::Command::new(env!("CARGO_BIN_EXE_wr"))
+        .args(["ctl", "list"])
+        .env("BRATAN_PIPE_NAME", &pipe)
+        .env("WRAITH_PIPE_NAME", unique())
+        .output()
+        .unwrap();
+    assert!(alias.status.success());
+    // The shell can change its title between queries.
+    assert!(stdout(&alias).starts_with(&format!("{pane}\tattached\trunning\t")));
 }
 
 #[test]
 fn send_text_reaches_pane() {
     let pipe = server();
     let (mut r, mut w, pane) = gui(&pipe);
-    let o = wr(&pipe, &["ctl", "send-text", &pane.to_string(), "echo cli-ok\r"]);
+    let o = wr(
+        &pipe,
+        &["ctl", "send-text", &pane.to_string(), "echo cli-ok\r"],
+    );
     assert!(o.status.success(), "{o:?}");
     // Read on a helper thread: a blocked pipe read must not outlive the deadline.
     let (tx, rx) = std::sync::mpsc::channel();
@@ -98,22 +135,45 @@ fn send_text_reaches_pane() {
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut seen = false;
     while let Some(left) = deadline.checked_duration_since(Instant::now()) {
-        let Ok(ServerMsg::Event { ev: PaneEvent::Frame(f), .. }) = rx.recv_timeout(left) else { continue };
-        write_frame(&mut w, &ClientMsg::Cmd { pane, cmd: PaneCmd::Ready(f.seq) }).unwrap();
-        if f.dirty_rows.iter().any(|row| row.runs.iter().any(|s| s.text.contains("cli-ok"))) {
+        let Ok(ServerMsg::Event {
+            ev: PaneEvent::Frame(f),
+            ..
+        }) = rx.recv_timeout(left)
+        else {
+            continue;
+        };
+        write_frame(
+            &mut w,
+            &ClientMsg::Cmd {
+                pane,
+                cmd: PaneCmd::Ready(f.seq),
+            },
+        )
+        .unwrap();
+        if f.dirty_rows
+            .iter()
+            .any(|row| row.runs.iter().any(|s| s.text.contains("cli-ok")))
+        {
             seen = true;
             break;
         }
     }
-    assert!(seen, "text sent by wr never reached the pane");
+    assert!(seen, "text sent by bratan-cli never reached the pane");
 }
 
 #[test]
 fn kill_by_id() {
     let pipe = server();
     let (_r, _w, pane) = gui(&pipe);
-    assert!(stdout(&wr(&pipe, &["ctl", "list"])).starts_with(&pane.to_string()), "pane must be listed before the kill");
-    assert!(wr(&pipe, &["ctl", "kill", &pane.to_string()]).status.success());
+    assert!(
+        stdout(&wr(&pipe, &["ctl", "list"])).starts_with(&pane.to_string()),
+        "pane must be listed before the kill"
+    );
+    assert!(
+        wr(&pipe, &["ctl", "kill", &pane.to_string()])
+            .status
+            .success()
+    );
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(stdout(&wr(&pipe, &["ctl", "list"])).trim(), "");
 }
@@ -135,16 +195,19 @@ fn unknown_pane_exits_1() {
 fn usage_errors_exit_1() {
     let pipe = server();
     assert_eq!(wr(&pipe, &["ctl", "frobnicate"]).status.code(), Some(1));
-    assert_eq!(wr(&pipe, &["ctl", "kill", "not-a-number"]).status.code(), Some(1));
+    assert_eq!(
+        wr(&pipe, &["ctl", "kill", "not-a-number"]).status.code(),
+        Some(1)
+    );
     assert_eq!(wr(&pipe, &[]).status.code(), Some(1));
 }
 
-/// `wr events --json` running in the background; its stdout lines arrive on the channel.
+/// `bratan-cli events --json` running in the background; its stdout lines arrive on the channel.
 fn events(pipe: &str) -> (std::process::Child, crossbeam_channel::Receiver<String>) {
     use std::io::BufRead;
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_wr"))
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_bratan-cli"))
         .args(["events", "--json"])
-        .env("WRAITH_PIPE_NAME", pipe)
+        .env("BRATAN_PIPE_NAME", pipe)
         .stdout(std::process::Stdio::piped())
         .spawn()
         .unwrap();
@@ -158,7 +221,10 @@ fn events(pipe: &str) -> (std::process::Child, crossbeam_channel::Receiver<Strin
     (child, rx)
 }
 
-fn wait_exit(child: &mut std::process::Child, within: Duration) -> Option<std::process::ExitStatus> {
+fn wait_exit(
+    child: &mut std::process::Child,
+    within: Duration,
+) -> Option<std::process::ExitStatus> {
     let end = Instant::now() + within;
     while Instant::now() < end {
         if let Some(s) = child.try_wait().unwrap() {
@@ -198,7 +264,8 @@ fn events_exit_when_server_stops() {
     let (mut child, _rx) = events(&pipe);
     std::thread::sleep(Duration::from_millis(300));
     assert!(wr(&pipe, &["ctl", "server-stop"]).status.success());
-    let status = wait_exit(&mut child, Duration::from_secs(5)).expect("wr events must exit when the server stops");
+    let status = wait_exit(&mut child, Duration::from_secs(5))
+        .expect("bratan-cli events must exit when the server stops");
     assert!(status.success(), "{status:?}");
 }
 
@@ -217,7 +284,8 @@ fn server_stop_stops_it() {
 }
 
 fn import_dirs(name: &str) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
-    let root = std::env::temp_dir().join(format!("wraith-cli-import-{}-{name}", std::process::id()));
+    let root =
+        std::env::temp_dir().join(format!("bratan-cli-import-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let (local, appdata, pd) = (root.join("local"), root.join("appdata"), root.join("pd"));
     for d in [&local, &appdata, &pd] {
@@ -227,7 +295,7 @@ fn import_dirs(name: &str) -> (std::path::PathBuf, std::path::PathBuf, std::path
 }
 
 fn wr_import(local: &std::path::Path, appdata: &std::path::Path, pd: &std::path::Path) -> Output {
-    std::process::Command::new(env!("CARGO_BIN_EXE_wr"))
+    std::process::Command::new(env!("CARGO_BIN_EXE_bratan-cli"))
         .arg("import-wt")
         .env("LOCALAPPDATA", local)
         .env("APPDATA", appdata)
@@ -241,17 +309,28 @@ fn import_wt_with_fake_appdata() {
     let (local, appdata, pd) = import_dirs("ok");
     let wt = local.join(r"Microsoft\Windows Terminal");
     std::fs::create_dir_all(&wt).unwrap();
-    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../config/tests/fixtures/wt/settings.json");
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../config/tests/fixtures/wt/settings.json");
     std::fs::copy(fixture, wt.join("settings.json")).unwrap();
     let out = wr_import(&local, &appdata, &pd);
     assert!(out.status.success(), "{out:?}");
     let text = stdout(&out);
     assert!(text.trim_end().ends_with("profiles imported"), "{text}");
-    assert!(text.contains("Azure Cloud Shell"), "skipped profiles are listed: {text}");
-    let config = std::fs::read_to_string(appdata.join(r"wraith\config")).unwrap();
-    assert!(config.contains("profile = cmd:") && config.contains("windows-terminal-profiles = false"), "{config}");
+    assert!(
+        text.contains("Azure Cloud Shell"),
+        "skipped profiles are listed: {text}"
+    );
+    let config = std::fs::read_to_string(appdata.join(r"bratan\config")).unwrap();
+    assert!(
+        config.contains("profile = cmd:") && config.contains("windows-terminal-profiles = false"),
+        "{config}"
+    );
     let again = wr_import(&local, &appdata, &pd);
-    assert!(stdout(&again).trim_end().ends_with("0 profiles imported"), "{}", stdout(&again));
+    assert!(
+        stdout(&again).trim_end().ends_with("0 profiles imported"),
+        "{}",
+        stdout(&again)
+    );
 }
 
 #[test]
@@ -259,6 +338,9 @@ fn import_wt_without_wt_fails() {
     let (local, appdata, pd) = import_dirs("none");
     let out = wr_import(&local, &appdata, &pd);
     assert_eq!(out.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("settings.json"), "{out:?}");
-    assert!(!appdata.join(r"wraith\config").exists());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("settings.json"),
+        "{out:?}"
+    );
+    assert!(!appdata.join(r"bratan\config").exists());
 }

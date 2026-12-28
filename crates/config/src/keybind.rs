@@ -1,6 +1,6 @@
 //! Ghostty keybind syntax: `mods+key[>mods+key...]=action[:param]`.
-use wraith_proto::Mods;
-use wraith_proto::model::Dir;
+use bratan_proto::Mods;
+use bratan_proto::model::Dir;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Keybind {
@@ -192,15 +192,25 @@ pub fn all_actions() -> Vec<(Action, &'static str)> {
 
 pub fn parse_keybind(value: &str) -> Result<Keybind, String> {
     // Split on the last `=` so `ctrl+equal` style names never collide; `=` itself is written `equal`.
-    let (trig, action) = value.rsplit_once('=').ok_or_else(|| format!("expected `trigger=action`, got `{value}`"))?;
-    let trigger = trig.split('>').map(parse_trigger).collect::<Result<Vec<_>, _>>()?;
-    Ok(Keybind { trigger, action: parse_action(action.trim())? })
+    let (trig, action) = value
+        .rsplit_once('=')
+        .ok_or_else(|| format!("expected `trigger=action`, got `{value}`"))?;
+    let trigger = trig
+        .split('>')
+        .map(parse_trigger)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Keybind {
+        trigger,
+        action: parse_action(action.trim())?,
+    })
 }
 
 /// The part of `keybind = global:...` after `global:`: its key, and true for `toggle_quick_terminal`,
 /// false for `unbind` (quick-terminal spec §2); a global binding takes one key, not a sequence.
 pub fn parse_global(value: &str) -> Result<(Trigger, bool), String> {
-    let (trig, action) = value.rsplit_once('=').ok_or_else(|| format!("expected `trigger=action`, got `{value}`"))?;
+    let (trig, action) = value
+        .rsplit_once('=')
+        .ok_or_else(|| format!("expected `trigger=action`, got `{value}`"))?;
     if trig.contains('>') {
         return Err("a global keybind takes one key".into());
     }
@@ -214,7 +224,10 @@ pub fn parse_global(value: &str) -> Result<(Trigger, bool), String> {
 
 fn parse_trigger(s: &str) -> Result<Trigger, String> {
     let parts: Vec<&str> = s.trim().split('+').map(str::trim).collect();
-    let (key, mod_parts) = parts.split_last().filter(|(k, _)| !k.is_empty()).ok_or_else(|| format!("empty trigger `{s}`"))?;
+    let (key, mod_parts) = parts
+        .split_last()
+        .filter(|(k, _)| !k.is_empty())
+        .ok_or_else(|| format!("empty trigger `{s}`"))?;
     let mut mods = 0u8;
     for m in mod_parts {
         mods |= match m.to_ascii_lowercase().as_str() {
@@ -234,7 +247,10 @@ fn parse_trigger(s: &str) -> Result<Trigger, String> {
             _ => TriggerKey::Named(key.to_ascii_lowercase()),
         }
     };
-    Ok(Trigger { mods: Mods(mods), key })
+    Ok(Trigger {
+        mods: Mods(mods),
+        key,
+    })
 }
 
 fn parse_action(s: &str) -> Result<Action, String> {
@@ -243,7 +259,9 @@ fn parse_action(s: &str) -> Result<Action, String> {
         None => (s, None),
     };
     let amount = || -> Result<f32, String> {
-        param.map_or(Ok(1.0), |p| p.parse().map_err(|_| format!("invalid parameter `{p}`")))
+        param.map_or(Ok(1.0), |p| {
+            p.parse().map_err(|_| format!("invalid parameter `{p}`"))
+        })
     };
     Ok(match name {
         "copy_to_clipboard" => Action::Copy,
@@ -265,7 +283,10 @@ fn parse_action(s: &str) -> Result<Action, String> {
         "next_tab" => Action::NextTab,
         "previous_tab" => Action::PreviousTab,
         "goto_tab" => {
-            let n: u8 = param.ok_or("goto_tab needs a number")?.parse().map_err(|_| "invalid tab number".to_string())?;
+            let n: u8 = param
+                .ok_or("goto_tab needs a number")?
+                .parse()
+                .map_err(|_| "invalid tab number".to_string())?;
             if n == 0 {
                 return Err("tab numbers start at 1".into());
             }
@@ -279,8 +300,13 @@ fn parse_action(s: &str) -> Result<Action, String> {
         }),
         "toggle_split_zoom" => Action::ToggleSplitZoom,
         "resize_split" => {
-            let (d, n) = param.and_then(|p| p.split_once(',')).ok_or("resize_split needs `direction,amount`")?;
-            Action::ResizeSplit(parse_dir(d)?, n.parse().map_err(|_| format!("invalid amount `{n}`"))?)
+            let (d, n) = param
+                .and_then(|p| p.split_once(','))
+                .ok_or("resize_split needs `direction,amount`")?;
+            Action::ResizeSplit(
+                parse_dir(d)?,
+                n.parse().map_err(|_| format!("invalid amount `{n}`"))?,
+            )
         }
         "equalize_splits" => Action::EqualizeSplits,
         "new_workspace" => Action::NewWorkspace,
@@ -296,7 +322,10 @@ fn parse_action(s: &str) -> Result<Action, String> {
         "new_window" => Action::NewWindow,
         "open_settings" => Action::OpenSettings,
         "new_tab_profile" => {
-            let n: u8 = param.ok_or("new_tab_profile needs a number")?.parse().map_err(|_| "invalid profile number".to_string())?;
+            let n: u8 = param
+                .ok_or("new_tab_profile needs a number")?
+                .parse()
+                .map_err(|_| "invalid profile number".to_string())?;
             if n == 0 {
                 return Err("profile numbers start at 1".into());
             }

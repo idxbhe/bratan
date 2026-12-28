@@ -1,10 +1,15 @@
 use std::path::{Path, PathBuf};
 
-use wraith_config::Rgb;
-use wraith_config::wt::{WtSettings, load_from, parse, strip_jsonc};
+use bratan_config::Rgb;
+use bratan_config::wt::{WtSettings, load_from, parse, strip_jsonc};
 
 fn fixture(name: &str) -> String {
-    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/wt").join(name)).unwrap()
+    std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/wt")
+            .join(name),
+    )
+    .unwrap()
 }
 
 fn themes() -> PathBuf {
@@ -20,16 +25,27 @@ fn env(k: &str) -> Option<String> {
 }
 
 fn settings() -> WtSettings {
-    parse(&fixture("settings.json"), &[("Vendor.App".into(), fixture("fragment.json"))], &env).unwrap()
+    parse(
+        &fixture("settings.json"),
+        &[("Vendor.App".into(), fixture("fragment.json"))],
+        &env,
+    )
+    .unwrap()
 }
 
 fn command(s: &WtSettings, name: &str) -> String {
-    s.profiles.iter().find(|p| p.name == name).unwrap_or_else(|| panic!("no {name}")).command.clone()
+    s.profiles
+        .iter()
+        .find(|p| p.name == name)
+        .unwrap_or_else(|| panic!("no {name}"))
+        .command
+        .clone()
 }
 
 #[test]
 fn strip_jsonc_keeps_strings() {
-    let v: serde_json::Value = serde_json::from_str(&strip_jsonc(r#"{"a":"//x", /* c */ "b":[1,],}// end"#)).unwrap();
+    let v: serde_json::Value =
+        serde_json::from_str(&strip_jsonc(r#"{"a":"//x", /* c */ "b":[1,],}// end"#)).unwrap();
     assert_eq!(v, serde_json::json!({"a": "//x", "b": [1]}));
     let v: serde_json::Value = serde_json::from_str(&strip_jsonc(r#"{"a":"q\"//,]"}"#)).unwrap();
     assert_eq!(v, serde_json::json!({"a": "q\"//,]"}));
@@ -38,7 +54,10 @@ fn strip_jsonc_keeps_strings() {
 #[test]
 fn builtin_guids_get_commands() {
     let s = settings();
-    assert_eq!(command(&s, "Windows PowerShell"), r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
+    assert_eq!(
+        command(&s, "Windows PowerShell"),
+        r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+    );
     assert_eq!(command(&s, "cmd"), r"C:\Windows\System32\cmd.exe");
 }
 
@@ -53,7 +72,11 @@ fn sources_get_commands() {
 fn azure_is_skipped_with_reason() {
     let s = settings();
     assert!(!s.profiles.iter().any(|p| p.name == "Azure Cloud Shell"));
-    assert!(s.skipped.iter().any(|(n, _)| n == "Azure Cloud Shell"), "{:?}", s.skipped);
+    assert!(
+        s.skipped.iter().any(|(n, _)| n == "Azure Cloud Shell"),
+        "{:?}",
+        s.skipped
+    );
 }
 
 #[test]
@@ -67,20 +90,47 @@ fn env_vars_expand_and_unknown_stay() {
     let c = s.profiles.iter().find(|p| p.name == "Custom").unwrap();
     assert_eq!(c.command, r"C:\Windows\System32\cmd.exe /k");
     assert_eq!(c.dir.as_deref(), Some(r"C:\Users\u\src"));
-    assert_eq!(command(&s, "Echo"), "cmd.exe /k echo http://x /* not a comment */ %NOPE%");
+    assert_eq!(
+        command(&s, "Echo"),
+        "cmd.exe /k echo http://x /* not a comment */ %NOPE%"
+    );
 }
 
 #[test]
 fn defaults_merge_and_entry_wins() {
     let s = settings();
-    assert_eq!(s.profiles.iter().find(|p| p.name == "cmd").unwrap().scheme.as_deref(), Some("Campbell"));
-    assert_eq!(s.profiles.iter().find(|p| p.name == "Custom").unwrap().scheme.as_deref(), Some("Mine"));
+    assert_eq!(
+        s.profiles
+            .iter()
+            .find(|p| p.name == "cmd")
+            .unwrap()
+            .scheme
+            .as_deref(),
+        Some("Campbell")
+    );
+    assert_eq!(
+        s.profiles
+            .iter()
+            .find(|p| p.name == "Custom")
+            .unwrap()
+            .scheme
+            .as_deref(),
+        Some("Mine")
+    );
 }
 
 #[test]
 fn fragment_merges_by_guid_and_appends() {
     let s = settings();
-    assert_eq!(s.profiles.iter().find(|p| p.name == "Custom").unwrap().icon.as_deref(), Some("🦀"));
+    assert_eq!(
+        s.profiles
+            .iter()
+            .find(|p| p.name == "Custom")
+            .unwrap()
+            .icon
+            .as_deref(),
+        Some("🦀")
+    );
     assert_eq!(s.profiles.last().unwrap().name, "From Fragment");
     assert_eq!(s.profiles.last().unwrap().command, "bash.exe");
 }
@@ -103,8 +153,14 @@ fn duplicate_names_keep_first() {
 #[test]
 fn default_resolves_from_guid_and_name() {
     assert_eq!(settings().default.as_deref(), Some("Windows PowerShell"));
-    let src = fixture("settings.json").replace(r#""defaultProfile": "{61c54bbd-c2c6-5271-96e7-009a87ff44bf}""#, r#""defaultProfile": "cmd""#);
-    assert_eq!(parse(&src, &[], &env).unwrap().default.as_deref(), Some("cmd"));
+    let src = fixture("settings.json").replace(
+        r#""defaultProfile": "{61c54bbd-c2c6-5271-96e7-009a87ff44bf}""#,
+        r#""defaultProfile": "cmd""#,
+    );
+    assert_eq!(
+        parse(&src, &[], &env).unwrap().default.as_deref(),
+        Some("cmd")
+    );
 }
 
 #[test]
@@ -129,7 +185,7 @@ fn truncated_file_is_an_error() {
 }
 
 fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("wraith-wt-{}-{name}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("bratan-wt-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
@@ -146,22 +202,46 @@ fn load_from_reads_first_file_and_fragments() {
     let pd = tmp("first-pd");
     let stable = r#"{"profiles":{"list":[{"name":"Stable","commandline":"s.exe"}]}}"#;
     let unpackaged = r#"{"profiles":{"list":[{"name":"Unpackaged","commandline":"u.exe"}]}}"#;
-    put(&local.join(r"Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json"), stable);
-    put(&local.join(r"Microsoft\Windows Terminal\settings.json"), unpackaged);
-    put(&local.join(r"Microsoft\Windows Terminal\Fragments\Vendor.App\f.json"), r#"{"profiles":[{"name":"Frag","commandline":"f.exe"}]}"#);
-    put(&pd.join(r"Microsoft\Windows Terminal\Fragments\Other\g.json"), r#"{"profiles":[{"name":"Machine","commandline":"m.exe"}]}"#);
+    put(
+        &local.join(r"Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json"),
+        stable,
+    );
+    put(
+        &local.join(r"Microsoft\Windows Terminal\settings.json"),
+        unpackaged,
+    );
+    put(
+        &local.join(r"Microsoft\Windows Terminal\Fragments\Vendor.App\f.json"),
+        r#"{"profiles":[{"name":"Frag","commandline":"f.exe"}]}"#,
+    );
+    put(
+        &pd.join(r"Microsoft\Windows Terminal\Fragments\Other\g.json"),
+        r#"{"profiles":[{"name":"Machine","commandline":"m.exe"}]}"#,
+    );
     let s = load_from(&local, &pd).unwrap().unwrap();
     let names: Vec<&str> = s.profiles.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, ["Stable", "Frag", "Machine"]);
-    assert_eq!(s.family.as_deref(), Some("Microsoft.WindowsTerminal_8wekyb3d8bbwe"));
+    assert_eq!(
+        s.family.as_deref(),
+        Some("Microsoft.WindowsTerminal_8wekyb3d8bbwe")
+    );
 }
 
 #[test]
 fn oversized_fragment_is_skipped() {
     let local = tmp("big");
-    put(&local.join(r"Microsoft\Windows Terminal\settings.json"), r#"{"profiles":{"list":[]}}"#);
-    let big = format!(r#"{{"profiles":[{{"name":"Big","commandline":"b.exe","pad":"{}"}}]}}"#, "x".repeat(2 << 20));
-    put(&local.join(r"Microsoft\Windows Terminal\Fragments\V\big.json"), &big);
+    put(
+        &local.join(r"Microsoft\Windows Terminal\settings.json"),
+        r#"{"profiles":{"list":[]}}"#,
+    );
+    let big = format!(
+        r#"{{"profiles":[{{"name":"Big","commandline":"b.exe","pad":"{}"}}]}}"#,
+        "x".repeat(2 << 20)
+    );
+    put(
+        &local.join(r"Microsoft\Windows Terminal\Fragments\V\big.json"),
+        &big,
+    );
     let s = load_from(&local, &tmp("big-pd")).unwrap().unwrap();
     assert!(s.profiles.is_empty());
     assert_eq!(s.family, None);
@@ -176,35 +256,103 @@ fn load_from_without_wt_is_none() {
 fn unquoted_exe_path_with_spaces_is_quoted() {
     let env = |k: &str| (k == "PROGRAMFILES").then(|| r"C:\Program Files".to_string());
     let cmd = |c: &str| {
-        let src = format!(r#"{{"profiles":{{"list":[{{"name":"A","commandline":{}}}]}}}}"#, serde_json::to_string(c).unwrap());
+        let src = format!(
+            r#"{{"profiles":{{"list":[{{"name":"A","commandline":{}}}]}}}}"#,
+            serde_json::to_string(c).unwrap()
+        );
         parse(&src, &[], &env).unwrap().profiles[0].command.clone()
     };
-    assert_eq!(cmd("%PROGRAMFILES%/PowerShell/7/pwsh.exe -nologo"), r#""C:\Program Files/PowerShell/7/pwsh.exe" -nologo"#);
-    assert_eq!(cmd("%PROGRAMFILES%/PowerShell/7/pwsh.exe"), r#""C:\Program Files/PowerShell/7/pwsh.exe""#);
+    assert_eq!(
+        cmd("%PROGRAMFILES%/PowerShell/7/pwsh.exe -nologo"),
+        r#""C:\Program Files/PowerShell/7/pwsh.exe" -nologo"#
+    );
+    assert_eq!(
+        cmd("%PROGRAMFILES%/PowerShell/7/pwsh.exe"),
+        r#""C:\Program Files/PowerShell/7/pwsh.exe""#
+    );
     assert_eq!(cmd("cmd.exe /k echo a b"), "cmd.exe /k echo a b");
-    assert_eq!(cmd(r#""C:\Program Files\x.exe" -a"#), r#""C:\Program Files\x.exe" -a"#);
-    assert_eq!(cmd("wsl -d Ubuntu"), "wsl -d Ubuntu", "no .exe: left as written");
+    assert_eq!(
+        cmd(r#""C:\Program Files\x.exe" -a"#),
+        r#""C:\Program Files\x.exe" -a"#
+    );
+    assert_eq!(
+        cmd("wsl -d Ubuntu"),
+        "wsl -d Ubuntu",
+        "no .exe: left as written"
+    );
+}
+
+#[test]
+fn imported_png_paths_support_environment_variables_and_filenames() {
+    let src = r#"{"profiles":{"list":[
+        {"name":"A","commandline":"cmd.exe","icon":"%USERPROFILE%\\icons\\lab.png"},
+        {"name":"B","commandline":"cmd.exe","icon":"other.PNG"}
+    ]}}"#;
+    let wt = parse(src, &[], &env).unwrap();
+    let (config, _, _) = bratan_config::wt::plan_import("", &wt, &themes());
+    assert!(config.contains(r"profile-icon = A:C:\Users\u\icons\lab.png"));
+    assert!(config.contains("profile-icon = B:other.PNG"));
 }
 
 #[test]
 fn resolve_icon_rules() {
-    use wraith_config::wt::resolve_icon;
+    use bratan_config::wt::resolve_icon;
     let dir = Path::new(r"C:\WT");
-    assert_eq!(resolve_icon(r"C:\icons\a.png", Some(dir)), Some(PathBuf::from(r"C:\icons\a.png")));
-    assert_eq!(resolve_icon("ms-appx:///ProfileIcons/x.png", Some(dir)), Some(dir.join("ProfileIcons").join("x.png")));
-    assert_eq!(resolve_icon("ms-appx:///ProfileIcons/x.png", None), None, "no package folder");
-    assert_eq!(resolve_icon("ms-appx:///../../evil.png", Some(dir)), None, "stays inside the package");
+    assert_eq!(
+        resolve_icon("lab.PNG", None),
+        Some(PathBuf::from("lab.PNG"))
+    );
+    assert_eq!(resolve_icon("https://example.org/icon.png", None), None);
+    assert_eq!(
+        resolve_icon(r"C:\icons\a.png", Some(dir)),
+        Some(PathBuf::from(r"C:\icons\a.png"))
+    );
+    assert_eq!(
+        resolve_icon("ms-appx:///ProfileIcons/x.png", Some(dir)),
+        Some(dir.join("ProfileIcons").join("x.png"))
+    );
+    assert_eq!(
+        resolve_icon("ms-appx:///ProfileIcons/x.png", None),
+        None,
+        "no package folder"
+    );
+    assert_eq!(
+        resolve_icon("ms-appx:///../../evil.png", Some(dir)),
+        None,
+        "stays inside the package"
+    );
     assert_eq!(resolve_icon("🦀", Some(dir)), None);
-    assert_eq!(resolve_icon(r"C:\Program Files\WSL\wsl.exe", Some(dir)), None, "only PNG files");
+    assert_eq!(
+        resolve_icon(r"C:\Program Files\WSL\wsl.exe", Some(dir)),
+        None,
+        "only PNG files"
+    );
 }
 
 #[test]
 fn profiles_without_icon_get_wts_default_by_guid() {
     let s = settings();
-    let icon = |n: &str| s.profiles.iter().find(|p| p.name == n).unwrap().icon.clone();
-    assert_eq!(icon("cmd").as_deref(), Some("ms-appx:///ProfileIcons/{0caa0dad-35be-5f56-a8ff-afceeeaa6101}.png"));
-    assert_eq!(icon("Custom").as_deref(), Some("🦀"), "a profile's own icon wins");
-    assert_eq!(icon("From Fragment").as_deref(), Some("ms-appx:///ProfileIcons/{11111111-0000-0000-0000-000000000001}.png"));
+    let icon = |n: &str| {
+        s.profiles
+            .iter()
+            .find(|p| p.name == n)
+            .unwrap()
+            .icon
+            .clone()
+    };
+    assert_eq!(
+        icon("cmd").as_deref(),
+        Some("ms-appx:///ProfileIcons/{0caa0dad-35be-5f56-a8ff-afceeeaa6101}.png")
+    );
+    assert_eq!(
+        icon("Custom").as_deref(),
+        Some("🦀"),
+        "a profile's own icon wins"
+    );
+    assert_eq!(
+        icon("From Fragment").as_deref(),
+        Some("ms-appx:///ProfileIcons/{11111111-0000-0000-0000-000000000001}.png")
+    );
 }
 
 #[test]
@@ -220,21 +368,36 @@ fn disabled_profile_sources_are_left_out() {
 #[test]
 fn quote_exe_leaves_later_exe_arguments_alone() {
     let cmd = |c: &str| {
-        let src = format!(r#"{{"profiles":{{"list":[{{"name":"A","commandline":{}}}]}}}}"#, serde_json::to_string(c).unwrap());
+        let src = format!(
+            r#"{{"profiles":{{"list":[{{"name":"A","commandline":{}}}]}}}}"#,
+            serde_json::to_string(c).unwrap()
+        );
         parse(&src, &[], &env).unwrap().profiles[0].command.clone()
     };
-    assert_eq!(cmd("wsl -d Ubuntu -- /mnt/c/x y/foo.exe"), "wsl -d Ubuntu -- /mnt/c/x y/foo.exe");
-    assert_eq!(cmd(r"C:\tools\run.cmd C:\a b\x.exe"), r"C:\tools\run.cmd C:\a b\x.exe");
-    assert_eq!(cmd(r"C:\Program Files\x.exe -a"), r#""C:\Program Files\x.exe" -a"#);
+    assert_eq!(
+        cmd("wsl -d Ubuntu -- /mnt/c/x y/foo.exe"),
+        "wsl -d Ubuntu -- /mnt/c/x y/foo.exe"
+    );
+    assert_eq!(
+        cmd(r"C:\tools\run.cmd C:\a b\x.exe"),
+        r"C:\tools\run.cmd C:\a b\x.exe"
+    );
+    assert_eq!(
+        cmd(r"C:\Program Files\x.exe -a"),
+        r#""C:\Program Files\x.exe" -a"#
+    );
 }
 
 #[test]
 fn wsl_distro_name_with_spaces_is_quoted() {
     let src = r#"{"profiles":{"list":[{"name":"My Distro","source":"Windows.Terminal.Wsl"}]}}"#;
-    assert_eq!(parse(src, &[], &env).unwrap().profiles[0].command, r#"wsl.exe -d "My Distro""#);
+    assert_eq!(
+        parse(src, &[], &env).unwrap().profiles[0].command,
+        r#"wsl.exe -d "My Distro""#
+    );
 }
 
-fn profile<'a>(s: &'a WtSettings, name: &str) -> &'a wraith_config::wt::WtProfile {
+fn profile<'a>(s: &'a WtSettings, name: &str) -> &'a bratan_config::wt::WtProfile {
     s.profiles.iter().find(|p| p.name == name).unwrap()
 }
 
@@ -242,33 +405,60 @@ fn profile<'a>(s: &'a WtSettings, name: &str) -> &'a wraith_config::wt::WtProfil
 fn appearance_fields() {
     let s = settings();
     let p = profile(&s, "Windows PowerShell");
-    assert_eq!(p.font, Some(vec!["Cascadia Mono".to_string(), "Consolas".to_string()]));
-    assert_eq!((p.font_size, p.padding, p.opacity), (Some(11.0), Some((8, 4)), Some(0.85)));
+    assert_eq!(
+        p.font,
+        Some(vec!["Cascadia Mono".to_string(), "Consolas".to_string()])
+    );
+    assert_eq!(
+        (p.font_size, p.padding, p.opacity),
+        (Some(11.0), Some((8, 4)), Some(0.85))
+    );
     let c = profile(&s, "cmd");
     assert_eq!(c.font, Some(vec!["Consolas".to_string()]));
-    assert_eq!((c.font_size, c.padding, c.opacity), (Some(13.0), Some((6, 6)), None));
+    assert_eq!(
+        (c.font_size, c.padding, c.opacity),
+        (Some(13.0), Some((6, 6)), None)
+    );
     assert_eq!(profile(&s, "PowerShell 7").font_size, Some(10.0));
     assert!(s.warnings.is_empty(), "{:?}", s.warnings);
 }
 
 fn one(extra: &str) -> WtSettings {
-    parse(&format!(r#"{{"profiles":{{"list":[{{"name":"A","commandline":"a.exe",{extra}}}]}}}}"#), &[], &env).unwrap()
+    parse(
+        &format!(r#"{{"profiles":{{"list":[{{"name":"A","commandline":"a.exe",{extra}}}]}}}}"#),
+        &[],
+        &env,
+    )
+    .unwrap()
 }
 
 #[test]
 fn appearance_ranges() {
     let s = one(r#""opacity": 150"#);
     assert_eq!((s.profiles[0].opacity, s.warnings.len()), (None, 1));
-    assert_eq!(one(r#""font": {"size": 200}"#).profiles[0].font_size, Some(72.0));
-    assert_eq!(one(r#""padding": "40""#).profiles[0].padding, Some((32, 32)));
+    assert_eq!(
+        one(r#""font": {"size": 200}"#).profiles[0].font_size,
+        Some(72.0)
+    );
+    assert_eq!(
+        one(r#""padding": "40""#).profiles[0].padding,
+        Some((32, 32))
+    );
     assert_eq!(one(r#""opacity": 85.5"#).profiles[0].opacity, None);
 }
 
 #[test]
 fn unusable_font_face_falls_back_to_the_old_keys() {
     let s = one(r#""font": {"face": "", "size": "big"}, "fontFace": "Consolas", "fontSize": 13"#);
-    assert_eq!((s.profiles[0].font.clone(), s.profiles[0].font_size), (Some(vec!["Consolas".to_string()]), Some(13.0)));
-    assert!(s.warnings.is_empty(), "a usable old key is no problem: {:?}", s.warnings);
+    assert_eq!(
+        (s.profiles[0].font.clone(), s.profiles[0].font_size),
+        (Some(vec!["Consolas".to_string()]), Some(13.0))
+    );
+    assert!(
+        s.warnings.is_empty(),
+        "a usable old key is no problem: {:?}",
+        s.warnings
+    );
     let s = one(r#""font": {"face": ""}"#);
     assert_eq!((s.profiles[0].font.clone(), s.warnings.len()), (None, 1));
 }
@@ -279,7 +469,11 @@ fn padding_rejects_non_finite_and_negative_values() {
         let s = one(&format!(r#""padding": {p}"#));
         assert_eq!((s.profiles[0].padding, s.warnings.len()), (None, 1), "{p}");
     }
-    assert_eq!(one(r#""padding": "6, 7, 8""#).profiles[0].padding, None, "three parts is no WT form");
+    assert_eq!(
+        one(r#""padding": "6, 7, 8""#).profiles[0].padding,
+        None,
+        "three parts is no WT form"
+    );
 }
 
 #[test]
@@ -288,15 +482,37 @@ fn padding_and_opacity_come_from_defaults() {
         {"name":"A","commandline":"a.exe"},
         {"name":"B","commandline":"b.exe","padding":3,"opacity":40}]}}"#;
     let s = parse(json, &[], &env).unwrap();
-    assert_eq!((s.profiles[0].padding, s.profiles[0].opacity), (Some((5, 6)), None));
-    assert_eq!((s.profiles[1].padding, s.profiles[1].opacity), (Some((3, 3)), Some(0.4)));
-    assert_eq!(s.warnings, vec![r#"profile defaults: opacity "x" is not a number from 0 to 100"#.to_string()], "a bad default warns once");
+    assert_eq!(
+        (s.profiles[0].padding, s.profiles[0].opacity),
+        (Some((5, 6)), None)
+    );
+    assert_eq!(
+        (s.profiles[1].padding, s.profiles[1].opacity),
+        (Some((3, 3)), Some(0.4))
+    );
+    assert_eq!(
+        s.warnings,
+        vec![r#"profile defaults: opacity "x" is not a number from 0 to 100"#.to_string()],
+        "a bad default warns once"
+    );
 }
 
 #[test]
 fn wrong_typed_appearance_values_are_ignored() {
     let s = one(r#""opacity": "high", "padding": true"#);
-    assert_eq!((s.profiles.len(), s.profiles[0].opacity, s.profiles[0].padding), (1, None, None));
+    assert_eq!(
+        (
+            s.profiles.len(),
+            s.profiles[0].opacity,
+            s.profiles[0].padding
+        ),
+        (1, None, None)
+    );
     assert_eq!(s.warnings.len(), 2, "{:?}", s.warnings);
-    assert!(s.warnings.contains(&r#"A: opacity "high" is not a number from 0 to 100"#.to_string()), "{:?}", s.warnings);
+    assert!(
+        s.warnings
+            .contains(&r#"A: opacity "high" is not a number from 0 to 100"#.to_string()),
+        "{:?}",
+        s.warnings
+    );
 }

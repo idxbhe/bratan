@@ -1,19 +1,19 @@
 <!-- LOGO -->
 <h1>
 <p align="center">
-  <img src="assets/icon/wraith.svg" alt="Wraith, a four-pane ghost" width="128">
-  <br>Wraith
+  <img src="assets/icon/bratan-256.png" alt="Bratan" width="128">
+  <br>Bratan
 </h1>
   <p align="center">
     A fast, native Windows terminal built on <code>libghostty-vt</code>.
     <br />
     Tabs, splits and workspaces, with shells that outlive the window and agents that ask for you.
     <br />
-    <a href="https://tigwyk.github.io/wraith/">Website</a>
+    <a href="https://idxbhe.github.io/xraith/">Website</a>
     ·
     <a href="#about">About</a>
     ·
-    <a href="https://github.com/tigwyk/wraith/releases/latest">Download</a>
+    <a href="https://github.com/idxbhe/xraith/releases/latest">Download</a>
     ·
     <a href="#documentation">Documentation</a>
     ·
@@ -23,10 +23,10 @@
 
 ## About
 
-Wraith is a terminal emulator for Windows 10 1809+ and Windows 11 (x64).
+Bratan is a terminal emulator for Windows 10 1809+ and Windows 11 (x64).
 It pairs Ghostty's terminal core, [`libghostty-vt`](https://docs.rs/libghostty-vt),
 with a window written in Rust on raw Win32, Direct3D 11 and DirectWrite.
-Wraith aims to replace Windows Terminal as a daily driver: as fast as
+Bratan aims to replace Windows Terminal as a daily driver: as fast as
 Alacritty, as faithful as Ghostty, and native to Windows.
 
 - **Sessions that survive the window.** A background server owns every shell.
@@ -34,11 +34,11 @@ Alacritty, as faithful as Ghostty, and native to Windows.
   Scrollback is kept across a server restart too.
 - **Workspaces, tabs and splits.** Each workspace groups its own tabs. Panes
   split in any direction. The layout comes back after a restart.
-- **Coding agents that get your attention.** Wraith recognises Claude Code,
+- **Coding agents that get your attention.** Bratan recognises Claude Code,
   Codex, Gemini CLI, Aider, OpenCode, Copilot CLI, cursor-agent, Amp, Goose,
   pi and oh-my-pi. Paste a screenshot into one and it gets the image's path.
   Each one gets an icon on its tab. When an agent in a hidden tab needs you,
-  Wraith shows a toast, flashes the taskbar and badges the tab within a second.
+  Bratan shows a toast, flashes the taskbar and badges the tab within a second.
 - **Inline images.** Photos and screenshots render in the terminal through the
   Kitty graphics protocol (`kitten icat`, `chafa`, `yazi`, and agents that show
   screenshots).
@@ -46,7 +46,7 @@ Alacritty, as faithful as Ghostty, and native to Windows.
   re-shape what changed, and memory stays bounded. Typing stays quick after
   millions of lines of output, even while another pane floods. Measured: a key's
   echo is ready in 0.4 ms (median) and output runs at 188 MB/s; see
-  [benchmarks](docs/benchmarks.md) and `scriptsench.ps1`.
+  [benchmarks](docs/benchmarks.md) and `scripts\bench.ps1`.
 - **Ghostty-style config.** Same file syntax and key names, the whole Ghostty
   theme set, keybind sequences, and hot reload.
 
@@ -55,22 +55,42 @@ Alacritty, as faithful as Ghostty, and native to Windows.
 Install the latest release for your user (no admin needed) from PowerShell:
 
 ```powershell
-irm https://tigwyk.github.io/wraith/install.ps1 | iex
+irm https://idxbhe.github.io/xraith/install.ps1 | iex
 ```
 
-Or get the zip from the [latest release](https://github.com/tigwyk/wraith/releases/latest),
+Or get the zip from the [latest release](https://github.com/idxbhe/xraith/releases/latest),
 unpack it, and run `.\install.ps1`.
 
-This copies Wraith to `%LOCALAPPDATA%\Programs\Wraith`, puts `wr` on your
+This copies Bratan to `%LOCALAPPDATA%\Programs\Bratan`, puts `bratan-cli` and `wr` on your
 `PATH`, and adds a Start Menu shortcut (which Windows needs for toasts).
 `.\install.ps1 -DryRun` shows what it would do first, and `uninstall.ps1`
 removes it again.
 
 ## Documentation
 
+### Moving from Wraith
+
+Finish any important work and stop the old server with the **old installation's**
+`wr.exe ctl server-stop` before opening Bratan for the first time. This saves the
+latest layout and scrollback. Bratan starts fresh shells in the saved panes.
+Running processes and unsaved shell state cannot be transferred.
+
+- The first launch, `bratan-cli config check` or `bratan-cli import-wt` copies
+  missing files from `%APPDATA%\wraith` into `%APPDATA%\bratan` once. This includes
+  profiles, relative includes and custom themes. Existing Bratan files win.
+  Check absolute paths in your config before removing the old installation.
+- Bratan copies window placement and imports the last saved layout and pane
+  history from `%LOCALAPPDATA%\wraith` into `%LOCALAPPDATA%\bratan`. Normal and
+  elevated sessions (`admin\`) migrate independently. An existing session or
+  an explicit `BRATAN_LAYOUT_PATH` skips session import. The originals stay in place.
+- Bratan uses its own server pipe and `BRATAN_*` environment variables. Its
+  `wr.exe` alias accepts the same commands as `bratan-cli.exe`. If both products
+  are on PATH, use `bratan-cli` to select Bratan. Re-run `bratan-cli install-hooks`
+  for each harness that has an absolute path to the old executable.
+
 ### Configuration
 
-Wraith reads `%APPDATA%\wraith\config`, written in Ghostty's syntax:
+Bratan reads `%APPDATA%\bratan\config`, written in Ghostty's syntax:
 
 ```ini
 font-family = Cascadia Mono
@@ -83,26 +103,83 @@ agent-tab-pulse = true
 ```
 
 Saving the file applies it at once. A bad line keeps its default and shows a
-toast naming the file and line. `wr config check` reports every error and
+toast naming the file and line. `bratan-cli config check` reports every error and
 exits 1 if there are any.
 
-`Ctrl+,` (or the gear in the tab bar) opens Settings: theme, font, opacity,
-cursor, padding, behaviour and agent notifications. Each change shows at once
-and rewrites only that key's line in the file. Keybinds, workspaces, profiles
-and the other rarer keys stay in the text file, one click away.
+A `theme` (or `background`/`foreground`/`palette` lines) in the config beats a colour scheme a
+profile only inherited from Windows Terminal's `defaults`; `profile-theme` lines still win. The same
+holds for `font-family` and `font-size`, which beat a font only inherited from Windows Terminal.
+`font-size` is the terminal's font; `ui-font-size` (default 12) is the chrome's text (tab bar,
+menus, palette, settings, sidebar), so the window's furniture keeps its size when the terminal font
+changes.
+In **Settings → Window**, set **Background blur** to `0` (off), `1` (Windows blur) or
+`2` (Acrylic with a subtle dark tint). These are backdrop modes, not pixel radii.
+Use `background-opacity` below 1. Existing `background-blur = true` and `false` map to 1 and 0.
+
+Under **Settings → Window**, **Tab width** sets the maximum width before display scaling.
+The default is `tab-width = 200`. Values are limited to 80–400 pixels. Tabs shrink to fit
+the bar. If the close button no longer fits, right-click the tab to close it.
+**Tab profile icons** shows the focused split’s profile on each tab. Set
+`tab-profile-icons = false` to hide these icons.
+
+A bell marks a tab with an unread terminal or agent notification. Repeated notifications
+share one bell, even with profile icons off. Opening the tab in the foreground clears
+the bell for all its splits. An agent waiting for a reply can still show its attention dot.
+
+By default the server keeps your shells after the last window closes.
+`server-exit-on-last-window = true` stops the server (and closes every shell)
+when its last normal window closes; the quick terminal does not count as one.
+
+`Ctrl+,` (or the gear in the tab bar) opens Settings. Use Tab and Shift+Tab
+to move between Appearance, Behaviour, Colors, Window, Profiles, Quick terminal,
+Animations and Agents. Rows marked `+` append a single entry without removing
+other entries. Type or paste the value shown by the hint and press Enter.
+Use Open config to edit or remove individual entries.
+
+Rest the pointer on a setting or a window button for 800 ms to see its tooltip.
+Turn off **Behaviour → Tooltips** or set `tooltips = false` to hide them everywhere.
+Warning marks and links to included files remain visible.
+
+Under **Animations**, choose **Follow Windows**, **On**, or **Off**.
+The corresponding config values are `animations = system`, `animations = true`, and `animations = false`.
+Set `tab-transition-duration` to 0–0.5 seconds (default 0.15) to adjust the terminal
+fade when switching tabs. Zero disables this fade without disabling other motion.
+
+**Behaviour → Confirm tab close** defaults to `confirm-tab-close = when-running`.
+Bratan checks every split for live child processes, directly launched programs and
+commands reported by shell integration. Idle shells and finished programs close
+without asking. Use `always` or `never` to override this. In-shell commands without
+prompt integration and processes inside WSL may not be visible to Windows.
 
 ### Windows Terminal profiles
 
-If Windows Terminal is installed, Wraith lists its profiles, in the same order
-and with their colour schemes. The `⌄` beside the `+` button (or
+If Windows Terminal is installed, Bratan lists its profiles, in the same order
+and with their colour schemes. Right-clicking the `+` button (or
 `Ctrl+Shift+Space`) opens them, and `Ctrl+Shift+1…9` opens the first nine
 directly. Alt+click splits the current pane instead of opening a tab. Profiles
 only Windows Terminal can start, such as Azure Cloud Shell, are left out.
 
-To stop depending on Windows Terminal, run `wr import-wt` (or "Import Windows
+The new-tab menu, Settings → Profiles → Default profile and the command
+palette share the same icons. Use `profile-icon` to override a Windows Terminal
+icon with an emoji, a glyph or a PNG file. For example, this gives a custom
+SSH profile its own image.
+
+```
+profile = Lab:ssh.exe lab
+profile-icon = Lab:C:\Icons\lab.png
+```
+
+Bratan fits the image to the row without stretching it. If the image is
+missing, unreadable, larger than 1 MiB or over 1024 pixels on either side,
+Bratan uses the launch command and profile name to choose a
+[bundled icon](assets/profile-icons/README.md). WSL uses the distribution
+icon when available. Other unrecognised profiles get a coloured initial.
+Reload the config after replacing an image at the same path.
+
+To stop depending on Windows Terminal, run `bratan-cli import-wt` (or "Import Windows
 Terminal profiles" in the palette). It copies the profiles into your config as
 `profile`, `profile-dir`, `profile-theme` and `profile-icon` lines, and saves
-schemes that only Windows Terminal has to `%APPDATA%\wraith\themes`. Set
+schemes that only Windows Terminal has to `%APPDATA%\bratan\themes`. Set
 `windows-terminal-profiles = false` to ignore Windows Terminal without importing.
 
 ### Quick terminal
@@ -110,13 +187,13 @@ schemes that only Windows Terminal has to `%APPDATA%\wraith\themes`. Set
 ``Win+` `` slides a terminal down from the top of the screen, from any app, and
 the same key hides it again. It has its own workspace, so its shells keep
 running while it is hidden. It hides when you click elsewhere, and closing it
-only hides it. It is ready after Wraith has been started once in your session.
+only hides it. It is ready after Bratan has been started once in your session.
 
 The keys are Ghostty's:
 
 | Key | Default | Values |
 | --- | --- | --- |
-| `quick-terminal` (Wraith only; also in Settings) | `true` | `false` turns the quick terminal off |
+| `quick-terminal` (Bratan only; also in Settings) | `true` | `false` turns the quick terminal off |
 | `keybind = global:<key>=toggle_quick_terminal` | `global:super+backquote=toggle_quick_terminal` | Any key; `global:super+backquote=unbind` turns it off |
 | `quick-terminal-position` | `top` | `top`, `bottom` |
 | `quick-terminal-size` | `40%` | `40%`, `300px`, or `50%,800px` (height, then width) |
@@ -125,7 +202,7 @@ The keys are Ghostty's:
 | `quick-terminal-animation-duration` | `0.2` | Seconds, `0` to `1` |
 
 Only one app can hold a global key. If another one already has it (Windows
-Terminal takes ``Win+` `` while it runs), Wraith says so in a notification;
+Terminal takes ``Win+` `` while it runs), Bratan says so in a notification;
 set another key and it is picked up on save.
 
 ### Keys
@@ -133,7 +210,7 @@ set another key and it is picked up on save.
 | Keys | Action |
 | --- | --- |
 | `Ctrl+Shift+T` / `Ctrl+Shift+W` | New tab / close pane |
-| `Ctrl+Shift+Space` | Profile menu (also the `⌄` beside `+`) |
+| `Ctrl+Shift+Space` | Profile menu (also right-click `+`) |
 | `Ctrl+Shift+1…9` | New tab with that profile |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
 | `Alt+Shift+Plus` / `Alt+Shift+Minus` | Split right / split down |
@@ -148,47 +225,47 @@ set another key and it is picked up on save.
 
 ### Coding agents
 
-Wraith spots agents on its own by their process and terminal signals. Hooks
+Bratan spots agents on its own by their process and terminal signals. Hooks
 make detection exact. These commands show the change, ask before writing, and
 keep a backup:
 
 ```powershell
-wr install-hooks claude    # Claude Code (~/.claude/settings.json)
-wr install-hooks codex     # Codex CLI (~/.codex/config.toml)
+bratan-cli install-hooks claude    # Claude Code (~/.claude/settings.json)
+bratan-cli install-hooks codex     # Codex CLI (~/.codex/config.toml)
 ```
 
 Any other tool or script can report its state with
-`wr hook generic --state working|ask|turn-end|idle|detached`.
+`bratan-cli hook generic --state working|ask|turn-end|idle|detached`.
 
-### The `wr` command
+### The `bratan-cli` command
 
 | Command | Does |
 | --- | --- |
-| `wr ctl list` | List panes with their workspace, state and title |
-| `wr ctl send-text <pane> <text>` | Type into a pane |
-| `wr ctl kill <pane>` / `wr ctl server-stop` | Close a pane / stop the server and its shells |
-| `wr events --json` | Stream workspace, pane and agent changes as JSON lines |
-| `wr config check [path]` | Check a config file |
-| `wr update` | Install the latest GitHub release, restarting Wraith with your tabs and history (shells restart) |
-| `wr import-wt` | Copy Windows Terminal's profiles and schemes into your config |
+| `bratan-cli ctl list` | List panes with their workspace, state and title |
+| `bratan-cli ctl send-text <pane> <text>` | Type into a pane |
+| `bratan-cli ctl kill <pane>` / `bratan-cli ctl server-stop` | Close a pane / stop the server and its shells |
+| `bratan-cli events --json` | Stream workspace, pane and agent changes as JSON lines |
+| `bratan-cli config check [path]` | Check a config file |
+| `bratan-cli update` | Install the latest GitHub release, restarting Bratan with your tabs and history (shells restart) |
+| `bratan-cli import-wt` | Copy Windows Terminal's profiles and schemes into your config |
 
-The full design lives in the
-[spec](docs/superpowers/specs/2026-11-01-wraith-terminal-design.md).
+See the [original terminal design](docs/superpowers/specs/2026-11-01-wraith-terminal-design.md)
+and the [Windows default terminal integration notes](docs/windows-default-terminal.md).
 
 ## Building
 
-Wraith needs Rust stable with the MSVC toolchain, and Zig 0.17.x (which builds
+Bratan needs Rust stable with the MSVC toolchain, and Zig 0.17.x (which builds
 the vendored `libghostty-vt`; `scripts\check-zig.ps1` checks the version).
 
 ```powershell
-cargo build --release      # target\release\wraith.exe and wr.exe
-cargo test --workspace
-scripts\dist.ps1           # dist\wraith-<version>-x64.zip
+cargo build --release      # target\release\bratan.exe, bratan-cli.exe and wr.exe
+cargo test --workspace --no-fail-fast -- --test-threads=1
+scripts\dist.ps1           # dist\bratan-<version>-x64.zip
 ```
 
 ## Roadmap and Status
 
-Wraith is the author's daily driver and is still young.
+Bratan is the author's daily driver and is still young.
 
 |  #  | Milestone                                                              | Status |
 | :-: | ---------------------------------------------------------------------- | :----: |
@@ -199,8 +276,8 @@ Wraith is the author's daily driver and is still young.
 |  4  | Coding-agent awareness: hooks, detection, toasts, taskbar              |   ✅   |
 |  5  | Scrollback search and persistence, packaging                           |   ✅   |
 |  6  | Hover feedback and motion polish                                       |   ✅   |
-|  7  | `wr events`, `wr config check`, right-click menu, inline IME           |   ✅   |
-|  –  | Settings GUI, `wr update`                                              |   ✅   |
+|  7  | `bratan-cli events`, `bratan-cli config check`, right-click menu, inline IME           |   ✅   |
+|  –  | Settings GUI, `bratan-cli update`                                              |   ✅   |
 |  –  | Windows Terminal profiles and the new-tab menu                         |   ✅   |
 |  –  | Per-profile font, size, padding and opacity; real transparency         |   ✅   |
 |  –  | Quick terminal: a drop-down window on a global hotkey                  |   ✅   |

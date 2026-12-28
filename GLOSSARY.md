@@ -1,4 +1,4 @@
-# Wraith
+# Bratan
 
 A Windows terminal: one background server owns the shells, and windows show and edit what it holds.
 

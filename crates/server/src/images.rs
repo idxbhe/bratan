@@ -4,9 +4,11 @@ use std::collections::HashMap;
 
 use libghostty_vt::Terminal;
 use libghostty_vt::alloc::{Allocator, Bytes};
-use libghostty_vt::kitty::graphics::{DecodePng, DecodedImage, ImageFormat, PlacementIterator, set_png_decoder};
-use wraith_proto::ImagePlacement;
-use wraith_proto::pane::PaneEvent;
+use libghostty_vt::kitty::graphics::{
+    DecodePng, DecodedImage, ImageFormat, PlacementIterator, set_png_decoder,
+};
+use bratan_proto::ImagePlacement;
+use bratan_proto::pane::PaneEvent;
 
 /// PNG → RGBA8 with the `png` crate (libghostty only stores RGBA from a decoder).
 struct PngDecoder;
@@ -15,7 +17,11 @@ struct PngDecoder;
 const MAX_SIDE: u32 = 10_000;
 
 impl DecodePng for PngDecoder {
-    fn decode_png<'alloc>(&mut self, alloc: &'alloc Allocator<'_>, data: &[u8]) -> Option<DecodedImage<'alloc>> {
+    fn decode_png<'alloc>(
+        &mut self,
+        alloc: &'alloc Allocator<'_>,
+        data: &[u8],
+    ) -> Option<DecodedImage<'alloc>> {
         let mut d = png::Decoder::new(std::io::Cursor::new(data));
         d.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
         let mut reader = d.read_info().ok()?;
@@ -35,7 +41,11 @@ impl DecodePng for PngDecoder {
         let rgba = to_rgba(format, info.width, info.height, &buf[..info.buffer_size()])?;
         let mut bytes = Bytes::new_with_alloc(alloc, rgba.len()).ok()?;
         bytes.copy_from_slice(&rgba);
-        Some(DecodedImage { width: info.width, height: info.height, data: bytes })
+        Some(DecodedImage {
+            width: info.width,
+            height: info.height,
+            data: bytes,
+        })
     }
 }
 
@@ -81,14 +91,22 @@ pub fn to_rgba(format: ImageFormat, w: u32, h: u32, data: &[u8]) -> Option<Vec<u
 /// Every placement on screen now. Virtual (Unicode placeholder) placements are not drawn yet.
 pub fn collect(term: &Terminal) -> Vec<ImagePlacement> {
     let mut out = Vec::new();
-    let (Ok(g), Ok(mut iter)) = (term.kitty_graphics(), PlacementIterator::new()) else { return out };
-    let Ok(mut it) = iter.update(&g) else { return out };
+    let (Ok(g), Ok(mut iter)) = (term.kitty_graphics(), PlacementIterator::new()) else {
+        return out;
+    };
+    let Ok(mut it) = iter.update(&g) else {
+        return out;
+    };
     while let Some(p) = it.next() {
         if p.is_virtual().unwrap_or(true) {
             continue;
         }
-        let Some(image) = p.image_id().ok().and_then(|id| g.image(id)) else { continue };
-        let Ok(info) = p.placement_render_info(&image, term) else { continue };
+        let Some(image) = p.image_id().ok().and_then(|id| g.image(id)) else {
+            continue;
+        };
+        let Ok(info) = p.placement_render_info(&image, term) else {
+            continue;
+        };
         if !info.viewport_visible {
             continue;
         }
@@ -100,7 +118,12 @@ pub fn collect(term: &Terminal) -> Vec<ImagePlacement> {
             rows: info.grid_rows.min(u32::from(u16::MAX)) as u16,
             x_off: p.x_offset().unwrap_or(0),
             y_off: p.y_offset().unwrap_or(0),
-            src: (info.source_x, info.source_y, info.source_width, info.source_height),
+            src: (
+                info.source_x,
+                info.source_y,
+                info.source_width,
+                info.source_height,
+            ),
             px: (info.pixel_width, info.pixel_height),
             z: p.z().unwrap_or(0),
         });
@@ -124,24 +147,49 @@ impl ImageSync {
     /// Uploads for referenced images the view lacks, deletes for ones storage dropped, and the
     /// placements whose image the view has. Images over `max_bytes` (they would not fit a frame) are
     /// logged and left out.
-    pub fn sync(&mut self, term: &Terminal, max_bytes: usize) -> (Vec<PaneEvent>, Vec<ImagePlacement>) {
+    pub fn sync(
+        &mut self,
+        term: &Terminal,
+        max_bytes: usize,
+    ) -> (Vec<PaneEvent>, Vec<ImagePlacement>) {
         let mut events = Vec::new();
-        let Ok(g) = term.kitty_graphics() else { return (events, Vec::new()) };
+        let Ok(g) = term.kitty_graphics() else {
+            return (events, Vec::new());
+        };
         let mut placements = collect(term);
         placements.retain(|p| {
-            let Some(img) = g.image(p.image_id) else { return false };
+            let Some(img) = g.image(p.image_id) else {
+                return false;
+            };
             let generation = img.generation().unwrap_or(0);
             if self.sent.get(&p.image_id) == Some(&generation) {
                 return true;
             }
             let (w, h) = (img.width().unwrap_or(0), img.height().unwrap_or(0));
             if w as usize * h as usize * 4 > max_bytes {
-                tracing::warn!(image = p.image_id, w, h, "kitty image too large to send; skipped");
+                tracing::warn!(
+                    image = p.image_id,
+                    w,
+                    h,
+                    "kitty image too large to send; skipped"
+                );
                 return false;
             }
             // Stored pixels are always decompressed (zlib inflated, PNG decoded) by libghostty.
-            let Some(rgba) = img.format().ok().zip(img.data().ok().flatten()).and_then(|(f, d)| to_rgba(f, w, h, d)) else { return false };
-            events.push(PaneEvent::ImageUpload { image_id: p.image_id, width: w, height: h, rgba });
+            let Some(rgba) = img
+                .format()
+                .ok()
+                .zip(img.data().ok().flatten())
+                .and_then(|(f, d)| to_rgba(f, w, h, d))
+            else {
+                return false;
+            };
+            events.push(PaneEvent::ImageUpload {
+                image_id: p.image_id,
+                width: w,
+                height: h,
+                rgba,
+            });
             self.sent.insert(p.image_id, generation);
             true
         });

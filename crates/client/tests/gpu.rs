@@ -1,5 +1,5 @@
 #![cfg(windows)]
-use wraith_client::gpu::Gpu;
+use bratan_client::gpu::Gpu;
 
 #[test]
 fn offscreen_clear_reads_back() {
@@ -14,10 +14,13 @@ fn offscreen_clear_reads_back() {
 /// render target: the window drew from an empty one and aborted.
 #[test]
 fn failed_resize_keeps_a_render_target() {
-    let win = wraith_client::window::Window::create("wraith resize test", 320, 200).unwrap();
-    let gpu = wraith_client::gpu::Gpu::new().unwrap();
+    let win = bratan_client::window::Window::create("bratan resize test", 320, 200).unwrap();
+    let gpu = bratan_client::gpu::Gpu::new().unwrap();
     let mut sc = gpu.create_swapchain(win.hwnd(), 320, 200, false).unwrap();
-    assert!(sc.resize(100_000, 100_000).is_err(), "over the texture size limit");
+    assert!(
+        sc.resize(100_000, 100_000).is_err(),
+        "over the texture size limit"
+    );
     let rtv = sc.rtv().expect("still a render target");
     gpu.clear(rtv, [0.0; 4]);
     assert!(sc.resize(400, 300).is_ok() && sc.rtv().is_some());

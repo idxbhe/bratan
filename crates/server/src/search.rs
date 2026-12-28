@@ -4,7 +4,7 @@ use libghostty_vt::Terminal;
 use libghostty_vt::search::{MatchBuffer, Search, Status};
 use libghostty_vt::selection::Selection;
 use libghostty_vt::terminal::PointSpace;
-use wraith_proto::{SearchHit, SearchView};
+use bratan_proto::{SearchHit, SearchView};
 
 /// Search steps per frame: enough to finish a typical scrollback in a few frames, small enough to
 /// keep the pane thread responsive.
@@ -36,7 +36,11 @@ impl PaneSearch {
     /// Select the next older (`older`) or newer match, scrolling the viewport to it.
     pub fn select(&mut self, term: &mut Terminal<'static, 'static>, older: bool) {
         self.last_view = None;
-        let _ = if older { self.search.select_next(term) } else { self.search.select_prev(term) };
+        let _ = if older {
+            self.search.select_next(term)
+        } else {
+            self.search.select_prev(term)
+        };
     }
 
     /// One frame's worth of progress. True while there is more to do (the caller sends another frame).
@@ -110,20 +114,35 @@ impl PaneSearch {
         let cols = t.cols().unwrap_or(1);
         let rows = t.rows().unwrap_or(0);
         let ends = |s: &Selection| -> Option<((u16, u32), (u16, u32))> {
-            let a = t.point_from_grid_ref(&s.start(), PointSpace::Viewport).ok().flatten()?;
-            let b = t.point_from_grid_ref(&s.end(), PointSpace::Viewport).ok().flatten()?;
+            let a = t
+                .point_from_grid_ref(&s.start(), PointSpace::Viewport)
+                .ok()
+                .flatten()?;
+            let b = t
+                .point_from_grid_ref(&s.end(), PointSpace::Viewport)
+                .ok()
+                .flatten()?;
             Some(((a.x, a.y), (b.x, b.y)))
         };
         let chosen = snap.selected_match().ok().flatten().as_ref().and_then(ends);
-        let mut hits = Vec::new();
+        // A viewport match produces at most one hit per visible row. This keeps the
+        // incremental search path from repeatedly growing the same small vector.
+        let mut hits = Vec::with_capacity(rows as usize);
         if let Ok(matches) = snap.viewport_matches(&mut self.buf) {
             for m in matches {
-                let Some(((x0, y0), (x1, y1))) = ends(&m) else { continue };
+                let Some(((x0, y0), (x1, y1))) = ends(&m) else {
+                    continue;
+                };
                 let selected = chosen == Some(((x0, y0), (x1, y1)));
                 for y in y0..=y1.min(u32::from(rows).saturating_sub(1)) {
                     let from = if y == y0 { x0 } else { 0 };
                     let to = if y == y1 { x1 } else { cols.saturating_sub(1) };
-                    hits.push(SearchHit { y: y as u16, x0: from, x1: to, selected });
+                    hits.push(SearchHit {
+                        y: y as u16,
+                        x0: from,
+                        x1: to,
+                        selected,
+                    });
                 }
             }
         }

@@ -7,24 +7,38 @@ use std::time::{Duration, Instant};
 /// `held_us` of every "frame sent" line logged so far (none while the log folder doesn't exist yet).
 fn held(logs: &Path) -> Vec<u64> {
     let text: String = std::fs::read_dir(logs)
-        .map(|d| d.filter_map(|e| std::fs::read_to_string(e.ok()?.path()).ok()).collect())
+        .map(|d| {
+            d.filter_map(|e| std::fs::read_to_string(e.ok()?.path()).ok())
+                .collect()
+        })
         .unwrap_or_default();
     text.lines()
         .filter(|l| l.contains("frame sent"))
-        .filter_map(|l| l.split("held_us=").nth(1)?.split_whitespace().next()?.parse().ok())
+        .filter_map(|l| {
+            l.split("held_us=")
+                .nth(1)?
+                .split_whitespace()
+                .next()?
+                .parse()
+                .ok()
+        })
         .collect()
 }
 
 #[test]
 fn ui_thread_never_holds_pane_output() {
-    let dir = std::env::temp_dir().join(format!("wraith-latency-{}", std::process::id()));
-    let pipe = format!(r"\\.\pipe\wraith-latency-test-{}", std::process::id());
+    let dir = std::env::temp_dir().join(format!("bratan-latency-{}", std::process::id()));
+    let pipe = format!(r"\\.\pipe\bratan-latency-test-{}", std::process::id());
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     // No quick terminal: it would add its own shell and hold the user's real Win+` while the test runs.
-    std::fs::create_dir_all(dir.join("wraith")).unwrap();
-    std::fs::write(dir.join("wraith").join("config"), "keybind = global:super+backquote=unbind
-").unwrap();
+    std::fs::create_dir_all(dir.join("bratan")).unwrap();
+    std::fs::write(
+        dir.join("bratan").join("config"),
+        "keybind = global:super+backquote=unbind
+",
+    )
+    .unwrap();
     // 300 frames of 40 rows, one write every ~15 ms, like a TUI redrawing per streamed token.
     // Even a PowerShell parser error can produce several frames. Verify the redraw loop ran.
     let script = r#"
@@ -39,19 +53,19 @@ for ($i = 0; $i -lt 300; $i++) {
 }
 "#;
     let marker = dir.join("redrawn");
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_wraith"))
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_bratan"))
         .args(["-e", "powershell.exe", "-NoProfile", "-Command", script])
         .env("TEST_REDRAW_MARKER", &marker)
         .env("LOCALAPPDATA", &dir)
         .env("APPDATA", &dir) // no user config
-        .env("WRAITH_LOG", "wraith_server::pane=debug")
-        .env("WRAITH_PIPE_NAME", &pipe) // never touch the user's real server
+        .env("BRATAN_LOG", "bratan_server::pane=debug")
+        .env("BRATAN_PIPE_NAME", &pipe) // never touch the user's real server
         .env_remove("NO_COLOR")
         .spawn()
         .unwrap();
     // Wait for frames rather than a fixed time: PowerShell's cold start on a CI runner can take most of
     // a fixed window.
-    let logs = dir.join("wraith").join("logs");
+    let logs = dir.join("bratan").join("logs");
     let start = Instant::now();
     while (!marker.exists() || held(&logs).len() < 20) && start.elapsed() < Duration::from_secs(60)
     {
@@ -59,7 +73,7 @@ for ($i = 0; $i -lt 300; $i++) {
     }
     let _ = child.kill();
     let _ = child.wait();
-    let _ = wraith_client::link::kill_server(&pipe); // the client started it; don't leave it running
+    let _ = bratan_client::link::kill_server(&pipe); // the client started it; don't leave it running
     std::thread::sleep(Duration::from_millis(300));
 
     let mut held = held(&logs);
@@ -74,6 +88,9 @@ for ($i = 0; $i -lt 300; $i++) {
     // a 4.47 ms median without any hold, so no CI limit tells the two apart: the gate only holds on a
     // real machine. The rest of the test runs everywhere.
     if std::env::var_os("CI").is_none() {
-        assert!(p50 < 1_000, "pane output waited a median {p50} us for the UI to accept a frame");
+        assert!(
+            p50 < 1_000,
+            "pane output waited a median {p50} us for the UI to accept a frame"
+        );
     }
 }

@@ -1,4 +1,4 @@
-# Send key chords to one Wraith window, only while it is the foreground window:
+# Send key chords to one Bratan window, only while it is the foreground window:
 #   keys.ps1 -ProcessId <pid> -Chords "ctrl+shift+t","alt+shift+plus"
 # Aborts the moment another window has focus, so nothing is ever typed into the wrong app.
 param([int]$ProcessId, [string[]]$Chords, [int]$DelayMs = 350)
@@ -20,9 +20,9 @@ $h = (Get-Process -Id $ProcessId).MainWindowHandle
 [Kb]::SetForegroundWindow($h) | Out-Null
 Start-Sleep -Milliseconds 300
 foreach ($chord in $Chords) {
-  if ([Kb]::GetForegroundWindow() -ne $h) { throw "Wraith lost the foreground; stopped before sending '$chord'" }
+  if ([Kb]::GetForegroundWindow() -ne $h) { throw "Bratan lost the foreground; stopped before sending '$chord'" }
   $keys = $chord.ToLower().Split('+') | ForEach-Object { $vk[$_] }
-  # Real scan codes: Wraith identifies keys by scan code, so a zero scan code is "unidentified".
+  # Real scan codes: Bratan identifies keys by scan code, so a zero scan code is "unidentified".
   $ext = @(0x25, 0x26, 0x27, 0x28)
   foreach ($k in $keys) { [Kb]::keybd_event([byte]$k, [byte][Kb]::MapVirtualKey($k, 0), $(if ($ext -contains $k) { 1 } else { 0 }), [UIntPtr]::Zero) }
   [array]::Reverse($keys)

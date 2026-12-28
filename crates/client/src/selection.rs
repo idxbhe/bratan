@@ -3,19 +3,27 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND};
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW,
+    SetClipboardData,
 };
-use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
+use windows::Win32::System::Memory::{
+    GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
+};
 use windows::Win32::System::Ole::{CF_DIBV5, CF_HDROP, CF_UNICODETEXT};
 use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
-use wraith_proto::SelRange;
+use bratan_proto::SelRange;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum SelAction {
     /// Start a character selection (clears any existing one).
     Start,
-    Word { x: u16, y: u16 },
-    Line { y: u16 },
+    Word {
+        x: u16,
+        y: u16,
+    },
+    Line {
+        y: u16,
+    },
 }
 
 pub struct Selection {
@@ -29,18 +37,30 @@ pub struct Selection {
 
 impl Selection {
     pub fn new(double_click: Duration) -> Selection {
-        Selection { double_click, last_press: None, clicks: 0, anchor: None, current: None, rectangle: false }
+        Selection {
+            double_click,
+            last_press: None,
+            clicks: 0,
+            anchor: None,
+            current: None,
+            rectangle: false,
+        }
     }
 
     pub fn press(&mut self, cell: (u16, u16), now: Instant, alt: bool) -> SelAction {
-        let repeat = self.last_press.is_some_and(|(t, c)| c == cell && now.duration_since(t) <= self.double_click);
+        let repeat = self
+            .last_press
+            .is_some_and(|(t, c)| c == cell && now.duration_since(t) <= self.double_click);
         self.clicks = if repeat { self.clicks % 3 + 1 } else { 1 };
         self.last_press = Some((now, cell));
         self.anchor = Some(cell);
         self.current = None;
         self.rectangle = alt;
         match self.clicks {
-            2 => SelAction::Word { x: cell.0, y: cell.1 },
+            2 => SelAction::Word {
+                x: cell.0,
+                y: cell.1,
+            },
             3 => SelAction::Line { y: cell.1 },
             _ => SelAction::Start,
         }
@@ -52,7 +72,11 @@ impl Selection {
         if anchor == cell && self.current.is_none() {
             return None;
         }
-        let r = SelRange { start: anchor, end: cell, rectangle: self.rectangle };
+        let r = SelRange {
+            start: anchor,
+            end: cell,
+            rectangle: self.rectangle,
+        };
         self.current = Some(r);
         Some(r)
     }
@@ -138,7 +162,9 @@ unsafe fn text() -> Option<String> {
 /// Paths of files copied in Explorer. Call with the clipboard open.
 unsafe fn files() -> Vec<String> {
     unsafe {
-        let Ok(h) = GetClipboardData(u32::from(CF_HDROP.0)) else { return Vec::new() };
+        let Ok(h) = GetClipboardData(u32::from(CF_HDROP.0)) else {
+            return Vec::new();
+        };
         let drop = HDROP(h.0);
         (0..DragQueryFileW(drop, u32::MAX, None))
             .map(|i| {

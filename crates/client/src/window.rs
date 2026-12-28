@@ -3,29 +3,45 @@ use std::cell::RefCell;
 
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, RECT, WAIT_OBJECT_0, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
-use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject, HBRUSH};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, GetStockObject, MonitorFromWindow, BLACK_BRUSH, HBRUSH, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
-    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, GetSystemMetricsForDpi, SetProcessDpiAwarenessContext,
-};
-use windows::Win32::UI::WindowsAndMessaging::{
-    CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DispatchMessageW,
-    GetClientRect, IDC_ARROW, IsZoomed, LoadCursorW, LoadIconW, MSG, NCCALCSIZE_PARAMS, PM_REMOVE, PeekMessageW,
-    SM_CXPADDEDBORDER, SM_CYFRAME, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
-    WM_NCCALCSIZE,
-    PostQuitMessage, RegisterClassExW, SW_SHOW, ShowWindow, TranslateMessage, WM_CLOSE, WM_KEYDOWN,
-    WM_DESTROY, WM_DPICHANGED, WM_QUIT, WM_SIZE, WNDCLASSEXW, WS_EX_NOREDIRECTIONBITMAP,
-    WS_OVERLAPPEDWINDOW, WS_POPUP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, MsgWaitForMultipleObjectsEx, MWMO_INPUTAVAILABLE, QS_ALLINPUT,
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, GetSystemMetricsForDpi,
+    SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_PROCESSKEY;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DispatchMessageW,
+    GetClientRect, GetWindowPlacement, IDC_ARROW, IsZoomed, LoadCursorW, LoadIconW, MSG,
+    MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, NCCALCSIZE_PARAMS, PM_REMOVE, PeekMessageW,
+    PostQuitMessage, QS_ALLINPUT, RegisterClassExW, SM_CXFRAME, SM_CXPADDEDBORDER, SM_CYFRAME, SW_HIDE,
+    SW_SHOW, SW_SHOWMAXIMIZED, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SetWindowPlacement, SetWindowPos, ShowWindow, TranslateMessage, WINDOWPLACEMENT, WM_CLOSE,
+    WM_DESTROY, WM_DPICHANGED, WM_KEYDOWN, WM_NCCALCSIZE, WM_QUIT, WM_SIZE, WNDCLASSEXW,
+    WPF_RESTORETOMAXIMIZED, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_OVERLAPPEDWINDOW, WS_POPUP,
+};
 use windows::core::{PCWSTR, Result, w};
 
 /// Messages the app cares about; everything else arrives as `Raw` (keys, mouse, IME, focus).
 pub enum WinMsg {
-    Resize { w: u32, h: u32 },
-    DpiChanged { dpi: u32, suggested: RECT },
+    Resize {
+        w: u32,
+        h: u32,
+    },
+    DpiChanged {
+        dpi: u32,
+        suggested: RECT,
+    },
     Close,
-    Raw { msg: u32, wparam: WPARAM, lparam: LPARAM },
+    Raw {
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    },
 }
 
 type Handler = Box<dyn FnMut(HWND, WinMsg) -> Option<LRESULT>>;
@@ -38,6 +54,34 @@ pub struct Window {
     hwnd: HWND,
 }
 
+fn placement_path() -> Option<std::path::PathBuf> {
+    Some(
+        std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
+            .join("bratan")
+            .join("window-state"),
+    )
+}
+
+fn parse_placement(value: &str) -> Option<(RECT, bool)> {
+    let mut parts = value.split_whitespace();
+    let mut number = || parts.next()?.parse::<i32>().ok();
+    let rect = RECT {
+        left: number()?,
+        top: number()?,
+        right: number()?,
+        bottom: number()?,
+    };
+    let maximized = match number()? {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    let width = rect.right.checked_sub(rect.left)?;
+    let height = rect.bottom.checked_sub(rect.top)?;
+    (parts.next().is_none() && (64..=32768).contains(&width) && (32..=32768).contains(&height))
+        .then_some((rect, maximized))
+}
+
 impl Window {
     pub fn create(title: &str, w: i32, h: i32) -> Result<Window> {
         Window::create_ex(title, w, h, false)
@@ -48,7 +92,7 @@ impl Window {
         unsafe {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             let hinst = GetModuleHandleW(None)?;
-            let class = w!("WraithWindow");
+            let class = w!("BratanWindow");
             let wc = WNDCLASSEXW {
                 cbSize: size_of::<WNDCLASSEXW>() as u32,
                 style: CS_HREDRAW | CS_VREDRAW,
@@ -65,7 +109,10 @@ impl Window {
             let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
             // No redirection bitmap: the flip-model swap chain (HWND or composition) is the only surface.
             let (ex, style) = if quick {
-                (WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, WS_POPUP)
+                (
+                    WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+                    WS_POPUP,
+                )
             } else {
                 (WS_EX_NOREDIRECTIONBITMAP, WS_OVERLAPPEDWINDOW)
             };
@@ -84,14 +131,71 @@ impl Window {
                 None,
             )?;
             let dark: i32 = 1;
-            let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, (&raw const dark).cast(), 4);
-            let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                (&raw const dark).cast(),
+                4,
+            );
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
+            );
             Ok(Window { hwnd })
         }
     }
 
     pub fn hwnd(&self) -> HWND {
         self.hwnd
+    }
+
+    pub(crate) fn restore_placement(&self) -> Option<bool> {
+        let (normal, maximized) =
+            parse_placement(&std::fs::read_to_string(placement_path()?).ok()?)?;
+        let placement = WINDOWPLACEMENT {
+            length: size_of::<WINDOWPLACEMENT>() as u32,
+            showCmd: SW_HIDE.0 as u32,
+            rcNormalPosition: normal,
+            ..Default::default()
+        };
+        unsafe { SetWindowPlacement(self.hwnd, &placement) }.ok()?;
+        Some(maximized)
+    }
+
+    pub(crate) fn save_placement(&self) {
+        let Some(path) = placement_path() else { return };
+        let mut placement = WINDOWPLACEMENT {
+            length: size_of::<WINDOWPLACEMENT>() as u32,
+            ..Default::default()
+        };
+        if unsafe { GetWindowPlacement(self.hwnd, &mut placement) }.is_err() {
+            return;
+        }
+        let maximized = placement.showCmd == SW_SHOWMAXIMIZED.0 as u32
+            || placement.flags.contains(WPF_RESTORETOMAXIMIZED);
+        let RECT {
+            left,
+            top,
+            right,
+            bottom,
+        } = placement.rcNormalPosition;
+        let value = format!("{left} {top} {right} {bottom} {}", u8::from(maximized));
+        if let Err(error) = std::fs::create_dir_all(path.parent().unwrap())
+            .and_then(|_| std::fs::write(path, value))
+        {
+            tracing::warn!(%error, "cannot save window placement");
+        }
+    }
+
+    pub(crate) fn show_maximized(&self) {
+        unsafe {
+            let _ = ShowWindow(self.hwnd, SW_SHOWMAXIMIZED);
+        }
     }
 
     pub fn show(&self) {
@@ -113,7 +217,66 @@ impl Window {
         unsafe {
             let _ = GetClientRect(self.hwnd, &mut r);
         }
-        ((r.right - r.left).max(0) as u32, (r.bottom - r.top).max(0) as u32)
+        (
+            (r.right - r.left).max(0) as u32,
+            (r.bottom - r.top).max(0) as u32,
+        )
+    }
+}
+
+/// Blur what is behind the window where it is transparent (`background-blur`). The region is the
+/// window's accent policy: `ACCENT_ENABLE_BLURBEHIND` blurs the backdrop without tinting it, so the
+/// pane's own background and opacity still choose the colour. Off clears the accent.
+pub fn set_blur(hwnd: HWND, mode: u8) {
+    #[repr(C)]
+    struct AccentPolicy {
+        state: u32,
+        flags: u32,
+        gradient_color: u32,
+        animation_id: u32,
+    }
+    #[repr(C)]
+    struct Data {
+        attrib: u32,
+        data: *mut std::ffi::c_void,
+        size: usize,
+    }
+    const WCA_ACCENT_POLICY: u32 = 19;
+    const ACCENT_DISABLED: u32 = 0;
+    const ACCENT_ENABLE_BLURBEHIND: u32 = 3;
+    const ACCENT_ENABLE_ACRYLICBLURBEHIND: u32 = 4;
+    let mut policy = AccentPolicy {
+        state: match mode {
+            1 => ACCENT_ENABLE_BLURBEHIND,
+            2 => ACCENT_ENABLE_ACRYLICBLURBEHIND,
+            _ => ACCENT_DISABLED,
+        },
+        flags: 0,
+        gradient_color: if mode == 2 { 0x20000000 } else { 0 },
+        animation_id: 0,
+    };
+    let mut data = Data {
+        attrib: WCA_ACCENT_POLICY,
+        data: (&raw mut policy).cast(),
+        size: std::mem::size_of::<AccentPolicy>(),
+    };
+    // Undocumented and missing from user32.lib: look it up in the loaded DLL, and do nothing without it.
+    type SetAccent = unsafe extern "system" fn(isize, *mut Data) -> i32;
+    unsafe {
+        let Ok(lib) = windows::Win32::System::LibraryLoader::GetModuleHandleW(windows::core::w!(
+            "user32.dll"
+        )) else {
+            return;
+        };
+        if let Some(p) = windows::Win32::System::LibraryLoader::GetProcAddress(
+            lib,
+            windows::core::s!("SetWindowCompositionAttribute"),
+        ) {
+            let f: SetAccent = std::mem::transmute(p);
+            if f(hwnd.0 as isize, &raw mut data) == 0 && mode == 2 {
+                set_blur(hwnd, 1);
+            }
+        }
     }
 }
 
@@ -161,7 +324,14 @@ pub fn run_message_loop(
             return;
         }
         let handles: Vec<HANDLE> = next.wait_on.into_iter().collect();
-        let r = unsafe { MsgWaitForMultipleObjectsEx(Some(&handles), next.sleep_ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
+        let r = unsafe {
+            MsgWaitForMultipleObjectsEx(
+                Some(&handles),
+                next.sleep_ms,
+                QS_ALLINPUT,
+                MWMO_INPUTAVAILABLE,
+            )
+        };
         signaled = !handles.is_empty() && r == WAIT_OBJECT_0;
     }
 }
@@ -169,35 +339,66 @@ pub fn run_message_loop(
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     unsafe {
         let ev = match msg {
-            WM_SIZE => Some(WinMsg::Resize { w: (lparam.0 & 0xffff) as u32, h: ((lparam.0 >> 16) & 0xffff) as u32 }),
+            WM_SIZE => Some(WinMsg::Resize {
+                w: (lparam.0 & 0xffff) as u32,
+                h: ((lparam.0 >> 16) & 0xffff) as u32,
+            }),
             WM_DPICHANGED => Some(WinMsg::DpiChanged {
                 dpi: (wparam.0 & 0xffff) as u32,
                 suggested: *(lparam.0 as *const RECT),
             }),
-            // Custom title bar: keep Windows' left/right/bottom frame (resize edges, shadow), drop the
-            // caption so the tab bar is drawn there. Handled here because it arrives during CreateWindowExW.
+            // Custom chrome: the client area is the whole window. Keeping Windows' frame here would
+            // leave an unpainted strip around the content; resize edges are hit-tested from inside the
+            // client by `titlebar::nc_hit` instead.
             WM_NCCALCSIZE if wparam.0 != 0 => {
                 let p = &mut *(lparam.0 as *mut NCCALCSIZE_PARAMS);
-                let top = p.rgrc[0].top;
-                let r = DefWindowProcW(hwnd, msg, wparam, lparam);
-                p.rgrc[0].top = top;
                 if IsZoomed(hwnd).as_bool() {
-                    // A maximized window hangs its frame off the monitor; keep the bar on screen.
                     let dpi = GetDpiForWindow(hwnd);
-                    p.rgrc[0].top += GetSystemMetricsForDpi(SM_CYFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+                    let frame_x = GetSystemMetricsForDpi(SM_CXFRAME, dpi)
+                        + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+                    let frame_y = GetSystemMetricsForDpi(SM_CYFRAME, dpi)
+                        + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+                    let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                    let mut info = MONITORINFO {
+                        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                        ..Default::default()
+                    };
+                    if GetMonitorInfoW(monitor, &mut info).as_bool() {
+                        let work = info.rcWork;
+                        if p.rgrc[0].left < work.left {
+                            p.rgrc[0].left += frame_x;
+                        }
+                        if p.rgrc[0].right > work.right {
+                            p.rgrc[0].right -= frame_x;
+                        }
+                        if p.rgrc[0].top < work.top {
+                            p.rgrc[0].top += frame_y;
+                        }
+                        if p.rgrc[0].bottom > work.bottom {
+                            p.rgrc[0].bottom -= frame_y;
+                        }
+                    }
                 }
-                return r;
+                return LRESULT(0);
             }
             WM_CLOSE => Some(WinMsg::Close),
             WM_DESTROY => {
                 PostQuitMessage(0);
                 None
             }
-            _ => Some(WinMsg::Raw { msg, wparam, lparam }),
+            _ => Some(WinMsg::Raw {
+                msg,
+                wparam,
+                lparam,
+            }),
         };
         if let Some(ev) = ev {
             // try_borrow: a handler that re-enters (e.g. SetWindowPos inside DpiChanged) falls back to default.
-            let r = HANDLER.with(|h| h.try_borrow_mut().ok().and_then(|mut h| h.as_mut().and_then(|f| f(hwnd, ev))));
+            let r = HANDLER.with(|h| {
+                h.try_borrow_mut()
+                    .ok()
+                    .and_then(|mut h| h.as_mut().and_then(|f| f(hwnd, ev)))
+            });
             if let Some(r) = r {
                 return r;
             }
@@ -208,8 +409,17 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 
 /// Windows' "Show animations" setting (Settings › Accessibility › Visual effects).
 pub fn animations_enabled() -> bool {
-    use windows::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+    };
     let mut on = windows::core::BOOL(1);
-    let ok = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some((&raw mut on).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) };
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&raw mut on).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
     ok.is_err() || on.as_bool()
 }

@@ -1,6 +1,6 @@
 //! Telling the user an agent needs them (spec §5.4): which ways to use (pure), and the Windows side of
 //! them: toast, taskbar flash, taskbar overlay badge.
-use wraith_config::AgentNotify;
+use bratan_config::AgentNotify;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Ways {
@@ -16,7 +16,13 @@ pub fn notify_ways(cfg: &AgentNotify, foreground: bool, visible: bool, now_min: 
     if foreground && visible && !cfg.when_always {
         return Ways::default();
     }
-    let quiet = cfg.quiet.is_some_and(|(a, b)| if a <= b { (a..b).contains(&now_min) } else { now_min >= a || now_min < b });
+    let quiet = cfg.quiet.is_some_and(|(a, b)| {
+        if a <= b {
+            (a..b).contains(&now_min)
+        } else {
+            now_min >= a || now_min < b
+        }
+    });
     Ways {
         toast: cfg.toast && !quiet,
         flash: cfg.flash && !quiet && !foreground,
@@ -33,19 +39,23 @@ use windows::UI::Notifications::{ToastNotification, ToastNotificationManager, To
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemAlloc, IPersistFile};
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemAlloc, IPersistFile,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Variant::VT_LPWSTR;
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
-use windows::Win32::UI::Shell::{ITaskbarList3, IShellLinkW, SetCurrentProcessExplicitAppUserModelID, ShellLink, TaskbarList};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Shell::{
+    IShellLinkW, ITaskbarList3, SetCurrentProcessExplicitAppUserModelID, ShellLink, TaskbarList,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FLASHW_ALL, FLASHW_TIMERNOFG, FLASHWINFO, FlashWindowEx, GetSystemMetrics, HICON, IMAGE_ICON, LR_SHARED, LoadImageW, PostMessageW, SM_CXSMICON,
-    SM_CYSMICON, WM_APP,
+    FLASHW_ALL, FLASHW_TIMERNOFG, FLASHWINFO, FlashWindowEx, GetSystemMetrics, HICON, IMAGE_ICON,
+    LR_SHARED, LoadImageW, PostMessageW, SM_CXSMICON, SM_CYSMICON, WM_APP,
 };
 use windows::core::{HSTRING, Interface, PCWSTR, PWSTR, Result};
 
 /// The app's identity for toasts and taskbar grouping (spec §5.4).
-pub const AUMID: &str = "Wraith.Terminal";
+pub const AUMID: &str = "Bratan.Terminal";
 
 /// Posted to the window when the user clicks a toast; `wparam` is the pane.
 pub const WM_TOAST_CLICKED: u32 = WM_APP + 1;
@@ -63,11 +73,14 @@ pub fn set_app_id() {
 
 /// The Start Menu shortcut toasts are tied to.
 pub fn default_shortcut() -> Option<std::path::PathBuf> {
-    Some(std::path::Path::new(&std::env::var_os("APPDATA")?).join(r"Microsoft\Windows\Start Menu\Programs\Wraith.lnk"))
+    Some(
+        std::path::Path::new(&std::env::var_os("APPDATA")?)
+            .join(r"Microsoft\Windows\Start Menu\Programs\Bratan.lnk"),
+    )
 }
 
 /// An unpackaged app may only show toasts under an id some Start Menu shortcut carries. Create
-/// `Wraith.lnk` once (first run, spec §5.4); an existing one is left alone.
+/// `Bratan.lnk` once (first run, spec §5.4); an existing one is left alone.
 fn ensure_shortcut() -> Result<()> {
     match default_shortcut() {
         Some(lnk) if !lnk.exists() => register_shortcut(&lnk),
@@ -76,9 +89,10 @@ fn ensure_shortcut() -> Result<()> {
 }
 
 /// Write (or replace) a shortcut at `lnk` to this executable, carrying the app id. The installer runs
-/// this (`wraith.exe --register`) so the Start Menu entry points at the installed copy.
+/// this (`bratan.exe --register`) so the Start Menu entry points at the installed copy.
 pub fn register_shortcut(lnk: &std::path::Path) -> Result<()> {
-    let exe = std::env::current_exe().map_err(|e| windows::core::Error::new(windows::core::HRESULT(-1), e.to_string()))?;
+    let exe = std::env::current_exe()
+        .map_err(|e| windows::core::Error::new(windows::core::HRESULT(-1), e.to_string()))?;
     let wide = |s: &std::ffi::OsStr| -> Vec<u16> {
         use std::os::windows::ffi::OsStrExt;
         s.encode_wide().chain([0]).collect()
@@ -121,10 +135,18 @@ impl Notifier {
         let toasts = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(AUMID))
             .inspect_err(|e| tracing::warn!("toasts unavailable: {e}"))
             .ok();
-        let taskbar = unsafe { CoCreateInstance::<_, ITaskbarList3>(&TaskbarList, None, CLSCTX_INPROC_SERVER) }
-            .ok()
-            .filter(|t| unsafe { t.HrInit() }.is_ok());
-        Notifier { hwnd, toasts, live: Vec::new(), taskbar, badged: false }
+        let taskbar = unsafe {
+            CoCreateInstance::<_, ITaskbarList3>(&TaskbarList, None, CLSCTX_INPROC_SERVER)
+        }
+        .ok()
+        .filter(|t| unsafe { t.HrInit() }.is_ok());
+        Notifier {
+            hwnd,
+            toasts,
+            live: Vec::new(),
+            taskbar,
+            badged: false,
+        }
     }
 
     /// Announce that `pane` needs the user, in the chosen ways.
@@ -135,7 +157,13 @@ impl Notifier {
             tracing::warn!("toast: {e}");
         }
         if ways.flash {
-            let info = FLASHWINFO { cbSize: size_of::<FLASHWINFO>() as u32, hwnd: self.hwnd, dwFlags: FLASHW_ALL | FLASHW_TIMERNOFG, uCount: 0, dwTimeout: 0 };
+            let info = FLASHWINFO {
+                cbSize: size_of::<FLASHWINFO>() as u32,
+                hwnd: self.hwnd,
+                dwFlags: FLASHW_ALL | FLASHW_TIMERNOFG,
+                uCount: 0,
+                dwTimeout: 0,
+            };
             unsafe {
                 let _ = FlashWindowEx(&info);
             }
@@ -143,14 +171,24 @@ impl Notifier {
         if ways.badge
             && let Some(t) = &self.taskbar
         {
-            // Resource 2 from build.rs: the orange ghost, at the small-icon size the overlay is drawn at.
+            // Resource 2 from build.rs: the Bratan badge, at the small-icon size the overlay is drawn at.
             let icon = unsafe {
                 let size = (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
-                GetModuleHandleW(None).and_then(|m| LoadImageW(Some(m.into()), PCWSTR(2 as _), IMAGE_ICON, size.0, size.1, LR_SHARED))
+                GetModuleHandleW(None).and_then(|m| {
+                    LoadImageW(
+                        Some(m.into()),
+                        PCWSTR(2 as _),
+                        IMAGE_ICON,
+                        size.0,
+                        size.1,
+                        LR_SHARED,
+                    )
+                })
             }
             .map(|h| HICON(h.0))
             .unwrap_or_default();
-            self.badged = unsafe { t.SetOverlayIcon(self.hwnd, icon, &HSTRING::from(title)) }.is_ok();
+            self.badged =
+                unsafe { t.SetOverlayIcon(self.hwnd, icon, &HSTRING::from(title)) }.is_ok();
         }
     }
 
@@ -167,21 +205,36 @@ impl Notifier {
     }
 
     fn toast(&mut self, pane: u64, title: &str, body: &str, sound: bool) -> Result<()> {
-        let Some(notifier) = &self.toasts else { return Ok(()) };
+        let Some(notifier) = &self.toasts else {
+            return Ok(());
+        };
         // Text goes in as text nodes: agent messages are untrusted and never markup (spec §5.5).
-        let audio = if sound { "" } else { r#"<audio silent="true"/>"# };
+        let audio = if sound {
+            ""
+        } else {
+            r#"<audio silent="true"/>"#
+        };
         let doc = XmlDocument::new()?;
         doc.LoadXml(&HSTRING::from(format!(
             r#"<toast activationType="foreground"><visual><binding template="ToastGeneric"><text/><text/></binding></visual><actions><action content="Open" arguments="open" activationType="foreground"/></actions>{audio}</toast>"#
         )))?;
         let texts = doc.GetElementsByTagName(&HSTRING::from("text"))?;
-        texts.Item(0)?.AppendChild(&doc.CreateTextNode(&HSTRING::from(title))?)?;
-        texts.Item(1)?.AppendChild(&doc.CreateTextNode(&HSTRING::from(body))?)?;
+        texts
+            .Item(0)?
+            .AppendChild(&doc.CreateTextNode(&HSTRING::from(title))?)?;
+        texts
+            .Item(1)?
+            .AppendChild(&doc.CreateTextNode(&HSTRING::from(body))?)?;
         let toast = ToastNotification::CreateToastNotification(&doc)?;
         let hwnd = self.hwnd.0 as isize;
         toast.Activated(&TypedEventHandler::new(move |_, _| {
             unsafe {
-                let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_TOAST_CLICKED, WPARAM(pane as usize), LPARAM(0));
+                let _ = PostMessageW(
+                    Some(HWND(hwnd as *mut _)),
+                    WM_TOAST_CLICKED,
+                    WPARAM(pane as usize),
+                    LPARAM(0),
+                );
             }
             Ok(())
         }))?;

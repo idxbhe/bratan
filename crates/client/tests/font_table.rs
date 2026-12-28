@@ -1,8 +1,12 @@
 use std::collections::HashSet;
-use wraith_client::font_table::{FontKey, FontTable};
+use bratan_client::font_table::{FontKey, FontTable};
 
 fn key(f: &str) -> FontKey {
-    FontKey { families: vec![f.into()], size_pt: 12.0, features: vec![] }
+    FontKey {
+        families: vec![f.into()],
+        size_pt: 12.0,
+        features: vec![],
+    }
 }
 
 fn ok(s: &'static str) -> impl FnOnce(&FontKey) -> Result<&'static str, ()> {
@@ -13,8 +17,18 @@ fn ok(s: &'static str) -> impl FnOnce(&FontKey) -> Result<&'static str, ()> {
 fn same_key_same_id() {
     let mut t = FontTable::new(key("win"), "w");
     let mut loads = 0;
-    let a = t.get_or_load(&key("a"), |_| { loads += 1; Ok::<_, ()>("a") }).unwrap();
-    let b = t.get_or_load(&key("a"), |_| { loads += 1; Ok::<_, ()>("a") }).unwrap();
+    let a = t
+        .get_or_load(&key("a"), |_| {
+            loads += 1;
+            Ok::<_, ()>("a")
+        })
+        .unwrap();
+    let b = t
+        .get_or_load(&key("a"), |_| {
+            loads += 1;
+            Ok::<_, ()>("a")
+        })
+        .unwrap();
     assert_eq!(a, b);
     assert_eq!(loads, 1);
 }
@@ -55,6 +69,11 @@ fn an_exhausted_table_hands_out_the_window_font() {
         i += 1;
     }
     let mut loaded = false;
-    let id = t.get_or_load(&key("late"), |_| { loaded = true; Ok::<_, ()>("late") }).unwrap();
+    let id = t
+        .get_or_load(&key("late"), |_| {
+            loaded = true;
+            Ok::<_, ()>("late")
+        })
+        .unwrap();
     assert_eq!((id, *t.get(id), loaded), (0, "w", false));
 }

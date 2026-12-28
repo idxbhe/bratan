@@ -6,8 +6,14 @@ use std::path::{Path, PathBuf};
 /// (path relative to the scripts folder, contents)
 pub fn scripts() -> &'static [(&'static str, &'static str)] {
     &[
-        ("integration.ps1", include_str!("../assets/shell/integration.ps1")),
-        ("integration.bash", include_str!("../assets/shell/integration.bash")),
+        (
+            "integration.ps1",
+            include_str!("../assets/shell/integration.ps1"),
+        ),
+        (
+            "integration.bash",
+            include_str!("../assets/shell/integration.bash"),
+        ),
         ("zsh/.zshrc", include_str!("../assets/shell/zsh/.zshrc")),
     ]
 }
@@ -28,8 +34,8 @@ pub fn ensure_scripts_in(base: &Path) -> io::Result<PathBuf> {
     Ok(dir)
 }
 
-/// `%LOCALAPPDATA%\wraith\shell-integration\v<version>\`
+/// `%LOCALAPPDATA%\bratan\shell-integration\v<version>\`
 pub fn ensure_scripts() -> io::Result<PathBuf> {
     let local = std::env::var_os("LOCALAPPDATA").map_or_else(|| PathBuf::from("."), PathBuf::from);
-    ensure_scripts_in(&local.join("wraith").join("shell-integration"))
+    ensure_scripts_in(&local.join("bratan").join("shell-integration"))
 }

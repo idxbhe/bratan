@@ -5,19 +5,25 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use wraith_config::{Action, CloseOnExit, Config, Scheme, SplitTarget};
-use wraith_proto::model::{AgentInfo, AgentState, Axis, Dir, Divider, ModelCmd, ModelSnapshot, Rect, Tab, TabId, WorkspaceId, focus_neighbor};
-use wraith_proto::pane::{PaneCmd, SearchCmd, SpawnOpts};
-use wraith_proto::wire::{ClientMsg, PaneId};
-use wraith_proto::{KeyAction, KeyCode, KeyEvent};
-use wraith_server::profile::{Profile, process_cwd, resolve, spawn_command};
+use bratan_config::{Action, CloseOnExit, Config, Scheme, SplitTarget};
+use bratan_proto::model::{
+    AgentInfo, AgentState, Axis, Dir, Divider, ModelCmd, ModelSnapshot, Rect, Tab, TabId,
+    WorkspaceId, focus_neighbor,
+};
+use bratan_proto::pane::{PaneCmd, SearchCmd, SpawnOpts};
+use bratan_proto::wire::{ClientMsg, PaneId};
+use bratan_proto::{KeyAction, KeyCode, KeyEvent};
+use bratan_server::profile::{Profile, process_cwd, resolve, spawn_command};
 
-use crate::chrome::{self, Hit, HitCtx, Regions};
+use crate::chrome::{self, Chrome, Hit, HitCtx, Regions};
 use crate::font_table::FontId;
 use crate::new_tab_menu::{MenuLayout, NewTabMenu};
-use crate::palette::{Choice, Mode, Palette, SHOWN, move_tab_items, palette_items, picker_items, profile_items};
+use crate::palette::{
+    Choice, Mode, Palette, SHOWN, move_tab_items, palette_items, picker_items, profile_items,
+};
 use crate::selection::Selection;
 use crate::settings::{SettingsLayout, SettingsView};
+use crate::titlebar::Caption;
 
 /// Pixel space of the window: its client size, the font's cell, pane padding and chrome heights.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +35,8 @@ pub struct Geometry {
     pub sidebar_cols: Option<u16>,
     /// Width the caption buttons take at the right end of the tab bar.
     pub caption_w: i32,
+    /// The tab bar's fixed sizes (font independent, DPI scaled).
+    pub chrome: Chrome,
 }
 
 type Rgb8 = (u8, u8, u8);
@@ -55,16 +63,24 @@ pub struct SpawnCtx {
 
 impl SpawnCtx {
     pub fn profile(&self, name: Option<&str>) -> &Profile {
-        resolve(&self.profiles, name.filter(|n| !n.is_empty()).or(self.config.default_profile.as_deref()))
+        resolve(
+            &self.profiles,
+            name.filter(|n| !n.is_empty())
+                .or(self.config.default_profile.as_deref()),
+        )
     }
 
     /// Foreground, background and 256-colour palette for a pane of `profile`: its scheme over the
     /// global colours, or the global colours when it has none (or no longer exists).
     pub fn colors(&self, profile: &str) -> (Rgb8, Rgb8, Vec<Rgb8>) {
         let c = &self.config;
-        let rgb = |p: wraith_config::Rgb| (p.0, p.1, p.2);
+        let rgb = |p: bratan_config::Rgb| (p.0, p.1, p.2);
         let mut palette = c.palette;
-        let scheme = self.profiles.iter().find(|p| p.name == profile).and_then(|p| self.schemes.get(p.scheme.as_deref()?));
+        let scheme = self
+            .profiles
+            .iter()
+            .find(|p| p.name == profile)
+            .and_then(|p| self.schemes.get(p.scheme.as_deref()?));
         let (fg, bg) = match scheme {
             Some(s) => {
                 palette[..16].copy_from_slice(&s.palette);
@@ -80,14 +96,23 @@ impl SpawnCtx {
         PaneCmd::SetColors { fg, bg, palette }
     }
 
-    pub fn spawn(&self, p: &Profile, cwd: Option<&str>, cells: (u16, u16), cell_px: (u32, u32)) -> SpawnOpts {
+    pub fn spawn(
+        &self,
+        p: &Profile,
+        cwd: Option<&str>,
+        cells: (u16, u16),
+        cell_px: (u32, u32),
+    ) -> SpawnOpts {
         let c = &self.config;
         let (default_fg, default_bg, palette) = self.colors(&p.name);
         SpawnOpts {
             cmdline: spawn_command(p, cwd, &self.scripts, c.shell_integration),
             cwd: process_cwd(p, cwd),
             // Re-read the registry per pane, as Windows Terminal does: installers often skip the WM_SETTINGCHANGE broadcast.
-            env: crate::app::registry_env().map_or_else(|| self.env.clone(), |fresh| crate::app::merge_env(&self.env, fresh)),
+            env: crate::app::registry_env().map_or_else(
+                || self.env.clone(),
+                |fresh| crate::app::merge_env(&self.env, fresh),
+            ),
             cols: cells.0,
             rows: cells.1,
             cell_w_px: cell_px.0,
@@ -107,8 +132,10 @@ impl SpawnCtx {
 fn profile_dir(p: &Profile) -> Option<String> {
     let d = p.dir.as_deref()?;
     match (&p.kind, d.strip_prefix('~')) {
-        (wraith_server::profile::ShellKind::Wsl { .. }, _) | (_, None) => Some(d.to_string()),
-        (_, Some(rest)) => std::env::var("USERPROFILE").ok().map(|h| format!("{h}{}", rest.replace('/', "\\"))),
+        (bratan_server::profile::ShellKind::Wsl { .. }, _) | (_, None) => Some(d.to_string()),
+        (_, Some(rest)) => std::env::var("USERPROFILE")
+            .ok()
+            .map(|h| format!("{h}{}", rest.replace('/', "\\"))),
     }
 }
 
@@ -121,6 +148,7 @@ pub enum Ui {
     NewWindow,
     Settings,
     NewTabMenu,
+    CloseTab(TabId),
 }
 
 /// What a shell exit does (see `WindowView::on_exit`).
@@ -144,7 +172,10 @@ pub struct Out {
 
 impl Out {
     fn msgs(msgs: Vec<ClientMsg>) -> Out {
-        Out { msgs, ..Out::default() }
+        Out {
+            msgs,
+            ..Out::default()
+        }
     }
 
     fn model(cmd: ModelCmd) -> Out {
@@ -205,8 +236,8 @@ pub struct AgentRow {
 
 /// How long the hover-revealed sidebar lingers after the pointer leaves it (spec §4.2).
 const HOVER_GRACE: Duration = Duration::from_millis(300);
-/// How long the pointer rests on a button before its tooltip shows.
-const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
+/// How long the pointer rests on a setting or button before its tooltip shows.
+const TOOLTIP_DELAY: Duration = Duration::from_millis(800);
 /// Width of the left-edge strip that reveals a hidden sidebar.
 const HOVER_STRIP: i32 = 8;
 
@@ -232,7 +263,10 @@ pub enum TabDrop {
 }
 
 struct TabDrag {
-    tab: TabId,
+    tab: Option<TabId>,
+    original_settings: Option<usize>,
+    grab: Option<(i32, i32)>,
+    left: Option<i32>,
     /// Its place in the bar when the drag began, restored when the drag leaves the bar or is cancelled.
     origin: usize,
     over: Option<TabDrop>,
@@ -263,7 +297,11 @@ pub struct WindowView {
     known_ws: HashSet<WorkspaceId>,
     configured_done: bool,
     palette: Option<Palette>,
+    /// The settings page, kept open as its own tab; `settings_active` says whether that tab is the one
+    /// being shown (false while another tab is selected).
     settings: Option<SettingsView>,
+    settings_active: bool,
+    settings_index: Option<usize>,
     menu: Option<NewTabMenu>,
     /// The open find bar (scrollback search), if any.
     find: Option<Find>,
@@ -272,8 +310,10 @@ pub struct WindowView {
     hovered: Option<Hit>,
     /// The chrome target a held left button went down on.
     pressed: Option<Hit>,
-    /// When the pointer came to rest on its current target, and whether that target's tooltip is up.
-    tip_since: Option<Instant>,
+    caption_hover: Option<Caption>,
+    tooltips: bool,
+    /// A single deadline for client controls and non-client caption buttons.
+    tip_at: Option<Instant>,
     tip_shown: bool,
     /// The window look; follows `geom` until `set_looks` is called.
     window_look: Look,
@@ -307,41 +347,114 @@ impl WindowView {
             configured_done: false,
             palette: None,
             settings: None,
+            settings_active: false,
+            settings_index: None,
             menu: None,
             find: None,
             pointer: None,
             hovered: None,
             pressed: None,
-            tip_since: None,
+            caption_hover: None,
+            tooltips: true,
+            tip_at: None,
             tip_shown: false,
-            window_look: Look { font: 0, cell: geom.cell, pad: geom.pad, opacity: 1.0 },
+            window_look: Look {
+                font: 0,
+                cell: geom.cell,
+                pad: geom.pad,
+                opacity: 1.0,
+            },
             looks_set: false,
             profile_looks: HashMap::new(),
             zooms: HashMap::new(),
         }
     }
 
+    /// The settings page while its tab is the one being shown.
     pub fn settings(&self) -> Option<&SettingsView> {
-        self.settings.as_ref()
+        self.settings_active
+            .then_some(self.settings.as_ref())
+            .flatten()
     }
 
     pub fn settings_mut(&mut self) -> Option<&mut SettingsView> {
+        self.settings_active
+            .then_some(self.settings.as_mut())
+            .flatten()
+    }
+
+    pub fn scroll_settings(&mut self, rows: i32) {
+        if let Some(settings) = self.settings_mut() {
+            settings.scroll(rows);
+            // Resolve any new row under the still pointer before cancelling its timer.
+            self.rehover();
+            self.cancel_tooltip();
+        }
+    }
+
+    /// Whether the settings tab exists at all (it may be open but not the selected tab).
+    pub fn settings_open(&self) -> bool {
+        self.settings.is_some()
+    }
+
+    /// The page's state even while another tab is selected (for refreshing its rows after a reload).
+    pub fn settings_mut_any(&mut self) -> Option<&mut SettingsView> {
         self.settings.as_mut()
     }
 
+    /// Open the settings tab, or bring it back to the front when it is already open.
     pub fn open_settings(&mut self, s: SettingsView) {
         self.menu = None;
         self.settings = Some(s);
+        self.settings_active = true;
         self.rehover();
     }
 
+    /// Select the settings tab again (it opens one when there is none).
+    pub fn show_settings(&mut self) {
+        if self.settings.is_some() {
+            self.settings_active = true;
+            self.rehover();
+        }
+    }
+
+    /// Another tab took the window; the settings tab stays open, waiting to be picked again.
+    pub fn hide_settings(&mut self) {
+        self.settings_active = false;
+        self.rehover();
+    }
+
+    /// The close button of the settings tab: the page goes away.
     pub fn close_settings(&mut self) {
+        self.settings_index = None;
         self.settings = None;
+        self.settings_active = false;
         self.rehover();
     }
 
+    /// The settings page fills the content area, like a tab of its own (the sidebar stays where it is).
     pub fn settings_layout(&self) -> Option<SettingsLayout> {
-        self.settings.as_ref().map(|s| s.layout(self.geom.client, (self.geom.cell.0 as i32, self.geom.cell.1 as i32), self.geom.bar_h))
+        self.settings().map(|s| {
+            s.layout(
+                self.regions().content,
+                (self.geom.cell.0 as i32, self.geom.cell.1 as i32),
+            )
+        })
+    }
+
+    /// Use the pointer's horizontal position on wide rows, clearing the whole row vertically.
+    pub fn settings_tooltip(&self, layout: &SettingsLayout) -> Option<(String, Rect)> {
+        if !self.tooltips {
+            return None;
+        }
+        let Hit::Settings(hit) = self.hovered()? else {
+            return None;
+        };
+        let settings = self.settings()?;
+        let i = hit.row()?;
+        let (x, _) = self.pointer?;
+        let (_, row) = layout.rows.iter().find(|(index, _)| *index == i)?;
+        Some((settings.tooltip(*hit)?, Rect { x, w: 1, ..*row }))
     }
 
     pub fn menu(&self) -> Option<&NewTabMenu> {
@@ -356,7 +469,11 @@ impl WindowView {
     pub fn open_menu(&mut self, ctx: &SpawnCtx) {
         self.palette = None;
         self.settings = None;
-        self.menu = Some(NewTabMenu::new(&ctx.profiles, &ctx.profile(None).name, &ctx.config.keybinds));
+        self.menu = Some(NewTabMenu::new(
+            &ctx.profiles,
+            &ctx.profile(None).name,
+            &ctx.config.keybinds,
+        ));
         self.rehover();
     }
 
@@ -367,7 +484,14 @@ impl WindowView {
 
     pub fn menu_layout(&self) -> Option<MenuLayout> {
         let (_, plus) = self.tab_layout();
-        self.menu.as_ref().map(|m| m.layout(plus, self.geom.client, (self.geom.cell.0 as i32, self.geom.cell.1 as i32), self.geom.bar_h))
+        self.menu.as_ref().map(|m| {
+            m.layout(
+                plus,
+                self.geom.client,
+                (self.geom.cell.0 as i32, self.geom.cell.1 as i32),
+                self.geom.bar_h,
+            )
+        })
     }
 
     pub fn palette(&self) -> Option<&Palette> {
@@ -379,21 +503,35 @@ impl WindowView {
             Mode::Palette => {
                 let mut items = palette_items(&ctx.config.keybinds);
                 let names: Vec<String> = ctx.profiles.iter().map(|p| p.name.clone()).collect();
-                let at = items.iter().rposition(|i| i.group == "Tabs").map_or(items.len(), |i| i + 1);
+                let at = items
+                    .iter()
+                    .rposition(|i| i.group == "Tabs")
+                    .map_or(items.len(), |i| i + 1);
                 items.splice(at..at, profile_items(&names, &ctx.config.keybinds));
                 items
             }
             Mode::Picker => picker_items(&self.snap, &ctx.config.workspaces),
-            Mode::MoveTab => self.workspace.map(|w| move_tab_items(&self.snap, w)).unwrap_or_default(),
-            Mode::Rename(_) => Vec::new(),
+            Mode::MoveTab => self
+                .workspace
+                .map(|w| move_tab_items(&self.snap, w))
+                .unwrap_or_default(),
+            Mode::Rename(_) | Mode::RenameTab(_) | Mode::ConfirmTab(_) | Mode::TabMenu(..) => {
+                Vec::new()
+            }
         };
         self.menu = None;
-        self.palette = Some(Palette::new(mode, items));
+        let mut palette = Palette::new(mode, items);
+        if matches!(mode, Mode::ConfirmTab(_)) {
+            palette.selected = 1; // Cancel by default.
+        }
+        self.palette = Some(palette);
     }
 
     /// Ask for a new name for `ws`, starting from its current one.
     pub fn open_rename(&mut self, ws: WorkspaceId) {
-        let Some(name) = self.snap.workspace(ws).map(|w| w.name.clone()) else { return };
+        let Some(name) = self.snap.workspace(ws).map(|w| w.name.clone()) else {
+            return;
+        };
         self.menu = None;
         let mut p = Palette::new(Mode::Rename(ws), Vec::new());
         p.query = name;
@@ -402,7 +540,9 @@ impl WindowView {
 
     /// A press on a workspace row: true when it is the second of a double click there.
     pub fn workspace_double_click(&mut self, id: WorkspaceId, now: Instant) -> bool {
-        let dbl = self.last_ws_press.is_some_and(|(w, t)| w == id && now.duration_since(t) <= self.double_click);
+        let dbl = self
+            .last_ws_press
+            .is_some_and(|(w, t)| w == id && now.duration_since(t) <= self.double_click);
         self.last_ws_press = (!dbl).then_some((id, now));
         dbl
     }
@@ -422,13 +562,16 @@ impl WindowView {
     pub fn find_text(&mut self, text: &str) -> Option<Out> {
         let f = self.find.as_mut()?;
         f.query.extend(text.chars().filter(|c| !c.is_control()));
-        Some(Out::msgs(vec![ClientMsg::Cmd { pane: f.pane, cmd: PaneCmd::Search(SearchCmd::Set(f.query.clone())) }]))
+        Some(Out::msgs(vec![ClientMsg::Cmd {
+            pane: f.pane,
+            cmd: PaneCmd::Search(SearchCmd::Set(f.query.clone())),
+        }]))
     }
 
     /// A key while the find bar may be open: typing searches, Enter/Shift+Enter step through
     /// matches, Esc closes. `None`: not open, the key is not consumed.
     pub fn find_key(&mut self, ev: &KeyEvent) -> Option<Out> {
-        use wraith_proto::Mods;
+        use bratan_proto::Mods;
         let f = self.find.as_mut()?;
         if ev.action == KeyAction::Release {
             return Some(Out::default());
@@ -445,19 +588,63 @@ impl WindowView {
                 f.query.pop();
                 SearchCmd::Set(f.query.clone())
             }
-            _ => match ev.text.as_deref().filter(|_| !ev.mods.has(Mods::CTRL | Mods::ALT)) {
+            _ => match ev
+                .text
+                .as_deref()
+                .filter(|_| !ev.mods.has(Mods::CTRL | Mods::ALT))
+            {
                 Some(t) => return self.find_text(t),
                 None => return Some(Out::default()),
             },
         };
-        Some(Out::msgs(vec![ClientMsg::Cmd { pane, cmd: PaneCmd::Search(cmd) }]))
+        Some(Out::msgs(vec![ClientMsg::Cmd {
+            pane,
+            cmd: PaneCmd::Search(cmd),
+        }]))
+    }
+
+    pub fn tab_popup(&self) -> Option<Mode> {
+        match self.palette.as_ref()?.mode {
+            mode @ (Mode::RenameTab(_) | Mode::ConfirmTab(_) | Mode::TabMenu(..)) => Some(mode),
+            _ => None,
+        }
+    }
+
+    pub fn popup_select(&mut self, index: usize) {
+        if let Some(p) = self.palette.as_mut() {
+            p.selected = index;
+        }
+    }
+
+    pub fn dismiss_popup(&mut self) {
+        self.palette = None;
     }
 
     /// A key while the palette may be open. `None`: not open, the key is not consumed.
     pub fn palette_key(&mut self, ev: &KeyEvent, ctx: &SpawnCtx) -> Option<Out> {
-        use wraith_proto::Mods;
+        use bratan_proto::Mods;
         let p = self.palette.as_mut()?;
         if ev.action == KeyAction::Release {
+            return Some(Out::default());
+        }
+        if matches!(
+            p.mode,
+            Mode::ConfirmTab(_) | Mode::TabMenu(..) | Mode::RenameTab(_)
+        ) {
+            match ev.code {
+                KeyCode::Escape => self.palette = None,
+                KeyCode::Tab | KeyCode::ArrowDown | KeyCode::ArrowUp => p.selected ^= 1,
+                KeyCode::Enter | KeyCode::NumpadEnter if ev.action == KeyAction::Press => {
+                    return Some(self.accept_palette(ctx));
+                }
+                KeyCode::Backspace if matches!(p.mode, Mode::RenameTab(_)) => p.backspace(),
+                _ if matches!(p.mode, Mode::RenameTab(_)) => {
+                    if let Some(t) = &ev.text {
+                        p.type_text(t);
+                    }
+                }
+                _ => {}
+            }
             return Some(Out::default());
         }
         match ev.code {
@@ -467,7 +654,11 @@ impl WindowView {
             KeyCode::Backspace => p.backspace(),
             KeyCode::Enter | KeyCode::NumpadEnter => return Some(self.accept_palette(ctx)),
             _ => {
-                if let Some(t) = ev.text.as_deref().filter(|_| !ev.mods.has(Mods::CTRL | Mods::ALT)) {
+                if let Some(t) = ev
+                    .text
+                    .as_deref()
+                    .filter(|_| !ev.mods.has(Mods::CTRL | Mods::ALT))
+                {
                     p.type_text(t);
                 }
             }
@@ -476,14 +667,55 @@ impl WindowView {
     }
 
     /// Run the selected row and close the palette.
-    fn accept_palette(&mut self, ctx: &SpawnCtx) -> Out {
-        let Some(p) = self.palette.take() else { return Out::default() };
+    pub fn accept_palette(&mut self, ctx: &SpawnCtx) -> Out {
+        let Some(p) = self.palette.take() else {
+            return Out::default();
+        };
+        if let Mode::TabMenu(id, ..) = p.mode {
+            if p.selected == 1 {
+                return Out {
+                    ui: Some(Ui::CloseTab(id)),
+                    ..Out::default()
+                };
+            }
+            self.open_palette(Mode::RenameTab(id), ctx);
+            return Out::default();
+        }
+        if let Mode::ConfirmTab(id) = p.mode {
+            return if p.selected == 0 && self.snap.tab(id).is_some() {
+                Out::model(ModelCmd::CloseTab(id))
+            } else {
+                Out::default()
+            };
+        }
+        if let Mode::RenameTab(id) = p.mode {
+            if p.selected == 1 {
+                return Out::default();
+            }
+            let Some(tab) = self.snap.tab(id) else {
+                return Out::default();
+            };
+            let name = p.query.trim();
+            if name == self.snap.tab_title(id) || (name.is_empty() && tab.title_override.is_none())
+            {
+                return Out::default();
+            }
+            return Out::model(ModelCmd::RenameTab(
+                id,
+                (!name.is_empty()).then(|| name.to_owned()),
+            ));
+        }
         if let Mode::Rename(ws) = p.mode {
             let name = p.query.trim();
             let unchanged = self.snap.workspace(ws).is_some_and(|w| w.name == name);
-            return if name.is_empty() || unchanged { Out::default() } else { Out::model(ModelCmd::RenameWorkspace(ws, name.to_string())) };
+            return if name.is_empty() || unchanged {
+                Out::default()
+            } else {
+                Out::model(ModelCmd::RenameWorkspace(ws, name.to_string()))
+            };
         }
-        p.accept().map_or_else(Out::default, |c| self.run_choice(c, p.mode, ctx))
+        p.accept()
+            .map_or_else(Out::default, |c| self.run_choice(c, p.mode, ctx))
     }
 
     /// The wheel over the open palette: `rows` down (negative: up).
@@ -497,11 +729,64 @@ impl WindowView {
     pub fn palette_layout(&self) -> Option<PaletteLayout> {
         let p = self.palette.as_ref()?;
         let (cw, row_h) = (self.geom.cell.0 as i32, self.geom.cell.1 as i32 + 6);
+        if let Some(mode) = self.tab_popup() {
+            let (width, height) = self.geom.client;
+            let menu = matches!(mode, Mode::TabMenu(..));
+            let w = (cw * if menu { 20 } else { 46 }).min(width).max(0);
+            let h = ((if menu { 2 } else { 4 }) * row_h + 16).min(height).max(0);
+            let (x, y) = match mode {
+                Mode::TabMenu(_, x, y) => (
+                    x.clamp(0, (width - w).max(0)),
+                    y.clamp(0, (height - h).max(0)),
+                ),
+                _ => ((width - w) / 2, (height - h) / 2),
+            };
+            let panel = Rect { x, y, w, h };
+            let rows = (0..2)
+                .map(|i| {
+                    let r = if menu {
+                        Rect {
+                            x: x + 6,
+                            y: y + 8 + i * row_h,
+                            w: w - 12,
+                            h: row_h,
+                        }
+                    } else {
+                        let bw = (12 * cw).min((w - 24) / 2);
+                        Rect {
+                            x: x + w - 8 - bw - i * (bw + 8),
+                            y: y + h - row_h - 8,
+                            w: bw,
+                            h: row_h,
+                        }
+                    };
+                    (i as usize, r)
+                })
+                .collect();
+            return Some(PaletteLayout { panel, rows });
+        }
         let client_w = self.geom.client.0;
         let n = p.visible().len().saturating_sub(p.top).min(SHOWN);
         let w = (60 * cw).min(client_w - 2 * cw).max(10 * cw);
-        let panel = Rect { x: (client_w - w) / 2, y: self.geom.bar_h + 12, w, h: (n as i32 + 1) * row_h + 10 };
-        let rows = (0..n).map(|k| (p.top + k, Rect { x: panel.x, y: panel.y + 5 + (k as i32 + 1) * row_h, w: panel.w, h: row_h })).collect();
+        let panel = Rect {
+            x: (client_w - w) / 2,
+            y: self.geom.bar_h + 12,
+            w,
+            h: (n as i32 + 1) * row_h + 10,
+        };
+        let rows = (0..n)
+            .map(|k| {
+                (
+                    p.top + k,
+                    Rect {
+                        x: panel.x,
+                        y: panel.y + 5 + (k as i32 + 1) * row_h,
+                        w: panel.w,
+                        h: row_h,
+                    },
+                )
+            })
+            .collect();
         Some(PaletteLayout { panel, rows })
     }
 
@@ -525,32 +810,50 @@ impl WindowView {
     }
 
     fn run_choice(&mut self, choice: Choice, mode: Mode, ctx: &SpawnCtx) -> Out {
-        let new_workspace = |this: &mut WindowView, name: Option<String>, dir: Option<String>, layout: String| {
-            this.awaiting_new_ws = true;
-            let prof = ctx.profile(None);
-            let cwd = dir.clone().or_else(|| std::env::var("USERPROFILE").ok());
-            let est = this.est_size(&prof.name);
-            Out::model(ModelCmd::NewWorkspace {
-                name,
-                root_dir: dir,
-                profile: prof.name.clone(),
-                layout,
-                spawn: ctx.spawn(prof, cwd.as_deref(), est.0, est.1),
-            })
-        };
+        let new_workspace =
+            |this: &mut WindowView, name: Option<String>, dir: Option<String>, layout: String| {
+                this.awaiting_new_ws = true;
+                let prof = ctx.profile(None);
+                let cwd = dir.clone().or_else(|| std::env::var("USERPROFILE").ok());
+                let est = this.est_size(&prof.name);
+                Out::model(ModelCmd::NewWorkspace {
+                    name,
+                    root_dir: dir,
+                    profile: prof.name.clone(),
+                    layout,
+                    spawn: ctx.spawn(prof, cwd.as_deref(), est.0, est.1),
+                })
+            };
         match choice {
-            Choice::Action(a) => Out { app: Some(a), ..Out::default() },
-            Choice::Workspace(id) if mode == Mode::MoveTab => match self.active_tab().map(|t| t.id) {
-                Some(tab) => Out::model(ModelCmd::MoveTab { tab, to: id, index: None }),
+            Choice::Action(a) => Out {
+                app: Some(a),
+                ..Out::default()
+            },
+            Choice::Workspace(id) if mode == Mode::MoveTab => match self.active_tab().map(|t| t.id)
+            {
+                Some(tab) => Out::model(ModelCmd::MoveTab {
+                    tab,
+                    to: id,
+                    index: None,
+                }),
                 None => Out::default(),
             },
             Choice::Workspace(id) => Out::msgs(self.workspace_click(id)),
             Choice::ConfiguredWorkspace(i) => match ctx.config.workspaces.get(i) {
-                Some(def) => new_workspace(self, Some(def.name.clone()), def.dir.clone(), def.layout.clone()),
+                Some(def) => new_workspace(
+                    self,
+                    Some(def.name.clone()),
+                    def.dir.clone(),
+                    def.layout.clone(),
+                ),
                 None => Out::default(),
             },
             Choice::Directory(path) => {
-                let name = path.trim_end_matches(['\\', '/']).rsplit(['\\', '/']).next().map(str::to_string);
+                let name = path
+                    .trim_end_matches(['\\', '/'])
+                    .rsplit(['\\', '/'])
+                    .next()
+                    .map(str::to_string);
                 new_workspace(self, name, Some(path), "single".into())
             }
         }
@@ -570,12 +873,18 @@ impl WindowView {
     }
 
     fn sidebar_px(&self) -> i32 {
-        (i32::from(self.sidebar_cols) * self.geom.cell.0 as i32).clamp(0, self.geom.client.0.max(0) / 2)
+        (i32::from(self.sidebar_cols) * self.geom.cell.0 as i32)
+            .clamp(0, self.geom.client.0.max(0) / 2)
     }
 
     /// The hover-revealed sidebar: drawn over the panes, never resizing them.
     pub fn floating_sidebar(&self) -> Option<Rect> {
-        (!self.sidebar_visible && self.hover.revealed).then(|| Rect { x: 0, y: 0, w: self.sidebar_px(), h: self.geom.client.1.max(0) })
+        (!self.sidebar_visible && self.hover.revealed).then(|| Rect {
+            x: 0,
+            y: 0,
+            w: self.sidebar_px(),
+            h: self.geom.client.1.max(0),
+        })
     }
 
     /// The sidebar being shown, docked or floating.
@@ -588,24 +897,47 @@ impl WindowView {
             return;
         }
         if x < HOVER_STRIP {
-            self.hover = Hover { revealed: true, leave_at: None };
+            self.hover = Hover {
+                revealed: true,
+                leave_at: None,
+            };
         } else if self.hover.revealed {
-            self.hover.leave_at = if x < self.sidebar_px() { None } else { self.hover.leave_at.or(Some(now)) };
+            self.hover.leave_at = if x < self.sidebar_px() {
+                None
+            } else {
+                self.hover.leave_at.or(Some(now))
+            };
         }
     }
 
-    /// The pointer is at `(x, y)`: true when that changed the target under it (so it needs a redraw).
+    /// A changed target or a dismissed tooltip needs a redraw.
     pub fn hover_at(&mut self, x: i32, y: i32) -> bool {
+        let moved = self.pointer != Some((x, y));
         self.pointer = Some((x, y));
         let changed = self.rehover();
-        // The palette follows a moving pointer, as menus do (never a still one the panel opened under).
-        if changed
-            && let (Some(Hit::PaletteRow(i)), Some(p)) = (&self.hovered, &mut self.palette)
+        // Only physical movement can move the list highlight. A redraw under a still
+        // pointer must not undo keyboard navigation or restart the scrollbar timer.
+        if moved
+            && let Some(Hit::Settings(hit)) = self.hovered
+            && hit.in_list()
+            && let Some(settings) = self.settings_mut()
         {
+            settings.list_hover(hit, Instant::now());
+            return true;
+        }
+        if moved && !changed {
+            // A row can be much wider than a button. Wait for the pointer to stop on it.
+            let shown = self.tip_shown;
+            self.restart_tooltip();
+            return shown;
+        }
+        // The palette follows a moving pointer, as menus do (never a still one the panel opened under).
+        if changed && let (Some(Hit::PaletteRow(i)), Some(p)) = (&self.hovered, &mut self.palette) {
             p.select(*i);
         }
         if changed
-            && let (Some(Hit::Menu(crate::new_tab_menu::MenuHit::Row(i))), Some(m)) = (&self.hovered, &mut self.menu)
+            && let (Some(Hit::Menu(crate::new_tab_menu::MenuHit::Row(i))), Some(m)) =
+                (&self.hovered, &mut self.menu)
         {
             m.hover(*i);
         }
@@ -613,8 +945,11 @@ impl WindowView {
     }
 
     /// Recompute the hover target after the model or the geometry changed under a still pointer.
-    fn rehover(&mut self) -> bool {
-        let hit = self.pointer.map(|(x, y)| self.hit(x, y));
+    pub(crate) fn rehover(&mut self) -> bool {
+        let hit = self
+            .floating_tab()
+            .map(|(tab, _)| tab.map_or(Hit::SettingsTab, Hit::Tab))
+            .or_else(|| self.pointer.map(|(x, y)| self.hit(x, y)));
         let changed = hit != self.hovered;
         self.hovered = hit;
         if changed {
@@ -623,15 +958,52 @@ impl WindowView {
         changed
     }
 
-    /// The pointer moved to another target (a caption button counts): the tooltip wait starts over.
-    pub fn restart_tooltip(&mut self) {
-        self.tip_since = Some(Instant::now());
+    pub fn caption_hover(&self) -> Option<Caption> {
+        self.caption_hover
+    }
+
+    pub fn set_caption_hover(&mut self, caption: Option<Caption>) -> bool {
+        if self.caption_hover == caption {
+            return false;
+        }
+        self.caption_hover = caption;
+        self.restart_tooltip();
+        true
+    }
+
+    /// A reload with the same preference keeps the current wait or visible tooltip.
+    pub fn set_tooltips(&mut self, enabled: bool) {
+        if self.tooltips != enabled {
+            self.tooltips = enabled;
+            self.restart_tooltip();
+        }
+    }
+
+    pub(crate) fn cancel_tooltip(&mut self) {
+        self.tip_at = None;
         self.tip_shown = false;
+    }
+
+    fn restart_tooltip(&mut self) {
+        self.cancel_tooltip();
+        if !self.tooltips {
+            return;
+        }
+        let eligible = match &self.hovered {
+            Some(Hit::Settings(hit)) => {
+                hit.row().is_some() && self.settings().is_some_and(|s| s.list().is_none())
+            }
+            Some(hit) => chrome::tooltip_action(hit).is_some(),
+            None => false,
+        };
+        if self.caption_hover.is_some() || eligible {
+            self.tip_at = Some(Instant::now() + TOOLTIP_DELAY);
+        }
     }
 
     /// The pointer has rested long enough for a tooltip.
     pub fn tooltip_due(&self, now: Instant) -> bool {
-        self.tip_since.is_some_and(|t| now >= t + TOOLTIP_DELAY)
+        self.tip_at.is_some_and(|t| now >= t)
     }
 
     pub fn hovered(&self) -> Option<&Hit> {
@@ -654,6 +1026,9 @@ impl WindowView {
     pub fn pointer_left(&mut self, now: Instant) {
         self.pointer = None;
         self.hovered = None;
+        if self.caption_hover.is_none() {
+            self.cancel_tooltip();
+        }
         // A button released outside the window sends us nothing else.
         self.pressed = None;
         if self.hover.revealed {
@@ -663,6 +1038,9 @@ impl WindowView {
 
     /// Hide the floating sidebar once its grace is over; true when that changed what is drawn.
     pub fn tick(&mut self, now: Instant) -> bool {
+        if self.settings_mut().is_some_and(|s| s.hide_scrollbar(now)) {
+            return true;
+        }
         if !self.tip_shown && self.tooltip_due(now) {
             self.tip_shown = true;
             return true;
@@ -677,9 +1055,17 @@ impl WindowView {
     }
 
     pub fn next_deadline(&self) -> Option<Instant> {
-        let tip = self.tip_since.filter(|_| !self.tip_shown).map(|t| t + TOOLTIP_DELAY);
-        let grace = self.hover.leave_at.filter(|_| self.hover.revealed).map(|t| t + HOVER_GRACE);
-        tip.into_iter().chain(grace).min()
+        let tip = self.tip_at.filter(|_| !self.tip_shown);
+        let grace = self
+            .hover
+            .leave_at
+            .filter(|_| self.hover.revealed)
+            .map(|t| t + HOVER_GRACE);
+        let scrollbar = self
+            .settings()
+            .and_then(SettingsView::list)
+            .and_then(|l| l.scrollbar_until());
+        tip.into_iter().chain(grace).chain(scrollbar).min()
     }
 
     pub fn sidebar_rows(&self) -> Vec<SidebarRow> {
@@ -690,9 +1076,17 @@ impl WindowView {
                 id: w.id,
                 name: w.name.clone(),
                 color: w.color,
-                attention: w.tabs.iter().filter_map(|&t| self.snap.tab(t)).flat_map(|t| t.root.leaves()).any(|p| {
-                    self.snap.pane(p).and_then(|m| m.agent.as_ref()).is_some_and(|a| a.attention)
-                }),
+                attention: w
+                    .tabs
+                    .iter()
+                    .filter_map(|&t| self.snap.tab(t))
+                    .flat_map(|t| t.root.leaves())
+                    .any(|p| {
+                        self.snap
+                            .pane(p)
+                            .and_then(|m| m.agent.as_ref())
+                            .is_some_and(|a| a.attention)
+                    }),
                 current: Some(w.id) == self.workspace,
                 elsewhere: w.attached && Some(w.id) != self.workspace,
             })
@@ -708,7 +1102,12 @@ impl WindowView {
             .filter_map(|p| {
                 let a = p.agent.as_ref()?;
                 let tab = self.snap.tabs.iter().find(|t| t.root.contains(p.id))?;
-                Some(AgentRow { pane: p.id, workspace: tab.workspace, tab: tab.id, agent: a.clone() })
+                Some(AgentRow {
+                    pane: p.id,
+                    workspace: tab.workspace,
+                    tab: tab.id,
+                    agent: a.clone(),
+                })
             })
             .collect();
         let rank = |s: AgentState| match s {
@@ -728,23 +1127,74 @@ impl WindowView {
         }
         let row_h = new_ws.h;
         let y0 = new_ws.y + 2 * row_h + 6;
-        self.agent_rows().iter().enumerate().map(|(i, r)| (r.pane, Rect { x: new_ws.x, y: y0 + i as i32 * row_h, w: new_ws.w, h: row_h })).collect()
+        self.agent_rows()
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                (
+                    r.pane,
+                    Rect {
+                        x: new_ws.x,
+                        y: y0 + i as i32 * row_h,
+                        w: new_ws.w,
+                        h: row_h,
+                    },
+                )
+            })
+            .collect()
+    }
+
+    pub fn tab_profile(&self, tab: TabId) -> Option<&str> {
+        let focus = self.snap.tab(tab)?.focused;
+        Some(&self.snap.pane(focus)?.profile)
+    }
+
+    pub fn tab_unread(&self, tab: TabId) -> bool {
+        self.snap.tab(tab).is_some_and(|t| {
+            self.snap
+                .panes
+                .iter()
+                .any(|p| p.unread && t.root.contains(p.id))
+        })
+    }
+
+    /// A selected terminal behind Settings or in a background window is still unread.
+    pub fn presented_tab(&self, foreground: bool) -> Option<ClientMsg> {
+        if !foreground || self.settings().is_some() {
+            return None;
+        }
+        let id = self.active_tab()?.id;
+        self.tab_unread(id).then_some(ClientMsg::TabSeen(id))
     }
 
     /// The agent a tab's badge shows: the one most in need of the user.
     pub fn tab_agent(&self, tab: TabId) -> Option<&AgentInfo> {
         let t = self.snap.tab(tab)?;
-        let urgency = |a: &AgentInfo| (a.attention, matches!(a.state, AgentState::Asking), matches!(a.state, AgentState::Working));
-        t.root.leaves().into_iter().filter_map(|p| self.snap.pane(p)?.agent.as_ref()).max_by_key(|a| urgency(a))
+        let urgency = |a: &AgentInfo| {
+            (
+                a.attention,
+                matches!(a.state, AgentState::Asking),
+                matches!(a.state, AgentState::Working),
+            )
+        };
+        t.root
+            .leaves()
+            .into_iter()
+            .filter_map(|p| self.snap.pane(p)?.agent.as_ref())
+            .max_by_key(|a| urgency(a))
     }
 
     /// Show `pane`: its workspace in this window, its tab selected, the pane focused (one ordered batch).
     pub fn focus_pane(&self, pane: PaneId) -> Vec<ClientMsg> {
-        let Some(tab) = self.snap.tabs.iter().find(|t| t.root.contains(pane)) else { return Vec::new() };
+        let Some(tab) = self.snap.tabs.iter().find(|t| t.root.contains(pane)) else {
+            return Vec::new();
+        };
         let mut msgs = Vec::new();
         let here = self.workspace == Some(tab.workspace);
         if !here {
-            msgs.push(ClientMsg::AttachWindow { workspace: Some(tab.workspace) });
+            msgs.push(ClientMsg::AttachWindow {
+                workspace: Some(tab.workspace),
+            });
         }
         if !here || self.active_tab().map(|t| t.id) != Some(tab.id) {
             msgs.push(ClientMsg::Model(ModelCmd::SelectTab(tab.id)));
@@ -766,29 +1216,60 @@ impl WindowView {
 
     /// The sidebar tree: a workspace row, then a row per tab of it; then "new workspace".
     fn sidebar_layout(&self) -> SidebarLayout {
-        let Some(s) = self.sidebar_rect() else { return (Vec::new(), Vec::new(), Rect::default()) };
+        let Some(s) = self.sidebar_rect() else {
+            return (Vec::new(), Vec::new(), Rect::default());
+        };
         let (cell_w, cell_h) = (self.geom.cell.0 as i32, self.geom.cell.1 as i32);
         let row_h = cell_h + 8;
         let indent = 2 * cell_w;
         let (mut y, mut ws, mut tabs) = (6 + cell_h + 6, Vec::new(), Vec::new());
         for w in &self.snap.workspaces {
-            ws.push((w.id, Rect { x: s.x, y, w: s.w, h: row_h }));
+            ws.push((
+                w.id,
+                Rect {
+                    x: s.x,
+                    y,
+                    w: s.w,
+                    h: row_h,
+                },
+            ));
             y += row_h;
             for &t in w.tabs.iter().filter(|&&t| self.snap.tab(t).is_some()) {
-                tabs.push((t, Rect { x: s.x + indent, y, w: s.w - indent, h: row_h }));
+                tabs.push((
+                    t,
+                    Rect {
+                        x: s.x + indent,
+                        y,
+                        w: s.w - indent,
+                        h: row_h,
+                    },
+                ));
                 y += row_h;
             }
         }
-        (ws, tabs, Rect { x: s.x, y, w: s.w, h: row_h })
+        (
+            ws,
+            tabs,
+            Rect {
+                x: s.x,
+                y,
+                w: s.w,
+                h: row_h,
+            },
+        )
     }
 
     /// A click on a tab in the sidebar: show it here (its workspace too, if another).
     pub fn tab_click(&self, tab: TabId) -> Vec<ClientMsg> {
-        let Some(t) = self.snap.tab(tab) else { return Vec::new() };
+        let Some(t) = self.snap.tab(tab) else {
+            return Vec::new();
+        };
         let here = self.workspace == Some(t.workspace);
         let mut msgs = Vec::new();
         if !here {
-            msgs.push(ClientMsg::AttachWindow { workspace: Some(t.workspace) });
+            msgs.push(ClientMsg::AttachWindow {
+                workspace: Some(t.workspace),
+            });
         }
         if !here || self.active_tab().map(|a| a.id) != Some(tab) {
             msgs.push(ClientMsg::Model(ModelCmd::SelectTab(tab)));
@@ -798,7 +1279,13 @@ impl WindowView {
 
     /// A click on a workspace row: show it here (taking it from another window if needed).
     pub fn workspace_click(&self, id: WorkspaceId) -> Vec<ClientMsg> {
-        if self.workspace == Some(id) { Vec::new() } else { vec![ClientMsg::AttachWindow { workspace: Some(id) }] }
+        if self.workspace == Some(id) {
+            Vec::new()
+        } else {
+            vec![ClientMsg::AttachWindow {
+                workspace: Some(id),
+            }]
+        }
     }
 
     /// Another window took our workspace: ask for a free one (or a new one); the window stays open.
@@ -830,6 +1317,7 @@ impl WindowView {
 
     /// The server gave this window a workspace; nothing is subscribed on its side yet.
     pub fn set_workspace(&mut self, ws: WorkspaceId) {
+        self.colored.clear();
         self.workspace = Some(ws);
         self.requested_tab_for = None;
         self.subscribed.clear();
@@ -863,7 +1351,12 @@ impl WindowView {
 
     pub fn regions(&self) -> Regions {
         let g = &self.geom;
-        chrome::regions(g.client, (g.cell.0 as i32, g.cell.1 as i32), g.sidebar_cols, g.bar_h)
+        chrome::regions(
+            g.client,
+            (g.cell.0 as i32, g.cell.1 as i32),
+            g.sidebar_cols,
+            g.bar_h,
+        )
     }
 
     pub fn active_tab(&self) -> Option<&Tab> {
@@ -875,10 +1368,35 @@ impl WindowView {
         self.active_tab().map(|t| t.focused)
     }
 
+    pub fn select_local(&mut self, tab: TabId) -> Vec<ClientMsg> {
+        self.settings_active = false;
+        self.hide_settings();
+        let Some(workspace) = self
+            .snap
+            .workspaces
+            .iter_mut()
+            .find(|ws| Some(ws.id) == self.workspace && ws.tabs.contains(&tab))
+        else {
+            return Vec::new();
+        };
+        workspace.active_tab = Some(tab);
+        self.relayout()
+    }
+
     /// Smallest pane: 2x1 cells plus padding (spec §4.1), of the largest look in the active tab.
     fn min_px(&self) -> (i32, i32) {
-        let looks = self.active_tab().map(|t| t.root.leaves()).unwrap_or_default().into_iter().map(|p| self.look(p));
-        looks.fold((0, 0), |(w, h), l| (w.max(2 * l.cell.0 as i32 + 2 * l.pad.0), h.max(l.cell.1 as i32 + 2 * l.pad.1)))
+        let looks = self
+            .active_tab()
+            .map(|t| t.root.leaves())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| self.look(p));
+        looks.fold((0, 0), |(w, h), l| {
+            (
+                w.max(2 * l.cell.0 as i32 + 2 * l.pad.0),
+                h.max(l.cell.1 as i32 + 2 * l.pad.1),
+            )
+        })
     }
 
     /// Window look plus one per profile name (zoom 0); relayout follows.
@@ -914,12 +1432,27 @@ impl WindowView {
     }
 
     pub fn profile_look(&self, profile: &str) -> Look {
-        self.profile_looks.get(profile).copied().unwrap_or(self.window_look)
+        self.profile_looks
+            .get(profile)
+            .copied()
+            .unwrap_or(self.window_look)
     }
 
     /// (pane, profile, delta) of every zoomed pane, for rebuilding their looks.
     pub fn zoomed_panes(&self) -> Vec<(PaneId, String, f32)> {
-        let mut v: Vec<_> = self.zooms.iter().map(|(&p, z)| (p, self.snap.pane(p).map_or_else(String::new, |m| m.profile.clone()), z.0)).collect();
+        let mut v: Vec<_> = self
+            .zooms
+            .iter()
+            .map(|(&p, z)| {
+                (
+                    p,
+                    self.snap
+                        .pane(p)
+                        .map_or_else(String::new, |m| m.profile.clone()),
+                    z.0,
+                )
+            })
+            .collect();
         v.sort_by_key(|z| z.0);
         v
     }
@@ -927,12 +1460,19 @@ impl WindowView {
     /// Every font a look refers to (window, each profile, each zoom): what the font table must keep.
     pub fn used_fonts(&self) -> HashSet<FontId> {
         let zooms = self.zooms.values().map(|z| &z.1);
-        [&self.window_look].into_iter().chain(self.profile_looks.values()).chain(zooms).map(|l| l.font).collect()
+        [&self.window_look]
+            .into_iter()
+            .chain(self.profile_looks.values())
+            .chain(zooms)
+            .map(|l| l.font)
+            .collect()
     }
 
     /// Pixel rectangle of every pane of the active tab (only the zoomed pane when zoomed).
     pub fn visible(&self) -> Vec<(PaneId, Rect)> {
-        let Some(tab) = self.active_tab() else { return Vec::new() };
+        let Some(tab) = self.active_tab() else {
+            return Vec::new();
+        };
         let content = self.regions().content;
         match tab.zoomed.filter(|z| tab.root.contains(*z)) {
             Some(z) => vec![(z, content)],
@@ -942,7 +1482,9 @@ impl WindowView {
 
     pub fn dividers(&self) -> Vec<Divider> {
         match self.active_tab() {
-            Some(t) if t.zoomed.is_none() => t.root.dividers(self.regions().content, 1, self.min_px()),
+            Some(t) if t.zoomed.is_none() => {
+                t.root.dividers(self.regions().content, 1, self.min_px())
+            }
             _ => Vec::new(),
         }
     }
@@ -961,23 +1503,42 @@ impl WindowView {
             return Vec::new(); // minimized: leave every shell at its size
         }
         let rects = self.visible();
-        self.panes.retain(|id, _| rects.iter().any(|(p, _)| p == id));
+        self.panes
+            .retain(|id, _| rects.iter().any(|(p, _)| p == id));
         let mut msgs = Vec::new();
         for (id, rect) in rects {
             let look = self.look(id);
             let (cw, ch) = look.cell;
             let cells = Self::cells_for(rect, &look);
             let dbl = self.double_click;
-            let v = self.panes.entry(id).or_insert_with(|| PaneView { rect, cells, mouse_tracking: false, sel: Selection::new(dbl) });
+            let v = self.panes.entry(id).or_insert_with(|| PaneView {
+                rect,
+                cells,
+                mouse_tracking: false,
+                sel: Selection::new(dbl),
+            });
             v.rect = rect;
             v.cells = cells;
             let want = (cells.0, cells.1, cw, ch);
             if self.sent_size.get(&id) != Some(&want) {
                 self.sent_size.insert(id, want);
-                msgs.push(ClientMsg::Cmd { pane: id, cmd: PaneCmd::Resize { cols: cells.0, rows: cells.1, cell_w_px: cw, cell_h_px: ch } });
+                msgs.push(ClientMsg::Cmd {
+                    pane: id,
+                    cmd: PaneCmd::Resize {
+                        cols: cells.0,
+                        rows: cells.1,
+                        cell_w_px: cw,
+                        cell_h_px: ch,
+                    },
+                });
             }
         }
         msgs
+    }
+
+    pub fn refresh_colors(&mut self, ctx: &SpawnCtx) -> Vec<ClientMsg> {
+        self.colored.clear();
+        self.sync_subscription(ctx, Vec::new())
     }
 
     /// Colors for newly visible panes (once each), then the subscription for what is visible now.
@@ -988,7 +1549,10 @@ impl WindowView {
         for &p in &visible {
             if self.colored.insert(p) {
                 let profile = self.snap.pane(p).map_or("", |m| m.profile.as_str());
-                msgs.push(ClientMsg::Cmd { pane: p, cmd: ctx.set_colors(profile) });
+                msgs.push(ClientMsg::Cmd {
+                    pane: p,
+                    cmd: ctx.set_colors(profile),
+                });
             }
         }
         msgs.extend(resizes);
@@ -1019,7 +1583,9 @@ impl WindowView {
             && let Some(new) = ids.iter().filter(|i| !self.known_ws.contains(i)).max()
         {
             self.awaiting_new_ws = false;
-            msgs.push(ClientMsg::AttachWindow { workspace: Some(*new) });
+            msgs.push(ClientMsg::AttachWindow {
+                workspace: Some(*new),
+            });
         }
         if !self.configured_done {
             self.configured_done = true;
@@ -1061,7 +1627,9 @@ impl WindowView {
 
     /// Split the focused pane toward `dir`, running `prof`, else the focused pane's profile, in its directory.
     fn split_msg(&self, dir: Dir, prof: Option<&Profile>, ctx: &SpawnCtx) -> Out {
-        let Some(t) = self.active_tab() else { return Out::default() };
+        let Some(t) = self.active_tab() else {
+            return Out::default();
+        };
         let meta = self.snap.pane(t.focused);
         let prof = prof.unwrap_or_else(|| ctx.profile(meta.map(|m| m.profile.as_str())));
         let cwd = meta.and_then(|m| m.cwd.clone());
@@ -1072,8 +1640,15 @@ impl WindowView {
             Dir::Up => (Axis::Vertical, true),
         };
         // Half the focused pane's pixels, in the new profile's cells (cells_for keeps at least 2x1).
-        let r = self.panes.get(&t.focused).map_or_else(|| self.regions().content, |p| p.rect);
-        let half = if axis == Axis::Horizontal { Rect { w: r.w / 2, ..r } } else { Rect { h: r.h / 2, ..r } };
+        let r = self
+            .panes
+            .get(&t.focused)
+            .map_or_else(|| self.regions().content, |p| p.rect);
+        let half = if axis == Axis::Horizontal {
+            Rect { w: r.w / 2, ..r }
+        } else {
+            Rect { h: r.h / 2, ..r }
+        };
         let look = self.profile_look(&prof.name);
         let cells = Self::cells_for(half, &look);
         Out::model(ModelCmd::Split {
@@ -1087,8 +1662,13 @@ impl WindowView {
 
     /// Split the focused pane with profile `i`, along its longer side (the menu's Alt+click).
     pub fn split_profile(&self, i: usize, ctx: &SpawnCtx) -> Out {
-        let Some(p) = ctx.profiles.get(i) else { return Out::default() };
-        let wide = self.focused().and_then(|f| self.panes.get(&f)).is_none_or(|v| v.rect.w >= v.rect.h);
+        let Some(p) = ctx.profiles.get(i) else {
+            return Out::default();
+        };
+        let wide = self
+            .focused()
+            .and_then(|f| self.panes.get(&f))
+            .is_none_or(|v| v.rect.w >= v.rect.h);
         self.split_msg(if wide { Dir::Right } else { Dir::Down }, Some(p), ctx)
     }
 
@@ -1096,43 +1676,86 @@ impl WindowView {
     fn new_tab_msg(&self, ws: WorkspaceId, ctx: &SpawnCtx, prof: Option<&Profile>) -> ClientMsg {
         let w = self.snap.workspace(ws);
         let prof = prof.unwrap_or_else(|| ctx.profile(w.map(|w| w.profile.as_str())));
-        let focused_cwd = self.focused().and_then(|p| self.snap.pane(p)).and_then(|p| p.cwd.clone());
+        let focused_cwd = self
+            .focused()
+            .and_then(|p| self.snap.pane(p))
+            .and_then(|p| p.cwd.clone());
         let cwd = profile_dir(prof)
             .or_else(|| w.and_then(|w| w.root_dir.clone()))
             .or(focused_cwd)
             .or_else(|| std::env::var("USERPROFILE").ok());
         let est = self.est_size(&prof.name);
-        ClientMsg::Model(ModelCmd::NewTab { workspace: ws, profile: prof.name.clone(), spawn: ctx.spawn(prof, cwd.as_deref(), est.0, est.1) })
+        ClientMsg::Model(ModelCmd::NewTab {
+            workspace: ws,
+            profile: prof.name.clone(),
+            spawn: ctx.spawn(prof, cwd.as_deref(), est.0, est.1),
+        })
     }
 
     pub fn action(&mut self, a: Action, ctx: &SpawnCtx) -> Out {
         if a == Action::OpenSettings {
-            return Out { ui: Some(Ui::Settings), ..Out::default() };
+            return Out {
+                ui: Some(Ui::Settings),
+                ..Out::default()
+            };
         }
         if a == Action::OpenNewTabMenu {
-            return Out { ui: Some(Ui::NewTabMenu), ..Out::default() };
+            return Out {
+                ui: Some(Ui::NewTabMenu),
+                ..Out::default()
+            };
         }
         if a == Action::ToggleSidebar {
             let visible = !self.sidebar_visible;
             return Out::msgs(self.set_sidebar(visible, self.sidebar_cols));
         }
-        let Some(ws) = self.workspace else { return Out::default() };
+        let Some(ws) = self.workspace else {
+            return Out::default();
+        };
         let tab = self.active_tab().cloned();
-        let tabs = self.snap.workspace(ws).map(|w| w.tabs.clone()).unwrap_or_default();
-        let active_idx = tab.as_ref().and_then(|t| tabs.iter().position(|&x| x == t.id));
-        let select = |i: usize| Out::model(ModelCmd::SelectTab(tabs[i]));
+        let tabs = self
+            .snap
+            .workspace(ws)
+            .map(|w| w.tabs.clone())
+            .unwrap_or_default();
+        let active_idx = tab
+            .as_ref()
+            .and_then(|t| tabs.iter().position(|&x| x == t.id));
+        let settings = self.settings_position(tabs.len());
+        let count = tabs.len() + usize::from(settings.is_some());
+        let current = if self.settings_active {
+            settings.unwrap_or(0)
+        } else {
+            let index = active_idx.unwrap_or(0);
+            index + usize::from(settings.is_some_and(|slot| slot <= index))
+        };
+        let mut select = |index: usize| {
+            if Some(index) == settings {
+                self.show_settings();
+                Out::default()
+            } else {
+                self.hide_settings();
+                let index = index - usize::from(settings.is_some_and(|slot| slot < index));
+                Out::model(ModelCmd::SelectTab(tabs[index]))
+            }
+        };
         match a {
             Action::NewTab => Out::msgs(vec![self.new_tab_msg(ws, ctx, None)]),
             Action::NewTabProfile(n) => match ctx.profiles.get(usize::from(n).saturating_sub(1)) {
                 Some(p) => Out::msgs(vec![self.new_tab_msg(ws, ctx, Some(p))]),
                 None => Out::default(),
             },
-            Action::CloseTab => tab.map_or_else(Out::default, |t| Out::model(ModelCmd::CloseTab(t.id))),
-            Action::NextTab | Action::PreviousTab if tabs.len() > 1 => {
-                let i = active_idx.unwrap_or(0);
-                select(if a == Action::NextTab { (i + 1) % tabs.len() } else { (i + tabs.len() - 1) % tabs.len() })
+            Action::CloseTab => tab.map_or_else(Out::default, |target| {
+                self.request_tab_close(target.id, ctx)
+            }),
+            Action::NextTab | Action::PreviousTab if count > 1 => select(if a == Action::NextTab {
+                (current + 1) % count
+            } else {
+                (current + count - 1) % count
+            }),
+            Action::GotoTab(n) if (1..=count).contains(&usize::from(n)) => {
+                select(usize::from(n) - 1)
             }
-            Action::GotoTab(n) if (1..=tabs.len()).contains(&usize::from(n)) => select(usize::from(n) - 1),
             Action::NewSplit(dir) => self.split_msg(dir, None, ctx),
             Action::GotoSplit(target) => {
                 let Some(t) = tab else { return Out::default() };
@@ -1143,22 +1766,43 @@ impl WindowView {
                         let ids: Vec<PaneId> = t.root.leaves();
                         let i = ids.iter().position(|&p| p == t.focused).unwrap_or(0);
                         let n = ids.len();
-                        Some(ids[if target == SplitTarget::Next { (i + 1) % n } else { (i + n - 1) % n }])
+                        Some(
+                            ids[if target == SplitTarget::Next {
+                                (i + 1) % n
+                            } else {
+                                (i + n - 1) % n
+                            }],
+                        )
                     }
                 };
-                next.filter(|&p| p != t.focused).map_or_else(Out::default, |p| Out::model(ModelCmd::FocusPane(p)))
+                next.filter(|&p| p != t.focused)
+                    .map_or_else(Out::default, |p| Out::model(ModelCmd::FocusPane(p)))
             }
-            Action::ToggleSplitZoom => tab.map_or_else(Out::default, |t| Out::model(ModelCmd::ToggleZoom(t.id))),
-            Action::ResizeSplit(dir, amount) => {
-                tab.map_or_else(Out::default, |t| Out::model(ModelCmd::NudgeSplit { pane: t.focused, dir, delta: f32::from(amount) / 200.0 }))
+            Action::ToggleSplitZoom => {
+                tab.map_or_else(Out::default, |t| Out::model(ModelCmd::ToggleZoom(t.id)))
             }
-            Action::EqualizeSplits => tab.map_or_else(Out::default, |t| Out::model(ModelCmd::Equalize(t.id))),
+            Action::ResizeSplit(dir, amount) => tab.map_or_else(Out::default, |t| {
+                Out::model(ModelCmd::NudgeSplit {
+                    pane: t.focused,
+                    dir,
+                    delta: f32::from(amount) / 200.0,
+                })
+            }),
+            Action::EqualizeSplits => {
+                tab.map_or_else(Out::default, |t| Out::model(ModelCmd::Equalize(t.id)))
+            }
             Action::CloseSurface => {
                 let Some(t) = tab else { return Out::default() };
+                if matches!(t.root, bratan_proto::model::PaneNode::Leaf(_)) {
+                    return self.request_tab_close(t.id, ctx);
+                }
                 if self.pane_exit(t.focused).is_some() {
                     Out::msgs(self.close_pane(t.focused))
                 } else {
-                    Out { confirm_close: Some(t.focused), ..Out::default() }
+                    Out {
+                        confirm_close: Some(t.focused),
+                        ..Out::default()
+                    }
                 }
             }
             Action::NewWorkspace => {
@@ -1175,32 +1819,84 @@ impl WindowView {
                 })
             }
             Action::CloseWorkspace => {
-                let running = self.snap.tabs.iter().filter(|t| t.workspace == ws).flat_map(|t| t.root.leaves()).any(|p| self.pane_exit(p).is_none());
-                if running { Out { confirm_close_workspace: Some(ws), ..Out::default() } } else { Out::msgs(self.close_workspace(ws)) }
+                let running = self
+                    .snap
+                    .tabs
+                    .iter()
+                    .filter(|t| t.workspace == ws)
+                    .flat_map(|t| t.root.leaves())
+                    .any(|p| self.pane_exit(p).is_none());
+                if running {
+                    Out {
+                        confirm_close_workspace: Some(ws),
+                        ..Out::default()
+                    }
+                } else {
+                    Out::msgs(self.close_workspace(ws))
+                }
             }
             Action::NextWorkspace | Action::PreviousWorkspace if self.snap.workspaces.len() > 1 => {
                 // The quick terminal's workspace is not on the way (quick-terminal spec §4).
-                let ids: Vec<WorkspaceId> = self.snap.workspaces.iter().filter(|w| !w.quick || w.id == ws).map(|w| w.id).collect();
+                let ids: Vec<WorkspaceId> = self
+                    .snap
+                    .workspaces
+                    .iter()
+                    .filter(|w| !w.quick || w.id == ws)
+                    .map(|w| w.id)
+                    .collect();
                 let i = ids.iter().position(|&w| w == ws).unwrap_or(0);
                 let n = ids.len();
-                let to = ids[if a == Action::NextWorkspace { (i + 1) % n } else { (i + n - 1) % n }];
-                Out::msgs(vec![ClientMsg::AttachWindow { workspace: Some(to) }])
+                let to = ids[if a == Action::NextWorkspace {
+                    (i + 1) % n
+                } else {
+                    (i + n - 1) % n
+                }];
+                Out::msgs(vec![ClientMsg::AttachWindow {
+                    workspace: Some(to),
+                }])
             }
-            Action::CommandPalette => Out { ui: Some(Ui::Palette), ..Out::default() },
+            Action::CommandPalette => Out {
+                ui: Some(Ui::Palette),
+                ..Out::default()
+            },
             Action::Find => {
                 if let Some(pane) = self.focused() {
-                    self.find = Some(Find { pane, query: String::new() });
+                    self.find = Some(Find {
+                        pane,
+                        query: String::new(),
+                    });
                 }
                 Out::default()
             }
-            Action::WorkspacePicker => Out { ui: Some(Ui::Picker), ..Out::default() },
+            Action::WorkspacePicker => Out {
+                ui: Some(Ui::Picker),
+                ..Out::default()
+            },
             Action::RenameWorkspace => {
                 self.open_rename(ws);
                 Out::default()
             }
-            Action::MoveTabToWorkspace => Out { ui: Some(Ui::MoveTab), ..Out::default() },
-            Action::NewWindow => Out { ui: Some(Ui::NewWindow), ..Out::default() },
+            Action::MoveTabToWorkspace => Out {
+                ui: Some(Ui::MoveTab),
+                ..Out::default()
+            },
+            Action::NewWindow => Out {
+                ui: Some(Ui::NewWindow),
+                ..Out::default()
+            },
             _ => Out::default(),
+        }
+    }
+
+    pub fn request_tab_close(&mut self, tab: TabId, ctx: &SpawnCtx) -> Out {
+        use bratan_config::ConfirmTabClose;
+        match ctx.config.confirm_tab_close {
+            ConfirmTabClose::Always => {
+                self.open_palette(Mode::ConfirmTab(tab), ctx);
+                Out::default()
+            }
+            ConfirmTabClose::WhenRunning => Out::msgs(vec![ClientMsg::CloseTabIfIdle(tab)]),
+            ConfirmTabClose::Never => Out::model(ModelCmd::CloseTab(tab)),
         }
     }
 
@@ -1222,14 +1918,32 @@ impl WindowView {
         }
         let msgs = self.close_pane(pane);
         let ws = self.workspace.and_then(|w| self.snap.workspace(w));
-        let panes: usize = ws.map_or(0, |w| w.tabs.iter().filter_map(|&t| self.snap.tab(t)).map(|t| t.root.leaves().len()).sum());
-        let mine = ws.is_some_and(|w| w.tabs.iter().filter_map(|&t| self.snap.tab(t)).any(|t| t.root.contains(pane)));
-        if mine && panes == 1 { ExitOut::CloseWindow(msgs) } else { ExitOut::ClosePane(msgs) }
+        let panes: usize = ws.map_or(0, |w| {
+            w.tabs
+                .iter()
+                .filter_map(|&t| self.snap.tab(t))
+                .map(|t| t.root.leaves().len())
+                .sum()
+        });
+        let mine = ws.is_some_and(|w| {
+            w.tabs
+                .iter()
+                .filter_map(|&t| self.snap.tab(t))
+                .any(|t| t.root.contains(pane))
+        });
+        if mine && panes == 1 {
+            ExitOut::CloseWindow(msgs)
+        } else {
+            ExitOut::ClosePane(msgs)
+        }
     }
 
     /// Another workspace no window shows: when ours closes, the server moves us there instead.
     pub fn has_free_workspace(&self) -> bool {
-        self.snap.workspaces.iter().any(|w| Some(w.id) != self.workspace && !w.attached && !w.quick)
+        self.snap
+            .workspaces
+            .iter()
+            .any(|w| Some(w.id) != self.workspace && !w.attached && !w.quick)
     }
 
     pub fn pane_exit(&self, pane: PaneId) -> Option<u32> {
@@ -1239,18 +1953,28 @@ impl WindowView {
     /// Enter on an exited focused pane restarts its shell (spec §8).
     pub fn restart_key(&self, ev: &KeyEvent) -> Option<ClientMsg> {
         let pane = self.focused()?;
-        (ev.code == KeyCode::Enter && ev.action != KeyAction::Release && self.pane_exit(pane).is_some())
-            .then_some(ClientMsg::Cmd { pane, cmd: PaneCmd::Restart })
+        (ev.code == KeyCode::Enter
+            && ev.action != KeyAction::Release
+            && self.pane_exit(pane).is_some())
+        .then_some(ClientMsg::Cmd {
+            pane,
+            cmd: PaneCmd::Restart,
+        })
     }
 
     /// Input for the focused pane.
     pub fn input(&self, cmd: PaneCmd) -> Option<ClientMsg> {
-        Some(ClientMsg::Cmd { pane: self.focused()?, cmd })
+        Some(ClientMsg::Cmd {
+            pane: self.focused()?,
+            cmd,
+        })
     }
 
     /// How much an unfocused pane is dimmed (0 = not at all); a lone pane never is.
     pub fn dim_alpha(&self, pane: PaneId) -> f32 {
-        let Some(t) = self.active_tab() else { return 0.0 };
+        let Some(t) = self.active_tab() else {
+            return 0.0;
+        };
         if t.focused == pane || self.visible().len() < 2 {
             0.0
         } else {
@@ -1259,13 +1983,54 @@ impl WindowView {
     }
 
     pub fn gear_rect(&self) -> Rect {
-        chrome::gear_rect(self.regions().tabbar, self.geom.caption_w, self.geom.cell.0 as i32)
+        chrome::gear_rect(
+            self.regions().tabbar,
+            self.geom.caption_w,
+            &self.geom.chrome,
+        )
+    }
+
+    fn settings_position(&self, count: usize) -> Option<usize> {
+        self.settings_open()
+            .then(|| self.settings_index.unwrap_or(count).min(count))
+    }
+
+    pub fn bar_slots(&self) -> (Vec<(Option<TabId>, Rect)>, Rect) {
+        let mut tabs: Vec<Option<TabId>> = self
+            .workspace
+            .and_then(|w| self.snap.workspace(w))
+            .map(|w| w.tabs.iter().copied().map(Some).collect())
+            .unwrap_or_default();
+        if let Some(index) = self.settings_position(tabs.len()) {
+            tabs.insert(index, None);
+        }
+        let (rects, plus) = chrome::tab_rects(
+            tabs.len(),
+            self.regions().tabbar,
+            &self.geom.chrome,
+            self.geom.caption_w + self.gear_rect().w,
+        );
+        (tabs.into_iter().zip(rects).collect(), plus)
+    }
+
+    pub fn tab_slots(&self) -> (Vec<(TabId, Rect)>, Option<Rect>, Rect) {
+        let (slots, plus) = self.bar_slots();
+        let settings = slots.iter().find(|(id, _)| id.is_none()).map(|slot| slot.1);
+        let tabs = slots
+            .into_iter()
+            .filter_map(|(id, rect)| Some((id?, rect)))
+            .collect();
+        (tabs, settings, plus)
     }
 
     pub fn tab_layout(&self) -> (Vec<(TabId, Rect)>, Rect) {
-        let tabs: Vec<TabId> = self.workspace.and_then(|w| self.snap.workspace(w)).map(|w| w.tabs.clone()).unwrap_or_default();
-        let (rects, plus) = chrome::tab_rects(tabs.len(), self.regions().tabbar, self.geom.cell.0 as i32, self.geom.caption_w + self.gear_rect().w);
-        (tabs.into_iter().zip(rects).collect(), plus)
+        let (tabs, _, plus) = self.tab_slots();
+        (tabs, plus)
+    }
+
+    /// The settings page's tab in the tab bar while the page is open.
+    pub fn settings_tab_rect(&self) -> Option<Rect> {
+        self.tab_slots().1
     }
 
     pub fn hit(&self, x: i32, y: i32) -> Hit {
@@ -1273,12 +2038,19 @@ impl WindowView {
         if let Some(l) = self.palette_layout()
             && l.panel.contains(x, y)
         {
-            return l.rows.iter().find(|(_, r)| r.contains(x, y)).map_or(Hit::Palette, |(i, _)| Hit::PaletteRow(*i));
+            return l
+                .rows
+                .iter()
+                .find(|(_, r)| r.contains(x, y))
+                .map_or(Hit::Palette, |(i, _)| Hit::PaletteRow(*i));
         }
         if let Some(h) = self.menu_layout().and_then(|l| NewTabMenu::hit(&l, x, y)) {
             return Hit::Menu(h);
         }
-        if let Some(h) = self.settings_layout().and_then(|l| SettingsView::hit(&l, x, y)) {
+        if let Some(h) = self
+            .settings_layout()
+            .and_then(|l| SettingsView::hit(&l, x, y))
+        {
             return Hit::Settings(h);
         }
         let mut regions = self.regions();
@@ -1291,15 +2063,15 @@ impl WindowView {
             regions: &regions,
             tabs: &tabs,
             new_tab,
-            new_tab_menu: chrome::chevron_rect(new_tab, self.geom.cell.0 as i32),
             workspaces: &workspaces,
             new_workspace,
             agents: &self.agent_rects(),
             sidebar_tabs: &self.sidebar_tab_rects(),
             panes: &panes,
             dividers: &dividers,
+            settings_tab: self.settings_tab_rect(),
             gear: self.gear_rect(),
-            cell_w: self.geom.cell.0 as i32,
+            chrome: &self.geom.chrome,
         };
         chrome::hit(&c, x, y)
     }
@@ -1314,11 +2086,20 @@ impl WindowView {
     }
 
     pub fn pane_click(&self, pane: PaneId) -> Vec<ClientMsg> {
-        if self.focused() == Some(pane) { Vec::new() } else { vec![ClientMsg::Model(ModelCmd::FocusPane(pane))] }
+        if self.focused() == Some(pane) {
+            Vec::new()
+        } else {
+            vec![ClientMsg::Model(ModelCmd::FocusPane(pane))]
+        }
     }
 
     pub fn start_divider_drag(&mut self, index: usize) {
-        let (Some(tab), Some(divider)) = (self.active_tab().map(|t| t.id), self.dividers().into_iter().nth(index)) else { return };
+        let (Some(tab), Some(divider)) = (
+            self.active_tab().map(|t| t.id),
+            self.dividers().into_iter().nth(index),
+        ) else {
+            return;
+        };
         self.drag = Some(Drag { tab, divider });
     }
 
@@ -1332,15 +2113,56 @@ impl WindowView {
     }
 
     pub fn start_tab_drag(&mut self, tab: TabId) {
-        let origin = self.workspace.and_then(|w| self.snap.workspace(w)).and_then(|w| w.tabs.iter().position(|&t| t == tab));
-        self.tab_drag = origin.map(|origin| TabDrag { tab, origin, over: None });
+        let origin = self
+            .workspace
+            .and_then(|w| self.snap.workspace(w))
+            .and_then(|w| w.tabs.iter().position(|&t| t == tab));
+        self.tab_drag = origin.map(|origin| TabDrag {
+            tab: Some(tab),
+            original_settings: self.settings_index,
+            grab: None,
+            left: None,
+            origin,
+            over: None,
+        });
     }
 
     /// A press on a tab listed in the sidebar; only this workspace's tabs are ours to move.
     pub fn start_sidebar_tab_drag(&mut self, tab: TabId) {
-        if self.snap.tab(tab).is_some_and(|t| Some(t.workspace) == self.workspace) {
+        if self
+            .snap
+            .tab(tab)
+            .is_some_and(|t| Some(t.workspace) == self.workspace)
+        {
             self.start_tab_drag(tab);
         }
+    }
+
+    pub fn grab_tab(&mut self, tab: TabId, x: i32) {
+        self.start_tab_drag(tab);
+        let (slots, _) = self.tab_layout();
+        if let Some(drag) = &mut self.tab_drag {
+            drag.grab = Some((x, x - slots[drag.origin].1.x));
+        }
+    }
+
+    pub fn grab_settings(&mut self, x: i32) {
+        if let Some(slot) = self.settings_tab_rect() {
+            self.show_settings();
+            self.tab_drag = Some(TabDrag {
+                tab: None,
+                original_settings: self.settings_index,
+                origin: 0,
+                grab: Some((x, x - slot.x)),
+                left: None,
+                over: None,
+            });
+        }
+    }
+
+    pub fn floating_tab(&self) -> Option<(Option<TabId>, i32)> {
+        let drag = self.tab_drag.as_ref()?;
+        Some((drag.tab, drag.left?))
     }
 
     pub fn dragging_tab(&self) -> bool {
@@ -1351,52 +2173,117 @@ impl WindowView {
     /// reorder made on the way); elsewhere the tab takes the bar slot under `x`, shown at once and
     /// sent to the server.
     pub fn drag_tab(&mut self, x: i32, y: i32) -> Vec<ClientMsg> {
-        let Some(tab) = self.tab_drag.as_ref().map(|d| d.tab) else { return Vec::new() };
-        let quick = self.workspace.and_then(|w| self.snap.workspace(w)).is_some_and(|w| w.quick);
-        if !quick && self.sidebar_rect().is_some_and(|s| s.contains(x, y)) {
+        let Some(tab) = self.tab_drag.as_ref().map(|d| d.tab) else {
+            return Vec::new();
+        };
+        self.pointer = Some((x, y));
+        let quick = self
+            .workspace
+            .and_then(|w| self.snap.workspace(w))
+            .is_some_and(|w| w.quick);
+        if let Some(tab) = tab
+            && !quick
+            && self.sidebar_rect().is_some_and(|s| s.contains(x, y))
+        {
             let over = self.sidebar_target(tab, x, y);
             let msgs = self.restore_tab_order();
             if let Some(d) = &mut self.tab_drag {
                 d.over = over;
+                d.left = None;
             }
+            self.rehover();
             return msgs;
         }
         if let Some(d) = &mut self.tab_drag {
             d.over = None;
         }
-        let (rects, _) = self.tab_layout();
-        let to = rects.iter().position(|(_, r)| x < r.x + r.w).unwrap_or(rects.len().saturating_sub(1));
-        self.place_tab(tab, to)
+        let (rects, _) = self.bar_slots();
+        let mut center = x;
+        if let Some(drag) = &mut self.tab_drag
+            && let Some((start, offset)) = drag.grab
+            && let (Some((_, first)), Some((_, last))) = (rects.first(), rects.last())
+        {
+            if drag.left.is_none() && (x - start).abs() < self.geom.chrome.tab_gap.max(3) {
+                return Vec::new();
+            }
+            let left = (x - offset).clamp(first.x, last.x);
+            drag.left = Some(left);
+            center = left + first.w / 2;
+        }
+        let to = rects
+            .iter()
+            .position(|(_, r)| center < r.x + r.w)
+            .unwrap_or(rects.len().saturating_sub(1));
+        let msgs = if let Some(tab) = tab {
+            if let Some(settings) = rects.iter().position(|slot| slot.0.is_none())
+                && let Some(from) = rects.iter().position(|slot| slot.0 == Some(tab))
+            {
+                let before = settings - usize::from(from < settings);
+                let next = before + usize::from(to <= before);
+                if next != settings {
+                    self.settings_index = Some(next);
+                }
+                self.place_tab(tab, to - usize::from(next < to))
+            } else {
+                self.place_tab(tab, to)
+            }
+        } else {
+            self.settings_index = Some(to);
+            Vec::new()
+        };
+        self.rehover();
+        msgs
     }
 
     /// The drop target under the pointer and whether it takes the tab (for the highlight and cursor).
     pub fn tab_drop(&self) -> Option<(TabDrop, bool)> {
         let d = self.tab_drag.as_ref()?;
-        d.over.map(|o| (o, self.accepts(d.tab, o)))
+        let tab = d.tab?;
+        d.over.map(|o| (o, self.accepts(tab, o)))
     }
 
     /// The button went up: move the tab to the target under the pointer, if it takes it.
     pub fn drop_tab(&mut self) -> Vec<ClientMsg> {
-        let Some(d) = self.tab_drag.take() else { return Vec::new() };
-        let Some(over) = d.over.filter(|&o| self.accepts(d.tab, o)) else { return Vec::new() };
+        let Some(d) = self.tab_drag.take() else {
+            return Vec::new();
+        };
+        self.rehover();
+        let Some(tab) = d.tab else { return Vec::new() };
+        let Some(over) = d.over.filter(|&o| self.accepts(tab, o)) else {
+            return Vec::new();
+        };
         let (to, index) = match over {
             TabDrop::Workspace(w) => (w, None),
             TabDrop::Before(t) => {
-                let Some(to) = self.snap.tab(t).map(|t| t.workspace) else { return Vec::new() };
-                let tabs = self.snap.workspace(to).map(|w| w.tabs.as_slice()).unwrap_or_default();
+                let Some(to) = self.snap.tab(t).map(|t| t.workspace) else {
+                    return Vec::new();
+                };
+                let tabs = self
+                    .snap
+                    .workspace(to)
+                    .map(|w| w.tabs.as_slice())
+                    .unwrap_or_default();
                 let at = tabs.iter().position(|&x| x == t).unwrap_or(tabs.len());
                 // Within one workspace the server takes the tab out first, so later slots shift down.
-                let from = tabs.iter().position(|&x| x == d.tab);
-                (to, Some(if from.is_some_and(|f| f < at) { at - 1 } else { at }))
+                let from = tabs.iter().position(|&x| x == tab);
+                (
+                    to,
+                    Some(if from.is_some_and(|f| f < at) {
+                        at - 1
+                    } else {
+                        at
+                    }),
+                )
             }
         };
-        vec![ClientMsg::Model(ModelCmd::MoveTab { tab: d.tab, to, index })]
+        vec![ClientMsg::Model(ModelCmd::MoveTab { tab, to, index })]
     }
 
     /// Esc during a tab drag: put the tab back where it started.
     pub fn cancel_tab_drag(&mut self) -> Vec<ClientMsg> {
         let msgs = self.restore_tab_order();
         self.tab_drag = None;
+        self.rehover();
         msgs
     }
 
@@ -1406,7 +2293,9 @@ impl WindowView {
             return Some(TabDrop::Workspace(*w));
         }
         let tabs = self.sidebar_tab_rects();
-        tabs.iter().find(|(t, r)| *t != tab && r.contains(x, y)).map(|(t, _)| TabDrop::Before(*t))
+        tabs.iter()
+            .find(|(t, r)| *t != tab && r.contains(x, y))
+            .map(|(t, _)| TabDrop::Before(*t))
     }
 
     /// Refused: the quick terminal's workspace, one another window shows, and our own row when the
@@ -1416,42 +2305,63 @@ impl WindowView {
             TabDrop::Workspace(w) => Some(w),
             TabDrop::Before(t) => self.snap.tab(t).map(|t| t.workspace),
         };
-        let Some(w) = dest.and_then(|d| self.snap.workspace(d)) else { return false };
+        let Some(w) = dest.and_then(|d| self.snap.workspace(d)) else {
+            return false;
+        };
         let here = Some(w.id) == self.workspace;
         !w.quick && (here || !w.attached) && !(here && w.tabs == [tab])
     }
 
     fn restore_tab_order(&mut self) -> Vec<ClientMsg> {
         match self.tab_drag.as_ref() {
-            Some(d) => self.place_tab(d.tab, d.origin),
+            Some(d) => {
+                self.settings_index = d.original_settings;
+                let origin = d.origin;
+                d.tab
+                    .map_or_else(Vec::new, |tab| self.place_tab(tab, origin))
+            }
             None => Vec::new(),
         }
     }
 
     /// Put `tab` at bar slot `to` here at once and tell the server; nothing if it is already there.
     fn place_tab(&mut self, tab: TabId, to: usize) -> Vec<ClientMsg> {
-        let Some(ws) = self.workspace else { return Vec::new() };
-        let Some(w) = self.snap.workspaces.iter_mut().find(|w| w.id == ws) else { return Vec::new() };
-        let Some(from) = w.tabs.iter().position(|&t| t == tab) else { return Vec::new() };
+        let Some(ws) = self.workspace else {
+            return Vec::new();
+        };
+        let Some(w) = self.snap.workspaces.iter_mut().find(|w| w.id == ws) else {
+            return Vec::new();
+        };
+        let Some(from) = w.tabs.iter().position(|&t| t == tab) else {
+            return Vec::new();
+        };
         let to = to.min(w.tabs.len() - 1);
         if to == from {
             return Vec::new();
         }
         w.tabs.remove(from);
         w.tabs.insert(to, tab);
-        vec![ClientMsg::Model(ModelCmd::MoveTab { tab, to: ws, index: Some(to) })]
+        vec![ClientMsg::Model(ModelCmd::MoveTab {
+            tab,
+            to: ws,
+            index: Some(to),
+        })]
     }
 
     /// Move the grabbed divider to the pointer; the panes follow immediately and the server is told.
     pub fn drag_divider(&mut self, x: i32, y: i32) -> Vec<ClientMsg> {
-        let Some(d) = &self.drag else { return Vec::new() };
+        let Some(d) = &self.drag else {
+            return Vec::new();
+        };
         let p = &d.divider;
         let ratio = match p.axis {
             Axis::Horizontal => (x - p.parent.x) as f32 / p.parent.w.max(1) as f32,
             Axis::Vertical => (y - p.parent.y) as f32 / p.parent.h.max(1) as f32,
         };
         let (tab, path) = (d.tab, p.path.clone());
-        let Some(t) = self.snap.tabs.iter_mut().find(|t| t.id == tab) else { return Vec::new() };
+        let Some(t) = self.snap.tabs.iter_mut().find(|t| t.id == tab) else {
+            return Vec::new();
+        };
         if !t.root.set_ratio(&path, ratio) {
             return Vec::new();
         }

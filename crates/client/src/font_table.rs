@@ -20,11 +20,18 @@ pub struct FontTable<F> {
 impl<F> FontTable<F> {
     /// Entry 0 is the window font; it is never dropped.
     pub fn new(window: FontKey, font: F) -> Self {
-        Self { entries: vec![(0, window, font)], next: 1 }
+        Self {
+            entries: vec![(0, window, font)],
+            next: 1,
+        }
     }
 
     /// Once ids run out (`exhausted`), new keys get the window font until the table and atlas are rebuilt.
-    pub fn get_or_load<E>(&mut self, key: &FontKey, load: impl FnOnce(&FontKey) -> Result<F, E>) -> Result<FontId, E> {
+    pub fn get_or_load<E>(
+        &mut self,
+        key: &FontKey,
+        load: impl FnOnce(&FontKey) -> Result<F, E>,
+    ) -> Result<FontId, E> {
         if let Some((id, ..)) = self.entries.iter().find(|e| e.1 == *key) {
             return Ok(*id);
         }
@@ -40,7 +47,12 @@ impl<F> FontTable<F> {
 
     /// Unknown id → entry 0.
     pub fn get(&self, id: FontId) -> &F {
-        &self.entries.iter().find(|e| e.0 == id).unwrap_or(&self.entries[0]).2
+        &self
+            .entries
+            .iter()
+            .find(|e| e.0 == id)
+            .unwrap_or(&self.entries[0])
+            .2
     }
 
     /// Ids are never reused, so atlas entries of a dropped font can't be mistaken for a new one's.

@@ -1,26 +1,38 @@
-//! `wr events` (spec §3.1): the server sends a model snapshot after every change; the difference
+//! `bratan-cli events` (spec §3.1): the server sends a model snapshot after every change; the difference
 //! between two snapshots becomes JSON events, one per line. Text in them is untrusted (§5.5) and
 //! leaves only through serde_json, which escapes it.
 use serde_json::{Value, json};
-use wraith_proto::model::{AgentState, ModelSnapshot, PaneMeta};
+use bratan_proto::model::{AgentState, ModelSnapshot, PaneMeta};
 
 /// Events that turn `old` into `new`: workspaces, then panes, then agents.
 pub fn diff(old: &ModelSnapshot, new: &ModelSnapshot) -> Vec<Value> {
     let mut out = Vec::new();
     for w in &new.workspaces {
         match old.workspace(w.id) {
-            None => out.push(json!({"event": "workspace_opened", "workspace": w.id, "name": w.name})),
-            Some(o) if o.name != w.name => out.push(json!({"event": "workspace_renamed", "workspace": w.id, "name": w.name})),
+            None => {
+                out.push(json!({"event": "workspace_opened", "workspace": w.id, "name": w.name}))
+            }
+            Some(o) if o.name != w.name => {
+                out.push(json!({"event": "workspace_renamed", "workspace": w.id, "name": w.name}))
+            }
             Some(_) => {}
         }
     }
-    for w in old.workspaces.iter().filter(|w| new.workspace(w.id).is_none()) {
+    for w in old
+        .workspaces
+        .iter()
+        .filter(|w| new.workspace(w.id).is_none())
+    {
         out.push(json!({"event": "workspace_closed", "workspace": w.id}));
     }
     let mut agents = Vec::new();
     for p in &new.panes {
         let Some(o) = old.pane(p.id) else {
-            let ws = new.tabs.iter().find(|t| t.root.contains(p.id)).map(|t| t.workspace);
+            let ws = new
+                .tabs
+                .iter()
+                .find(|t| t.root.contains(p.id))
+                .map(|t| t.workspace);
             out.push(json!({"event": "pane_opened", "pane": p.id, "workspace": ws, "title": p.title, "cwd": p.cwd}));
             if p.agent.is_some() {
                 agents.push(agent(p));
@@ -38,7 +50,11 @@ pub fn diff(old: &ModelSnapshot, new: &ModelSnapshot) -> Vec<Value> {
         {
             out.push(json!({"event": "exited", "pane": p.id, "code": code}));
         }
-        let key = |m: &PaneMeta| m.agent.as_ref().map(|a| (a.harness.clone(), a.state, a.attention, a.message.clone()));
+        let key = |m: &PaneMeta| {
+            m.agent
+                .as_ref()
+                .map(|a| (a.harness.clone(), a.state, a.attention, a.message.clone()))
+        };
         if key(o) != key(p) {
             agents.push(agent(p));
         }

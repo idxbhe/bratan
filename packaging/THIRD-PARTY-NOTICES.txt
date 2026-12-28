@@ -1,4 +1,4 @@
-Wraith includes or is built from the following third-party software.
+Bratan includes or is built from the following third-party software.
 
 libghostty-vt (Ghostty terminal library) — MIT License — https://github.com/ghostty-org/ghostty
 libghostty-rs (Rust bindings, vendored) — MIT OR Apache-2.0 — see LICENSE-libghostty-rs.txt
@@ -6,3 +6,12 @@ OpenConsole.exe / conpty.dll (Windows Terminal ConPTY) — MIT License — https
 Ghostty theme collection (themes/) — see each theme's source in the iTerm2-Color-Schemes project — https://github.com/mbadolato/iTerm2-Color-Schemes
 
 Rust crate dependencies are listed in Cargo.lock; their licenses are in their sources on crates.io.
+
+Terminal profile artwork
+
+Icons by Icons8 — https://icons8.com/ — CentOS, Docker, Kali Linux, Linux Mint, Red Hat and SUSE.
+Tux, the Linux mascot, by Larry Ewing.
+Windows Command Prompt and PowerShell identify Microsoft products. Other logos identify
+Git for Windows, AlmaLinux, Alpine Linux, Arch Linux, Cygwin, Debian, Kubuntu, NixOS,
+Raspberry Pi and Ubuntu. SSH artwork was supplied as ssh-96.png.
+See assets/profile-icons/README.md in the Bratan source tree for the artwork inventory.

@@ -1,18 +1,24 @@
 //! Glue between the `agent` crate's engine and the wire model (spec §5.3, §5.4).
 use std::time::Instant;
 
-use wraith_agent::{Agent, Signal, State, Wait, harness, sanitize};
-use wraith_proto::model::{AgentInfo, AgentState};
-use wraith_proto::pane::AgentSignal;
+use bratan_agent::{Agent, Signal, State, Wait, harness, sanitize};
+use bratan_proto::model::{AgentInfo, AgentState};
+use bratan_proto::pane::AgentSignal;
 
 /// The engine's signal for a wire signal; `harness` names a newly attached agent.
 pub fn signal(s: AgentSignal, harness: Option<&str>) -> Signal {
     match s {
-        AgentSignal::Attached => Signal::Attached { harness: harness.unwrap_or("agent").to_string() },
+        AgentSignal::Attached => Signal::Attached {
+            harness: harness.unwrap_or("agent").to_string(),
+        },
         AgentSignal::Detached => Signal::Detached,
         AgentSignal::Working => Signal::Working,
-        AgentSignal::Ask { message } => Signal::Ask { message: sanitize(&message) },
-        AgentSignal::TurnEnd { message } => Signal::TurnEnd { message: sanitize(&message) },
+        AgentSignal::Ask { message } => Signal::Ask {
+            message: sanitize(&message),
+        },
+        AgentSignal::TurnEnd { message } => Signal::TurnEnd {
+            message: sanitize(&message),
+        },
         AgentSignal::Idle => Signal::Idle,
     }
 }
@@ -41,7 +47,11 @@ pub fn info(a: &Agent, epoch: Instant) -> AgentInfo {
 
 /// Toast title for an agent that wants the user: "<Agent> needs input — <workspace>/<tab>".
 pub fn notify_title(a: &Agent, workspace: &str, tab: &str) -> String {
-    let what = if a.state == State::Waiting(Wait::Ask) { "needs input" } else { "finished" };
+    let what = if a.state == State::Waiting(Wait::Ask) {
+        "needs input"
+    } else {
+        "finished"
+    };
     // Tab titles come from the terminal (OSC 0/2): untrusted, like agent messages.
     sanitize(&format!("{} {what} — {workspace}/{tab}", name(&a.harness)))
 }
