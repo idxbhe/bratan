@@ -1,17 +1,60 @@
 use super::*;
 use crate::link::ServerLink;
-use bratan_proto::pane::SpawnOpts;
+use bratan_proto::pane::{PaneCmd, PaneEvent, SpawnOpts};
 use bratan_proto::wire::{ClientMsg, ServerMsg};
+use bratan_proto::{KeyAction, KeyCode, KeyEvent, Mods, Win32Key};
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::time::Instant;
+use windows::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+use windows::Win32::System::Console::*;
 use windows::Win32::System::Pipes::CreatePipe;
+use windows::Win32::System::Threading::{
+    CREATE_NO_WINDOW, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+};
 
 // Never activate the user's installed Bratan or change COM registration.
 const FIXTURE: GUID = GUID::from_u128(0x328fb762_3d80_4d30_868a_11bb5446fd1e);
+const TEST: &str = "handoff::tests::cross_process_handoff";
+
+// Run inside the external cmd.exe. Report the shell PID before handoff,
+// then observe the actual console dimensions and interrupt from inside it.
+fn console_probe(pid_file: std::ffi::OsString) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+    unsafe extern "system" fn on_ctrl(event: u32) -> BOOL {
+        INTERRUPTED.store(event == CTRL_C_EVENT, Ordering::Release);
+        (event == CTRL_C_EVENT).into()
+    }
+    let mut pids = [0; 2];
+    unsafe {
+        assert_eq!(GetConsoleProcessList(&mut pids), 2);
+        SetConsoleCtrlHandler(None, false).unwrap();
+        SetConsoleCtrlHandler(Some(on_ctrl), true).unwrap();
+    }
+    let shell = pids.into_iter().find(|p| *p != std::process::id()).unwrap();
+    std::fs::write(pid_file, shell.to_string()).unwrap();
+    let out = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) }.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let mut info = CONSOLE_SCREEN_BUFFER_INFO::default();
+        unsafe { GetConsoleScreenBufferInfo(out, &mut info) }.unwrap();
+        if (info.dwSize.X, info.dwSize.Y) == (113, 37) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "console was not resized");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    println!("bratan-resized");
+    while !INTERRUPTED.load(Ordering::Acquire) {
+        assert!(Instant::now() < deadline, "Ctrl+C was not delivered");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    println!("bratan-interrupted");
+}
 
 #[test]
 fn manifest_matches_com_contract() {
@@ -25,6 +68,9 @@ fn manifest_matches_com_contract() {
 #[test]
 #[ignore = "Requires Windows COM activation and bundled ConPTY"]
 fn cross_process_handoff() {
+    if let Some(path) = std::env::var_os("BRATAN_TEST_CMD_PID") {
+        return console_probe(path);
+    }
     if std::env::var_os("BRATAN_TEST_COM_RECEIVER").is_some() {
         unsafe {
             CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
@@ -44,12 +90,7 @@ fn cross_process_handoff() {
         CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
         ensure_proxy().expect("process-local proxy registration");
         let mut receiver = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--ignored",
-                "--exact",
-                "handoff::tests::cross_process_handoff",
-                "--nocapture",
-            ])
+            .args(["--ignored", "--exact", TEST, "--nocapture"])
             .env("BRATAN_TEST_COM_RECEIVER", "1")
             .spawn()
             .unwrap();
@@ -61,20 +102,57 @@ fn cross_process_handoff() {
                 Err(_) => std::thread::sleep(Duration::from_millis(100)),
             }
         };
-        // A disposable process supplies real process handles. It exits when
-        // stdin closes and is never assigned to Bratan's job.
-        let mut host = Command::new("cmd.exe")
-            .args(["/d", "/q"])
-            .creation_flags(0x08000000)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .spawn()
-            .unwrap();
-        let process = HANDLE(host.as_raw_handle());
+        // Stand in for the OS launcher only. A real headless OpenConsole
+        // handles the inherited signal pipe, terminal I/O and console APIs.
+        let bratan_server::pty::Backend::Bundled(backend) = bratan_server::pty::default_backend()
+        else {
+            panic!("requires bundled OpenConsole");
+        };
         let (mut read, mut signal) = (HANDLE::default(), HANDLE::default());
         CreatePipe(&mut read, &mut signal, None, 0).unwrap();
-        let _read = OwnedHandle::from_raw_handle(read.0);
-        let _signal = OwnedHandle::from_raw_handle(signal.0);
+        let read_end = OwnedHandle::from_raw_handle(read.0);
+        let signal_end = OwnedHandle::from_raw_handle(signal.0);
+        SetHandleInformation(read, HANDLE_FLAG_INHERIT.0, HANDLE_FLAG_INHERIT).unwrap();
+        let cwd = std::env::temp_dir();
+        let pid_file = cwd.join(format!("bratan-cmd-{:?}.pid", CoCreateGuid().unwrap()));
+        let mut host = Command::new(backend.path.with_file_name("OpenConsole.exe"))
+            .args(["--headless", "--signal", &format!("{:p}", read.0)])
+            .args(["--", "cmd.exe", "/d", "/q"])
+            .creation_flags(CREATE_NO_WINDOW.0)
+            .current_dir(&cwd)
+            .env("BRATAN_TEST_CMD_PID", &pid_file)
+            .env("BRATAN_TEST_PROBE", std::env::current_exe().unwrap())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        drop(read_end);
+        let mut stdin = host.stdin.take().unwrap();
+        let mut stdout = host.stdout.take().unwrap();
+        write!(
+            stdin,
+            "\"%BRATAN_TEST_PROBE%\" --ignored --exact {TEST} --nocapture\r"
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let pid = loop {
+            if let Ok(text) = std::fs::read_to_string(&pid_file)
+                && let Ok(pid) = text.parse::<u32>()
+            {
+                break pid;
+            }
+            assert!(Instant::now() < deadline, "cmd.exe did not start the probe");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        std::fs::remove_file(pid_file).unwrap();
+        let client = OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+            false,
+            pid,
+        )
+        .unwrap();
+        let _client = OwnedHandle::from_raw_handle(client.0);
+        // The host is already connected, so the reference is a placeholder.
         let reference = File::open(std::env::current_exe().unwrap()).unwrap();
         let startup = StartupInfo {
             title: BSTR::from("Test console"),
@@ -88,37 +166,41 @@ fn cross_process_handoff() {
                 &mut output,
                 signal,
                 HANDLE(reference.as_raw_handle()),
-                process,
-                process,
+                HANDLE(host.as_raw_handle()),
+                client,
                 &startup,
             )
             .ok()
             .unwrap();
         let mut input = File::from_raw_handle(input.0);
         let mut output = File::from_raw_handle(output.0);
-        output.write_all(b"external console\r\n\x1b[5n").unwrap();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let mut answer = [0; 4];
-            if input.read_exact(&mut answer).is_ok() {
-                let _ = tx.send(answer);
-            }
+        // OpenConsole started before COM supplied its pipe ends. Relay bytes
+        // unchanged, with the real resize signal going directly to the host.
+        // Verify the terminal status reply before forwarding the real stream.
+        output.write_all(b"\x1b[5n").unwrap();
+        let relay = std::thread::spawn(move || {
+            let mut reply = [0; 4];
+            input.read_exact(&mut reply).unwrap();
+            assert_eq!(&reply, b"\x1b[0n");
+            let _ = io::copy(&mut input, &mut stdin);
         });
-        let response = rx.recv_timeout(Duration::from_secs(8));
-        drop(output);
-        drop(host.stdin.take());
-        host.wait().unwrap();
+        std::thread::spawn(move || {
+            let _ = io::copy(&mut stdout, &mut output);
+        });
         drop(handoff);
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while receiver.try_wait().unwrap().is_none() {
+        drop(signal_end);
+        let deadline = Instant::now() + Duration::from_secs(22);
+        while receiver.try_wait().unwrap().is_none() || host.try_wait().unwrap().is_none() {
             if Instant::now() > deadline {
-                receiver.kill().unwrap();
-                break;
+                let _ = host.kill();
+                let _ = receiver.kill();
+                panic!("console or receiver did not exit");
             }
             std::thread::sleep(Duration::from_millis(50));
         }
         assert!(receiver.wait().unwrap().success());
-        assert_eq!(&response.unwrap(), b"\x1b[0n");
+        assert!(host.wait().unwrap().success());
+        relay.join().unwrap();
         CoUninitialize();
     }
 }
@@ -147,19 +229,79 @@ fn serve_console(pty: Pty) {
     let mut link = ServerLink::connect_bound(&name).unwrap();
     link.send(ClientMsg::AttachWindow { workspace: None });
     link.send(ClientMsg::List);
-    loop {
+    let pane = loop {
         if let ServerMsg::Panes(panes) = link.msgs.recv_timeout(Duration::from_secs(5)).unwrap() {
             assert_eq!(panes.len(), 1);
             assert_eq!(panes[0].shell_pid, pid);
-            break;
+            break panes[0].id;
         }
-    }
-    // Wait until the client exits so the output reader can answer the
-    // host's terminal-status query even when attachment races the first frame.
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while bratan_server::pty::is_alive(pid) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    link.finish(ClientMsg::ServerStop);
+    };
+    link.send(ClientMsg::Subscribe { panes: vec![pane] });
+    let send = |cmd| assert!(link.send(ClientMsg::Cmd { pane, cmd }));
+    let wait_for = |description: &str, matched: &dyn Fn(&PaneEvent) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let msg = link
+                .msgs
+                .recv_deadline(deadline)
+                .unwrap_or_else(|_| panic!("missing {description}"));
+            if let ServerMsg::Event { pane: id, ev } = msg {
+                assert_eq!(id, pane);
+                if let PaneEvent::Frame(frame) = &ev {
+                    send(PaneCmd::Ready(frame.seq));
+                }
+                if matched(&ev) {
+                    break;
+                }
+                if let PaneEvent::Exited(code) = ev {
+                    panic!("unexpected exit {code} waiting for {description}");
+                }
+            }
+        }
+    };
+    let wait_for_text = |marker: &str| {
+        wait_for(marker, &|ev| {
+            matches!(ev, PaneEvent::Frame(frame)
+            if frame.dirty_rows.iter().any(|row|
+                row.runs.iter().any(|r| r.text.contains(marker))))
+        });
+    };
+    send(PaneCmd::Resize {
+        cols: 113,
+        rows: 37,
+        cell_w_px: 8,
+        cell_h_px: 16,
+    });
+    wait_for_text("bratan-resized");
+    send(PaneCmd::Key(KeyEvent {
+        code: KeyCode::KeyC,
+        mods: Mods(Mods::CTRL),
+        text: None,
+        action: KeyAction::Press,
+        composing: false,
+        unshifted: Some('c'),
+        win32: Some(Win32Key {
+            vk: 0x43,
+            scan: 0x2e,
+            control_state: 8,
+            repeat_count: 1,
+            units: vec![3],
+        }),
+    }));
+    wait_for_text("bratan-interrupted");
+    send(PaneCmd::Text("title bratan-cwd-%CD%\r".into()));
+    let cwd = std::env::temp_dir();
+    let expected = format!(
+        "bratan-cwd-{}",
+        cwd.to_string_lossy().trim_end_matches('\\')
+    );
+    wait_for(
+        "working directory",
+        &|ev| matches!(ev, PaneEvent::Title(title) if title.ends_with(&expected)),
+    );
+    send(PaneCmd::Text("exit 37\r".into()));
+    wait_for("exit status", &|ev| matches!(ev, PaneEvent::Exited(37)));
+    link.send(ClientMsg::ExitOnLastWindow(true));
+    link.finish(ClientMsg::DetachWindow);
     server.join().unwrap().unwrap();
 }

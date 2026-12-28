@@ -255,6 +255,7 @@ fn serve(
         epoch: now,
         exit_when_idle: false,
         stop_due: false,
+        pending_handoff: None,
     };
     if let Some((pty, title, spawn)) = handoff {
         let workspace = server.model.new_empty_workspace();
@@ -267,6 +268,7 @@ fn serve(
             return Err(io::Error::other("missing console pane"));
         };
         server.model.note_title(pane, title);
+        server.pending_handoff = Some(pane);
         server.start_pane(pane, spawn, Some(pty));
     } else {
         server.restore();
@@ -300,6 +302,8 @@ struct Server {
     exit_when_idle: bool,
     /// Set when the last normal window is gone and the server must stop.
     stop_due: bool,
+    /// An external console can exit before its first window has attached.
+    pending_handoff: Option<PaneId>,
 }
 
 impl Server {
@@ -508,6 +512,17 @@ impl Server {
         self.model.set_attached(ws, true);
         self.send(id, ServerMsg::WindowAttached { workspace: ws });
         self.push_snapshot();
+        // Close-on-exit needs an event after the snapshot that identifies the
+        // pane. Only catch up the first GUI, never replay exits on reattach.
+        if let Some(pane) = self.pending_handoff
+            && self.model.workspace_of(pane) == Some(ws)
+            && self.clients.get(&id).is_some_and(|c| c.kind == Some(ClientKind::Gui))
+        {
+            self.pending_handoff = None;
+            if let Some(code) = self.model.snapshot().pane(pane).and_then(|p| p.exit) {
+                self.send(id, ServerMsg::Event { pane, ev: PaneEvent::Exited(code) });
+            }
+        }
     }
 
     /// `None`: the most recently detached workspace, else a new empty one.

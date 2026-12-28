@@ -433,7 +433,7 @@ pub(crate) struct App {
     /// Set by the wake thread when the server's pipe closes (spec §8).
     server_lost: Arc<AtomicBool>,
     server_stopped: bool,
-    delegated: bool,
+    pub(crate) delegated: bool,
     pub(crate) events: Receiver<ServerMsg>,
     forward_tx: crossbeam_channel::Sender<ServerMsg>,
     pub(crate) woken: Arc<AtomicBool>,
@@ -1229,7 +1229,7 @@ impl App {
 
     /// Window X: close the window, keep the workspace's shells running in the server for the next launch.
     fn detach_and_close(&mut self) {
-        if self.quick.is_none() {
+        if self.quick.is_none() && !self.delegated {
             self.win.save_placement();
         }
         if !self.server_stopped {
@@ -2433,7 +2433,7 @@ impl App {
     }
 
     pub(crate) fn rebuild_spawn_ctx(&mut self) {
-        self.spawn_ctx = build_spawn_ctx(&self.config);
+        self.spawn_ctx = build_spawn_ctx(&self.config, self.delegated);
         self.profile_icons.reload(&self.spawn_ctx.profiles);
         self.view
             .set_dim_opacity(self.config.unfocused_split_opacity);
@@ -4683,7 +4683,7 @@ fn tinted_icon_quad(r: Rect, size: i32, rgb: (u8, u8, u8)) -> crate::grid::Quad 
 
 /// Windows Terminal's or the detected profiles, plus the configured ones (wt-profiles spec §3);
 /// `-e <command>` or `command =` becomes the default.
-fn build_spawn_ctx(config: &Config) -> SpawnCtx {
+fn build_spawn_ctx(config: &Config, delegated: bool) -> SpawnCtx {
     let wt = if config.windows_terminal_profiles {
         bratan_config::wt::load()
     } else {
@@ -4721,6 +4721,11 @@ fn build_spawn_ctx(config: &Config) -> SpawnCtx {
         }
     }
     let mut config = config.clone();
+    if delegated {
+        // Startup workspaces belong to the persistent server. Keep them out of
+        // the private server even if a reload races its first snapshot.
+        config.workspaces.clear();
+    }
     config.default_profile = merged.default;
     if let Some(cmd) =
         command_from_args(&std::env::args().collect::<Vec<_>>()).or_else(|| config.command.clone())
@@ -4791,12 +4796,13 @@ pub(crate) fn run_with_handoff(quick: bool, handoff: Option<crate::handoff::Sess
     let atlas = GlyphAtlas::new(&gpu, 2048)?;
     let pipe = Rc::new(Pipeline::new(&gpu)?);
     let (w, h) = win.client_size();
-    let mut spawn_ctx = build_spawn_ctx(&config);
+    let spawn_ctx = build_spawn_ctx(&config, delegated);
     if let Some(console) = handoff {
-        // Workspace definitions describe the persistent server. This private
-        // server already has its one terminal when the GUI attaches.
-        spawn_ctx.config.workspaces.clear();
-        console.pty.set_parent(win.hwnd())?;
+        if let Err(error) = console.pty.set_parent(win.hwnd())
+            && console.pty.try_wait().is_none()
+        {
+            return Err(error);
+        }
         let cell = font.metrics();
         let mut opts = spawn_ctx.spawn(spawn_ctx.profile(None), None, (80, 25), (cell.w, cell.h));
         opts.env.clear();

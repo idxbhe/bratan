@@ -272,7 +272,13 @@ impl Pane {
         let (cols, rows) = clamp_size(opts.cols, opts.rows);
         let (pty, chunks) = match adopted {
             Some(pty) => {
-                pty.resize(cols, rows).map_err(io_err)?;
+                // A short-lived client can leave buffered output and an exit
+                // code even when the host has already closed the signal pipe.
+                if let Err(error) = pty.resize(cols, rows)
+                    && pty.try_wait().is_none()
+                {
+                    return Err(io_err(error));
+                }
                 start_reader(pty)?
             }
             None => start_pty(&opts, cols, rows)?,
@@ -379,6 +385,10 @@ impl Pane {
                             merging = c.len() > usize::from(self.size.0)
                                 && !self.outstanding && !pacer.continues(self.output_since);
                         }
+                    } else {
+                        // EOF stays ready forever. An exited console may remain
+                        // open for inspection until the user closes the pane.
+                        self.chunks = crossbeam_channel::never();
                     }
                     None
                 },

@@ -700,6 +700,52 @@ fn server_stop_kills_all_shells() {
 }
 
 #[test]
+fn handoff_delivers_early_exit_once_and_leaves_the_running_server_alone() {
+    let normal = unique();
+    let persistent = spawn_server_thread(&normal).unwrap();
+    let mut existing = Client::gui(&normal);
+    existing.attach_window(None);
+    let (_, original) = existing.new_tab("cmd.exe /d /q");
+    let original_pid = existing.list()[0].shell_pid;
+
+    let pipe = unique();
+    let pty = bratan_server::pty::Pty::spawn("cmd.exe /d /c exit 37", None, &[], 80, 24).unwrap();
+    let pid = pty.pid();
+    let private = bratan_server::session::spawn_handoff_server(
+        &pipe, pty, "external".into(), spawn("must-never-be-launched.exe"),
+    ).unwrap();
+    let mut window = Client::gui(&pipe);
+    // Hold off attaching until the server has seen the real exit.
+    let deadline = Instant::now() + secs(5);
+    let pane = loop {
+        let list = window.list();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].shell_pid, pid);
+        if let Some(code) = list[0].exited {
+            assert_eq!(code, 37);
+            break list[0].id;
+        }
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(10));
+    };
+    let ws = window.attach_window(None);
+    assert_eq!(window.snap.pane(pane).unwrap().exit, Some(37));
+    assert!(matches!(window.next(secs(2)),
+        Some(ServerMsg::Event { pane: id, ev: PaneEvent::Exited(37) }) if id == pane));
+    window.send(ClientMsg::DetachWindow);
+    window.attach_window(Some(ws));
+    window.send(ClientMsg::List);
+    assert!(matches!(window.next(secs(2)), Some(ServerMsg::Panes(_))));
+    stop_and_join(&pipe, private);
+
+    let list = existing.list();
+    assert_eq!(list.len(), 1);
+    assert_eq!((list[0].id, list[0].shell_pid), (original, original_pid));
+    assert!(is_alive(original_pid));
+    stop_and_join(&normal, persistent);
+}
+
+#[test]
 fn exited_pane_survives_detach() {
     let pipe = server();
     let mut a = Client::gui(&pipe);

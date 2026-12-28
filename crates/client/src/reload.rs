@@ -336,6 +336,7 @@ pub(crate) fn apply_config(app: &mut App, new: Config) {
     }
     if app.config.server_exit_on_last_window != old.server_exit_on_last_window
         && app.quick.is_none()
+        && !app.delegated
     {
         let _ = app
             .link
@@ -347,7 +348,9 @@ pub(crate) fn apply_config(app: &mut App, new: Config) {
         let msgs = app.view.set_sidebar(visible, cols);
         app.send_all(msgs);
     }
-    crate::quick::on_reload(app, &old);
+    if !app.delegated {
+        crate::quick::on_reload(app, &old);
+    }
     app.request_redraw();
 }
 
