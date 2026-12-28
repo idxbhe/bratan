@@ -22,7 +22,7 @@ foreach ($f in 'bratan.exe', 'bratan-cli.exe', 'wr.exe', 'OpenConsole.exe', 'con
     Copy-Item (Join-Path 'target\release' $f) $stage
 }
 Copy-Item -Recurse 'assets\themes' (Join-Path $stage 'themes')
-Copy-Item 'packaging\install.ps1', 'packaging\uninstall.ps1', 'packaging\THIRD-PARTY-NOTICES.txt' $stage
+Copy-Item 'packaging\install.ps1', 'packaging\uninstall.ps1', 'packaging\terminal.ps1', 'packaging\THIRD-PARTY-NOTICES.txt' $stage
 Copy-Item 'vendor\libghostty-rs\LICENSE' (Join-Path $stage 'LICENSE-libghostty-rs.txt')
 
 $zip = Join-Path $root "dist\$name.zip"

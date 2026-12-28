@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity version="1.0.0.0" name="Bratan.Terminal" type="win32" processorArchitecture="amd64"/>
+  <msix xmlns="urn:schemas-microsoft-com:msix.v1" packageName="Bratan.Terminal"
+        publisher="CN=Bratan" applicationId="Bratan"/>
+</assembly>

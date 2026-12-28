@@ -10,6 +10,7 @@ if ($running) { throw "Bratan is running from $prefix (pids $($running.ProcessId
 
 # Keep in step with install.ps1's file list.
 $installed = 'bratan.exe', 'bratan-cli.exe', 'wr.exe', 'bratan-cli.exe.old', 'wr.exe.old', 'OpenConsole.exe', 'conpty.dll', 'install.ps1', 'uninstall.ps1', 'THIRD-PARTY-NOTICES.txt', 'LICENSE-libghostty-rs.txt', 'themes'
+$installed += 'terminal.ps1'
 $remove = @($installed | ForEach-Object { Join-Path $prefix $_ } | Where-Object { Test-Path $_ })
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Bratan'
 $ours = (Get-ItemProperty $key -ErrorAction SilentlyContinue).InstallLocation -eq $prefix
@@ -20,6 +21,10 @@ if ($DryRun) {
     return
 }
 
+if ($ours) {
+    . (Join-Path $prefix 'terminal.ps1')
+    Unregister-BratanTerminal $prefix $key
+}
 $path = [Environment]::GetEnvironmentVariable('Path', 'User')
 if (($path -split ';') -contains $prefix) {
     [Environment]::SetEnvironmentVariable('Path', ((($path -split ';') | Where-Object { $_ -and $_ -ne $prefix }) -join ';'), 'User')

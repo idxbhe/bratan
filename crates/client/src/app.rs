@@ -433,6 +433,7 @@ pub(crate) struct App {
     /// Set by the wake thread when the server's pipe closes (spec §8).
     server_lost: Arc<AtomicBool>,
     server_stopped: bool,
+    delegated: bool,
     pub(crate) events: Receiver<ServerMsg>,
     forward_tx: crossbeam_channel::Sender<ServerMsg>,
     pub(crate) woken: Arc<AtomicBool>,
@@ -952,6 +953,7 @@ impl App {
             Edit::Revert => self.revert_preview(),
             Edit::Close => self.close_settings(),
             Edit::OpenFile(file) => self.open_in_editor(file.unwrap_or(path)),
+            Edit::DefaultTerminal => crate::default_terminal::Status::read().choose(self.win.hwnd()),
         }
         self.dirty = true;
     }
@@ -2209,8 +2211,8 @@ impl App {
             self.server_stopped = true;
             self.dirty = true;
             // Nobody sees a hidden quick terminal's "press Enter": it ends with its server (spec §3.1).
-            if self.quick.is_some() {
-                tracing::info!("quick terminal: server gone; exiting");
+            if self.quick.is_some() || self.delegated {
+                tracing::info!("private window: server gone; exiting");
                 self.quit = true;
             }
         }
@@ -2260,6 +2262,9 @@ impl App {
             self.foreground = fg;
             self.link.send(ClientMsg::Foreground(fg));
             if fg {
+                if let Some(settings) = self.view.settings_mut() {
+                    settings.default_terminal = crate::default_terminal::Status::read();
+                }
                 self.dirty = true;
                 self.notifier.clear_badge();
             }
@@ -3649,6 +3654,19 @@ impl App {
                 p.rect(track, col.divider, 1.0);
                 p.rect(thumb, col.bar_fg_dim, 1.0);
             }
+            if let Some(r) = l.default_terminal {
+                settings_hover(&mut p, r, SettingsHit::DefaultTerminal);
+                p.text(
+                    &self.gpu,
+                    &mut self.atlas,
+                    self.fonts.get(0),
+                    r.x + pad_x,
+                    mid(r),
+                    &truncate_cells(s.default_terminal.label(), ((r.w - pad_x) / cw).max(0) as usize),
+                    accent,
+                    1.0,
+                );
+            }
             let f = l.open_file;
             settings_hover(&mut p, f, SettingsHit::OpenFile);
             p.text(
@@ -4726,6 +4744,10 @@ fn build_spawn_ctx(config: &Config) -> SpawnCtx {
 
 /// Open a window, or with `quick` the hidden quick terminal (quick-terminal spec §3).
 pub fn run(quick: bool) -> Result<()> {
+    run_with_handoff(quick, None)
+}
+
+pub(crate) fn run_with_handoff(quick: bool, handoff: Option<crate::handoff::Session>) -> Result<()> {
     if let Err(e) = bratan_config::migration::settings() {
         tracing::warn!("could not import Wraith settings: {e}");
     }
@@ -4734,7 +4756,12 @@ pub fn run(quick: bool) -> Result<()> {
     }
     let path = bratan_config::default_path();
     let (config, diags) = bratan_config::load(&path, &themes_dir());
-    let pipe_name = bratan_ipc::pipe_name();
+    let delegated = handoff.is_some();
+    let pipe_name = if delegated {
+        format!(r"\\.\pipe\bratan-handoff-{:?}", unsafe { windows::Win32::System::Com::CoCreateGuid()? })
+    } else {
+        bratan_ipc::pipe_name()
+    };
     let mutex = match quick.then(|| crate::quick::take_instance(&pipe_name)) {
         Some(None) => {
             tracing::info!("quick terminal already running");
@@ -4751,7 +4778,10 @@ pub fn run(quick: bool) -> Result<()> {
     }
     crate::notify::set_app_id();
     let win = Window::create_ex("Bratan", 1000, 640, quick)?;
-    let maximized = !quick && win.restore_placement().unwrap_or(false);
+    let maximized = match &handoff {
+        Some(console) => console.show == 3,
+        None => !quick && win.restore_placement().unwrap_or(false),
+    };
     let notifier = crate::notify::Notifier::new(win.hwnd());
     let gpu = Gpu::new()?;
     // Entry 0 is the chrome's font (ui-font-size), not the terminal's.
@@ -4761,7 +4791,20 @@ pub fn run(quick: bool) -> Result<()> {
     let atlas = GlyphAtlas::new(&gpu, 2048)?;
     let pipe = Rc::new(Pipeline::new(&gpu)?);
     let (w, h) = win.client_size();
-    let spawn_ctx = build_spawn_ctx(&config);
+    let mut spawn_ctx = build_spawn_ctx(&config);
+    if let Some(console) = handoff {
+        // Workspace definitions describe the persistent server. This private
+        // server already has its one terminal when the GUI attaches.
+        spawn_ctx.config.workspaces.clear();
+        console.pty.set_parent(win.hwnd())?;
+        let cell = font.metrics();
+        let mut opts = spawn_ctx.spawn(spawn_ctx.profile(None), None, (80, 25), (cell.w, cell.h));
+        opts.env.clear();
+        opts.cwd = None;
+        bratan_server::session::spawn_handoff_server(
+            &pipe_name, console.pty, console.title, opts,
+        )?;
+    }
     let transparent = needs_transparency(&config, &spawn_ctx.profiles);
     let sc = match gpu.create_swapchain(win.hwnd(), w, h, transparent) {
         Ok(sc) => sc,
@@ -4774,8 +4817,16 @@ pub fn run(quick: bool) -> Result<()> {
     if sc.is_composition() && config.background_blur != 0 {
         crate::window::set_blur(win.hwnd(), config.background_blur);
     }
-    let Some(link) = attach_with_restart(win.hwnd(), &pipe_name) else {
-        return Ok(());
+    let link = if delegated {
+        ServerLink::connect_bound(&pipe_name).map_err(|e| {
+            tracing::error!("attach to delegated console: {e}");
+            windows::core::Error::from(windows::Win32::Foundation::E_FAIL)
+        })?
+    } else {
+        let Some(link) = attach_with_restart(win.hwnd(), &pipe_name) else {
+            return Ok(());
+        };
+        link
     };
 
     let (tx, rx) = crossbeam_channel::unbounded();
@@ -4795,10 +4846,10 @@ pub fn run(quick: bool) -> Result<()> {
     } else {
         link.send(ClientMsg::AttachWindow { workspace: None });
         link.send(ClientMsg::ExitOnLastWindow(
-            config.server_exit_on_last_window,
+            delegated || config.server_exit_on_last_window,
         ));
     }
-    if !quick && config.quick_terminal_hotkey.is_some() {
+    if !quick && !delegated && config.quick_terminal_hotkey.is_some() {
         crate::quick::ensure_running(&pipe_name);
     }
     let quick_state = mutex.map(|m| crate::quick::State::new(m, win.dpi()));
@@ -4865,6 +4916,7 @@ pub fn run(quick: bool) -> Result<()> {
         pipe_name,
         server_lost,
         server_stopped: false,
+        delegated,
         forward_tx: tx,
         events: rx,
         woken,

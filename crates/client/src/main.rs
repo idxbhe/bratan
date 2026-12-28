@@ -5,6 +5,15 @@ use bratan_client::gpu::Gpu;
 use bratan_client::window::Window;
 
 fn main() {
+    if std::env::args_os().nth(1).is_some_and(|a| a == "--terminal-handoff") {
+        let _log = init_logging("handoff");
+        if let Err(e) = bratan_client::handoff::run() {
+            tracing::error!("terminal handoff: {e}");
+            drop(_log);
+            std::process::exit(1);
+        }
+        return;
+    }
     if std::env::args().any(|a| a == "--smoke-test") {
         std::process::exit(match smoke_test() {
             Ok(()) => 0,

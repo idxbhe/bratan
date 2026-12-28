@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+         xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+         xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+         xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+         IgnorableNamespaces="uap uap3 uap10 com rescap">
+  <Identity Name="Bratan.Terminal" Publisher="CN=Bratan" Version="0.0.0.0" ProcessorArchitecture="x64"/>
+  <Properties>
+    <DisplayName>Bratan</DisplayName>
+    <PublisherDisplayName>Bratan</PublisherDisplayName>
+    <Logo>Assets\Bratan.png</Logo>
+    <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
+  </Properties>
+  <Resources><Resource Language="en-us"/></Resources>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19045.0" MaxVersionTested="10.0.26100.0"/>
+  </Dependencies>
+  <Applications>
+    <Application Id="Bratan" Executable="bratan.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
+      <uap:VisualElements AppListEntry="none" DisplayName="Bratan" Description="Bratan terminal"
+                          BackgroundColor="transparent" Square150x150Logo="Assets\Bratan.png" Square44x44Logo="Assets\Bratan.png"/>
+      <Extensions>
+        <!-- Reuse the installed stable Windows Terminal OpenConsole and its global proxy.
+             Do not register a second COM server under Microsoft's CLSID. -->
+        <uap3:Extension Category="windows.appExtension">
+          <uap3:AppExtension Name="com.microsoft.windows.console.host" Id="OpenConsole"
+                             DisplayName="OpenConsole" PublicFolder="Public">
+            <uap3:Properties><Clsid>{2EACA947-7F5F-4CFA-BA87-8F7FBEEFBE69}</Clsid></uap3:Properties>
+          </uap3:AppExtension>
+        </uap3:Extension>
+        <uap3:Extension Category="windows.appExtension">
+          <uap3:AppExtension Name="com.microsoft.windows.terminal.host" Id="Bratan"
+                             DisplayName="Bratan" PublicFolder="Public">
+            <uap3:Properties><Clsid>{C57C5853-136D-4968-94A8-5A402F38D150}</Clsid></uap3:Properties>
+          </uap3:AppExtension>
+        </uap3:Extension>
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:ExeServer DisplayName="Bratan" Executable="bratan.exe" Arguments="--terminal-handoff">
+              <com:Class Id="C57C5853-136D-4968-94A8-5A402F38D150"/>
+            </com:ExeServer>
+          </com:ComServer>
+        </com:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust"/>
+    <rescap:Capability Name="unvirtualizedResources"/>
+  </Capabilities>
+</Package>

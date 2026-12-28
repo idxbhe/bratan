@@ -482,12 +482,33 @@ fn all_visible_row_targets_provide_help() {
     for page in bratan_config::settings::PAGES {
         v.click(&SettingsHit::Page(page), &Config::default());
         for (hit, _) in v.layout(content(1200, 900), (8, 16)).targets {
+            if hit == SettingsHit::DefaultTerminal {
+                assert_eq!(page, Page::Behaviour);
+                assert_eq!(v.tooltip(hit).as_deref(), Some(v.default_terminal.help()));
+                continue;
+            }
             assert_eq!(
                 v.tooltip(hit).as_deref(),
                 hit.row().map(|i| all()[i].description),
                 "{hit:?}"
             );
         }
+    }
+}
+
+#[test]
+fn default_terminal_is_a_windows_action_outside_the_config_rows() {
+    let mut v = view();
+    let cfg = Config::default();
+    assert!(v.layout(content(900, 640), (8, 16)).default_terminal.is_none());
+    v.click(&SettingsHit::Page(Page::Behaviour), &cfg);
+    for width in [450, 1200] {
+        let l = v.layout(content(width, 300), (8, 16));
+        let r = l.default_terminal.unwrap();
+        assert!(l.rows.iter().all(|(_, row)| row.y + row.h <= r.y));
+        assert!(r.y + r.h <= l.open_file.y);
+        let hit = SettingsView::hit(&l, r.x + 1, r.y + 1).unwrap();
+        assert_eq!(v.click(&hit, &cfg), Some(Edit::DefaultTerminal));
     }
 }
 

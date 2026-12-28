@@ -180,6 +180,16 @@ impl ServerLink {
                 Err(e) => return Err(AttachError::Io(e)),
             }
         };
+        Self::greet(conn)
+    }
+
+    /// A private handoff server is bound in this process. Never launch
+    /// a replacement shell if the incoming connection fails.
+    pub(crate) fn connect_bound(pipe: &str) -> Result<Self, AttachError> {
+        Self::greet(connect(pipe).map_err(AttachError::Io)?)
+    }
+
+    fn greet(conn: bratan_ipc::PipeConn) -> Result<Self, AttachError> {
         let (mut r, mut w) = conn.split();
         let io = AttachError::Io;
         write_frame(

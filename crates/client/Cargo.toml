@@ -16,6 +16,7 @@ path = "src/lib.rs"
 bratan-proto.workspace = true
 bratan-config.workspace = true
 bratan-server.workspace = true
+windows-core = "0.62"
 png = "0.18"
 crossbeam-channel.workspace = true
 bratan-ipc.workspace = true
@@ -26,6 +27,7 @@ tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [build-dependencies]
+cc = "1"
 embed-resource = "3"
 resvg = { version = "0.45", default-features = false }
 
@@ -62,6 +64,7 @@ features = [
     "Win32_UI_Shell",
     "Win32_UI_Shell_PropertiesSystem",
     "Win32_System_Com",
+    "Win32_System_Registry",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Variant",
     "Win32_Storage_EnhancedStorage",

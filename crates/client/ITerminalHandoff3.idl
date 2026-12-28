@@ -1,0 +1,23 @@
+// Wire ABI from microsoft/terminal src/host/proxy/ITerminalHandoff.idl.
+// The proxy is linked privately. Only the v3 interface is exposed.
+import "unknwn.idl";
+
+typedef struct {
+    BSTR title;
+    BSTR iconPath;
+    LONG iconIndex;
+    DWORD x, y, width, height, columns, rows, fill, flags;
+    WORD show;
+} StartupInfo;
+
+[object, uuid(6F23DA90-15C5-4203-9DB0-64E73F1B1B00)]
+interface ITerminalHandoff3 : IUnknown {
+    HRESULT EstablishPtyHandoff(
+        [out, system_handle(sh_pipe)] HANDLE* input,
+        [out, system_handle(sh_pipe)] HANDLE* output,
+        [in, system_handle(sh_pipe)] HANDLE signal,
+        [in, system_handle(sh_file)] HANDLE reference,
+        [in, system_handle(sh_process)] HANDLE server,
+        [in, system_handle(sh_process)] HANDLE client,
+        [in] const StartupInfo* startup);
+};

@@ -19,7 +19,8 @@ use bratan_proto::wire::{
 };
 
 use crate::model::{Effect, Model};
-use crate::pane::{PaneHandle, PaneOptions, spawn_pane};
+use crate::pane::{PaneHandle, PaneOptions};
+use crate::pty::Pty;
 
 type ClientId = u64;
 
@@ -113,7 +114,7 @@ pub fn run_server(pipe: &str) -> io::Result<()> {
     {
         tracing::warn!("could not import Wraith session: {e}");
     }
-    serve(pipe.to_string(), listener, Some(default_layout_path()))
+    serve(pipe.to_string(), listener, Some(default_layout_path()), None)
 }
 
 /// Bind now (so clients can connect as soon as this returns), serve on a new thread without persistence.
@@ -128,7 +129,22 @@ pub fn spawn_server_thread_at(
 ) -> io::Result<JoinHandle<io::Result<()>>> {
     let listener = PipeListener::bind(pipe)?;
     let pipe = pipe.to_string();
-    Ok(thread::spawn(move || serve(pipe, listener, layout)))
+    Ok(thread::spawn(move || serve(pipe, listener, layout, None)))
+}
+
+/// A delegated console lives in its own window process. Its OS handles
+/// never travel on Bratan IPC and its command is never saved for replay.
+pub fn spawn_handoff_server(
+    pipe: &str,
+    pty: Pty,
+    title: String,
+    spawn: SpawnOpts,
+) -> io::Result<JoinHandle<io::Result<()>>> {
+    let listener = PipeListener::bind(pipe)?;
+    let pipe = pipe.to_owned();
+    thread::Builder::new().name("bratan-handoff".into()).spawn(move || {
+        serve(pipe, listener, None, Some((pty, title, spawn)))
+    })
 }
 
 /// Load the saved layout. A missing file is a fresh start; a bad one is moved to `<file>.bad`.
@@ -162,7 +178,12 @@ fn load_model(path: &Path) -> Model {
     }
 }
 
-fn serve(pipe: String, mut listener: PipeListener, layout: Option<PathBuf>) -> io::Result<()> {
+fn serve(
+    pipe: String,
+    mut listener: PipeListener,
+    layout: Option<PathBuf>,
+    handoff: Option<(Pty, String, SpawnOpts)>,
+) -> io::Result<()> {
     let (tx, rx) = unbounded::<Ev>();
     let stopping = Arc::new(AtomicBool::new(false));
     let accept = {
@@ -235,7 +256,21 @@ fn serve(pipe: String, mut listener: PipeListener, layout: Option<PathBuf>) -> i
         exit_when_idle: false,
         stop_due: false,
     };
-    server.restore();
+    if let Some((pty, title, spawn)) = handoff {
+        let workspace = server.model.new_empty_workspace();
+        let effects = server.model.apply(ModelCmd::NewTab {
+            workspace,
+            profile: "Windows console".into(),
+            spawn,
+        }).map_err(io::Error::other)?;
+        let Some(Effect::Spawn { pane, spawn }) = effects.into_iter().next() else {
+            return Err(io::Error::other("missing console pane"));
+        };
+        server.model.note_title(pane, title);
+        server.start_pane(pane, spawn, Some(pty));
+    } else {
+        server.restore();
+    }
     server.run(&rx);
     // Shells are gone (run dropped every pane). Wake the accept thread so it releases the pipe.
     stopping.store(true, Ordering::Release);
@@ -825,7 +860,7 @@ impl Server {
     fn run_effects(&mut self, fx: Vec<Effect>) {
         for e in fx {
             match e {
-                Effect::Spawn { pane, spawn } => self.start_pane(pane, spawn),
+                Effect::Spawn { pane, spawn } => self.start_pane(pane, spawn, None),
                 Effect::Kill(pane) => {
                     // Dropping the handle shuts the pane down; its Job Object kills the shell tree.
                     self.panes.remove(&pane);
@@ -838,7 +873,7 @@ impl Server {
         }
     }
 
-    fn start_pane(&mut self, pane: PaneId, spawn: SpawnOpts) {
+    fn start_pane(&mut self, pane: PaneId, spawn: SpawnOpts, adopted: Option<Pty>) {
         let mut env = spawn.env;
         if !env
             .iter()
@@ -877,7 +912,7 @@ impl Server {
             agent_detect: spawn.agent_detect,
             restore: self.snapshot_path(pane).filter(|p| p.exists()),
         };
-        match spawn_pane(opts) {
+        match crate::pane::start_pane(opts, adopted) {
             Ok(handle) => {
                 let events = handle.events.clone();
                 let tx = self.tx.clone();

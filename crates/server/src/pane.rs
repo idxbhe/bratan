@@ -57,7 +57,7 @@ pub struct PaneHandle {
 }
 
 struct PaneActivity {
-    job: Arc<std::os::windows::io::OwnedHandle>,
+    job: Option<Arc<std::os::windows::io::OwnedHandle>>,
     pid: u32,
     shell: bool,
     at_prompt: Option<bool>,
@@ -83,7 +83,10 @@ impl PaneHandle {
         let Ok(state) = self.activity.lock() else {
             return true;
         };
-        let Ok(pids) = Pty::query_job(&state.job) else {
+        let Some(job) = &state.job else {
+            return crate::pty::is_alive(state.pid);
+        };
+        let Ok(pids) = Pty::query_job(job) else {
             return true;
         };
         pids.iter()
@@ -174,13 +177,17 @@ impl FramePacer {
 }
 
 pub fn spawn_pane(opts: PaneOptions) -> io::Result<PaneHandle> {
+    start_pane(opts, None)
+}
+
+pub(crate) fn start_pane(opts: PaneOptions, adopted: Option<Pty>) -> io::Result<PaneHandle> {
     let (cmd_tx, cmd_rx) = unbounded();
     let (ev_tx, ev_rx) = unbounded();
     let (init_tx, init_rx) = bounded(1);
     thread::Builder::new()
         .name("bratan-pane".into())
         .spawn(move || {
-            let mut pane = match Pane::new(opts, ev_tx) {
+            let mut pane = match Pane::new(opts, ev_tx, adopted) {
                 Ok(p) => p,
                 Err(e) => {
                     let _ = init_tx.send(Err(e));
@@ -261,9 +268,15 @@ fn rgb((r, g, b): (u8, u8, u8)) -> RgbColor {
 }
 
 impl Pane {
-    fn new(opts: PaneOptions, events: Sender<PaneEvent>) -> io::Result<Pane> {
+    fn new(opts: PaneOptions, events: Sender<PaneEvent>, adopted: Option<Pty>) -> io::Result<Pane> {
         let (cols, rows) = clamp_size(opts.cols, opts.rows);
-        let (pty, chunks) = start_pty(&opts, cols, rows)?;
+        let (pty, chunks) = match adopted {
+            Some(pty) => {
+                pty.resize(cols, rows).map_err(io_err)?;
+                start_reader(pty)?
+            }
+            None => start_pty(&opts, cols, rows)?,
+        };
         // Before this thread's first libghostty call: the decoder hook is process-global.
         crate::images::install_png_decoder();
         let restored = opts.restore.as_deref().and_then(restore_terminal);
@@ -882,8 +895,12 @@ fn viewport(x: u16, y: u16) -> Point {
 type PtyChunk = (Vec<u8>, keymap::InputMode);
 
 fn start_pty(opts: &PaneOptions, cols: u16, rows: u16) -> io::Result<(Pty, Receiver<PtyChunk>)> {
-    let mut pty =
+    let pty =
         Pty::spawn(&opts.cmdline, opts.cwd.as_deref(), &opts.env, cols, rows).map_err(io_err)?;
+    start_reader(pty)
+}
+
+fn start_reader(mut pty: Pty) -> io::Result<(Pty, Receiver<PtyChunk>)> {
     let mut reader = pty.take_reader();
     // Bounded: when the pane falls behind, ConPTY backpressures the child instead of buffering here.
     let (tx, rx) = bounded::<PtyChunk>(4);

@@ -39,6 +39,7 @@ pub enum Edit {
     Close,
     /// Open the config file (`None`), or the included file a read-only row is set in.
     OpenFile(Option<PathBuf>),
+    DefaultTerminal,
 }
 
 /// The choices for the list rows, gathered when the panel opens.
@@ -72,6 +73,7 @@ pub enum SettingsHit {
     /// The dropdown's padding, scrollbar or empty result.
     List,
     OpenFile,
+    DefaultTerminal,
     /// Inside the panel, on nothing.
     Panel,
 }
@@ -194,6 +196,7 @@ pub struct SettingsLayout {
     pub rows: Vec<(usize, Rect)>,
     pub list: Option<DropdownLayout>,
     pub open_file: Rect,
+    pub default_terminal: Option<Rect>,
     /// (track, thumb) when the page has more rows than fit: the list scrolls with the focus.
     pub scrollbar: Option<(Rect, Rect)>,
     /// Every clickable part, front first.
@@ -225,6 +228,7 @@ const LIST_SHOWN: usize = 10;
 
 pub struct SettingsView {
     pub page: Page,
+    pub default_terminal: crate::default_terminal::Status,
     /// An index into `all()`.
     pub focus: usize,
     list: Option<ListState>,
@@ -249,6 +253,7 @@ impl SettingsView {
         let page = Page::Appearance;
         SettingsView {
             page,
+            default_terminal: crate::default_terminal::Status::read(),
             focus: on_page(page)[0],
             list: None,
             closing: None,
@@ -290,6 +295,9 @@ impl SettingsView {
 
     /// Include the diagnostic and source even when the pointer rests on a subcontrol.
     pub fn tooltip(&self, hit: SettingsHit) -> Option<String> {
+        if hit == SettingsHit::DefaultTerminal {
+            return Some(self.default_terminal.help().into());
+        }
         let i = hit.row()?;
         let row = self.rows.get(i)?;
         let mut text = String::new();
@@ -662,6 +670,7 @@ impl SettingsView {
                 self.commit_list()
             }
             SettingsHit::OpenFile => Some(Edit::OpenFile(None)),
+            SettingsHit::DefaultTerminal => Some(Edit::DefaultTerminal),
             SettingsHit::Panel | SettingsHit::List => None,
         }
     }
@@ -950,7 +959,9 @@ impl SettingsView {
         let inset = (2 * cw).min((panel.w - pw) / 12);
         let rx = panel.x + pw + inset;
         let rw = (panel.w - pw - inset - 8).max(0);
-        let shown = (((panel.h - 16) / row_h - 1).max(1) as usize).min(page_rows.len());
+        let room = (panel.h - 16) / row_h;
+        let show_terminal = self.page == Page::Behaviour && room >= 3;
+        let shown = ((room - 1 - i32::from(show_terminal)).max(1) as usize).min(page_rows.len());
         let at = page_rows.iter().position(|&r| r == self.focus).unwrap_or(0);
         let first = at.saturating_sub(shown - 1);
         let rows: Vec<(usize, Rect)> = page_rows[first..first + shown]
@@ -1018,7 +1029,7 @@ impl SettingsView {
             .sum();
         let list_targets = list.as_ref().map_or(0, |drop| drop.items.len() + 1);
         let mut targets =
-            Vec::with_capacity(pages.len() + rows.len() + extra_targets + list_targets + 1);
+            Vec::with_capacity(pages.len() + rows.len() + extra_targets + list_targets + 1 + usize::from(show_terminal));
         if let Some(drop) = &list {
             targets.extend(
                 drop.items
@@ -1072,6 +1083,14 @@ impl SettingsView {
             targets.push((SettingsHit::Row(i), r));
         }
         targets.push((SettingsHit::OpenFile, open_file));
+        let default_terminal = show_terminal.then_some(Rect {
+            y: open_file.y - row_h,
+            w: rw,
+            ..open_file
+        });
+        if let Some(rect) = default_terminal {
+            targets.push((SettingsHit::DefaultTerminal, rect));
+        }
         SettingsLayout {
             panel,
             divider,
@@ -1079,6 +1098,7 @@ impl SettingsView {
             rows,
             list,
             open_file,
+            default_terminal,
             scrollbar,
             targets,
         }

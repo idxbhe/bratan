@@ -1,9 +1,64 @@
 # Bratan sebagai terminal default Windows
 
-Kajian Fase 1 untuk implementasi Fase 6 dan installer Fase 7. Saat ini Bratan
-meluncurkan shell sendiri melalui ConPTY. Opsi `default-profile` memilih shell
-untuk tab baru. Opsi `bratan.exe --register` hanya membuat shortcut Start Menu
-dengan AppUserModelID `Bratan.Terminal` untuk notifikasi.
+## Implementasi fase 6
+
+Buka **Settings → Behaviour** untuk melihat status terminal Windows. Jika
+terdaftar, pilih **Make Bratan the default terminal**. Setelah konfirmasi,
+buka **Settings → Startup → Default terminal application** di Windows Terminal,
+pilih Bratan lalu simpan. Ketika jendela Bratan aktif lagi, status dibaca
+ulang. Membatalkan pilihan tidak mengubah apa pun. Opsi `default-profile`
+tetap hanya memilih shell untuk tab baru Bratan.
+
+Integrasi ini membutuhkan Windows Terminal stabil x64 versi 1.24 atau yang
+lebih baru. Paket `Bratan.Terminal` menyatakan dua ekstensi dalam satu
+identitas. Ekstensi host merujuk kelas OpenConsole milik Windows Terminal
+stabil. Bratan hanya mendaftarkan kelas terminalnya sendiri. Pertahankan
+instalasi Windows Terminal selama memakai integrasi ini.
+
+Aktivasi `bratan.exe --terminal-handoff` melayani satu sesi melalui
+`ITerminalHandoff3`. Saat build, MIDL membuat proxy yang ditautkan ke
+aplikasi dan didaftarkan hanya dalam proses penerima. Penerima memeriksa
+SID pengguna dan tingkat integritas pemanggil. Bratan menggunakan
+`ConptyPackPseudoConsole` untuk mengambil alih koneksi konsol. Jendela ini
+memiliki server dalam proses yang sama tanpa penyimpanan sesi. Tab baru
+di jendela tersebut juga hanya bertahan selama proses masih hidup.
+
+## Membuat dan memasang paket identitas
+
+1. Jalankan `scripts\build-terminal-package.ps1` dari Windows PowerShell.
+   Jika perlu, beri `-MakeAppx` dengan jalur lengkap ke MakeAppx dari SDK.
+   Skrip mengambil versi Cargo dan menghasilkan berkas
+   `dist\Bratan.Terminal-<versi>-x64.unsigned.msix`. Biner aplikasi tetap
+   di luar paket. Opsi `/nv` mengikuti petunjuk Microsoft untuk paket ini.
+2. Ikuti [petunjuk penandatanganan Microsoft](https://learn.microsoft.com/en-us/windows/msix/package/sign-app-package-using-signtool)
+   dengan sertifikat tepercaya yang sesuai dengan penerbit `CN=Bratan`.
+   Simpan salinan bertanda tangan sebagai `Bratan.Terminal.msix`. Jangan
+   mengubah identitas atau CLSID saat memperbarui. Skrip tidak membuat
+   sertifikat atau mengubah daftar sertifikat tepercaya.
+3. Di direktori distribusi yang sudah diekstrak, jalankan
+   `.\install.ps1 -TerminalPackage .\Bratan.Terminal.msix` dengan Windows
+   PowerShell sebagai pengguna yang akan menjalankan Bratan. Saat upgrade,
+   berikan paket versi baru dengan parameter yang sama. Instalasi biasa tanpa
+   parameter itu tidak mengubah registrasi. `bratan.exe --register` hanya
+   membuat shortcut notifikasi seperti sebelumnya.
+4. Sebelum menghapus aplikasi pilih terminal lain jika Bratan masih aktif.
+   `uninstall.ps1` menolak menghapus terminal yang masih dipilih. Penghapusan
+   hanya melepas paket milik lokasi instalasi tersebut.
+
+## Verifikasi
+
+- `cargo test -p bratan-client --lib -- --include-ignored --test-threads=1`
+  menguji aktivasi COM antarproses dengan kelas uji, proxy MIDL dan handle
+  nyata. Host uji mengirim permintaan status terminal lewat pipe dan memeriksa
+  balasan serta PID satu-satunya pane. Uji ini tidak mengubah pilihan Windows.
+- `powershell.exe -NoProfile -File scripts/test-terminal-registration.ps1`
+  menyimulasikan pemasangan, pembaruan, dan penghapusan tanpa menulis registri.
+- **Belum terverifikasi** pada paket terpasang adalah enumerasi pasangan
+  ekstensi dengan host dari Windows Terminal, aktivasi dari pemilih Windows,
+  serta siklus instalasi nyata. Ikuti uji kelulusan di bagian akhir sebelum
+  menyatakan fase 6 selesai.
+
+## Catatan kajian fase 1
 
 ## Dukungan sistem
 
@@ -32,7 +87,7 @@ jika fitur sistem atau registrasi paket belum tersedia.
    Pertahankan kepemilikan handle, ukuran, input, sinyal, dan status keluar
    klien hingga sesi selesai. Lihat [contoh penerima](https://github.com/microsoft/terminal/blob/main/src/cascadia/TerminalConnection/CTerminalHandoff.cpp).
 
-## Registrasi untuk Fase 6–7
+## Alternatif dari kajian awal untuk host mandiri
 
 - [Kode enumerasi Microsoft](https://github.com/microsoft/terminal/blob/main/src/propslib/DelegationConfig.cpp)
   memasangkan ekstensi `com.microsoft.windows.console.host` dan

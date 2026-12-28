@@ -2,7 +2,7 @@
 use std::ffi::c_void;
 use std::fs::File;
 use std::io::{self, Write};
-use std::os::windows::io::{FromRawHandle, OwnedHandle};
+use std::os::windows::io::{FromRawHandle, IntoRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
@@ -53,6 +53,9 @@ pub enum Backend {
 type CreateFn = unsafe extern "system" fn(COORD, HANDLE, HANDLE, u32, *mut HPCON) -> HRESULT;
 type ResizeFn = unsafe extern "system" fn(HPCON, COORD) -> HRESULT;
 type CloseFn = unsafe extern "system" fn(HPCON);
+type PackFn = unsafe extern "system" fn(HANDLE, HANDLE, HANDLE, *mut HPCON) -> HRESULT;
+type ReleaseFn = unsafe extern "system" fn(HPCON) -> HRESULT;
+type ParentFn = unsafe extern "system" fn(HPCON, windows::Win32::Foundation::HWND) -> HRESULT;
 type Proc = unsafe extern "system" fn() -> isize;
 
 #[derive(Clone)]
@@ -61,6 +64,7 @@ pub struct Bundled {
     create: CreateFn,
     resize: ResizeFn,
     close: CloseFn,
+    handoff: Option<(PackFn, ReleaseFn, ParentFn)>,
 }
 
 impl std::fmt::Debug for Bundled {
@@ -95,8 +99,21 @@ pub fn load_backend(dll: Option<&Path>) -> Backend {
         ) else {
             return Backend::Inbox;
         };
+        let handoff = match (
+            GetProcAddress(m, s!("ConptyPackPseudoConsole")),
+            GetProcAddress(m, s!("ConptyReleasePseudoConsole")),
+            GetProcAddress(m, s!("ConptyReparentPseudoConsole")),
+        ) {
+            (Some(pack), Some(release), Some(parent)) => Some((
+                std::mem::transmute::<Proc, PackFn>(pack),
+                std::mem::transmute::<Proc, ReleaseFn>(release),
+                std::mem::transmute::<Proc, ParentFn>(parent),
+            )),
+            _ => None,
+        };
         Backend::Bundled(Bundled {
             path: dll.to_path_buf(),
+            handoff,
             create: std::mem::transmute::<Proc, CreateFn>(c),
             resize: std::mem::transmute::<Proc, ResizeFn>(r),
             close: std::mem::transmute::<Proc, CloseFn>(x),
@@ -165,7 +182,8 @@ impl Backend {
 pub struct Pty {
     backend: Backend,
     hpcon: HPCON,
-    pub(crate) job: Arc<OwnedHandle>,
+    // External consoles remain in the launcher's job. Never terminate that job.
+    pub(crate) job: Option<Arc<OwnedHandle>>,
     process: OwnedHandle,
     pid: u32,
     input: File,
@@ -173,6 +191,61 @@ pub struct Pty {
 }
 
 impl Pty {
+    /// Adopt the four duplicated ITerminalHandoff3 handles. Only the two
+    /// returned pipe ends go back to OpenConsole via the RPC marshaller.
+    pub fn adopt(
+        server: OwnedHandle,
+        reference: OwnedHandle,
+        signal: OwnedHandle,
+        process: OwnedHandle,
+    ) -> windows::core::Result<(Pty, OwnedHandle, OwnedHandle)> {
+        use windows::Win32::Foundation::{E_HANDLE, E_NOTIMPL};
+        use windows::Win32::System::Threading::GetProcessId;
+
+        fn pipe() -> windows::core::Result<(OwnedHandle, OwnedHandle)> {
+            let (mut r, mut w) = (HANDLE::default(), HANDLE::default());
+            unsafe {
+                CreatePipe(&mut r, &mut w, None, 65536)?;
+                Ok((OwnedHandle::from_raw_handle(r.0), OwnedHandle::from_raw_handle(w.0)))
+            }
+        }
+        let backend = default_backend();
+        let Backend::Bundled(Bundled { handoff: Some((pack, release, _)), .. }) = backend else {
+            return Err(E_NOTIMPL.into());
+        };
+        let pid = unsafe { GetProcessId(raw(&process)) };
+        if pid == 0 {
+            return Err(E_HANDLE.into());
+        }
+        let (host_input, input) = pipe()?;
+        let (output, host_output) = pipe()?;
+        let mut hpcon = HPCON::default();
+        unsafe { pack(raw(&server), raw(&reference), raw(&signal), &mut hpcon) }.ok()?;
+        // On success the HPCON owns these handles, including the reference
+        // that must be released for the host to observe its last client exit.
+        for handle in [server, reference, signal] {
+            let _ = handle.into_raw_handle();
+        }
+        let pty = Pty {
+            backend: backend.clone(),
+            hpcon,
+            job: None,
+            process,
+            pid,
+            input: input.into(),
+            output: Some(output.into()),
+        };
+        unsafe { release(hpcon) }.ok()?;
+        Ok((pty, host_input, host_output))
+    }
+
+    pub fn set_parent(&self, window: windows::Win32::Foundation::HWND) -> windows::core::Result<()> {
+        if let Backend::Bundled(Bundled { handoff: Some((_, _, parent)), .. }) = &self.backend {
+            unsafe { parent(self.hpcon, window) }.ok()?;
+        }
+        Ok(())
+    }
+
     /// Spawn on the process-wide default backend.
     pub fn spawn(
         cmdline: &str,
@@ -285,7 +358,7 @@ impl Pty {
             Ok(Pty {
                 backend: backend.clone(),
                 hpcon,
-                job: Arc::new(job),
+                job: Some(Arc::new(job)),
                 process,
                 pid: pi.dwProcessId,
                 input,
@@ -328,7 +401,7 @@ impl Pty {
 
     /// Every live process in this pane's job (shell and all descendants).
     pub fn job_pids(&self) -> Vec<u32> {
-        Self::query_job(&self.job).unwrap_or_default()
+        self.job.as_deref().and_then(|job| Self::query_job(job).ok()).unwrap_or_default()
     }
 
     pub(crate) fn query_job(job: &OwnedHandle) -> windows::core::Result<Vec<u32>> {
@@ -365,7 +438,9 @@ impl Drop for Pty {
         self.output.take();
         unsafe {
             // Kill descendants before conhost goes away. OwnedHandle closes the job again below; this is the kill.
-            let _ = windows::Win32::System::JobObjects::TerminateJobObject(raw(&self.job), 1);
+            if let Some(job) = &self.job {
+                let _ = windows::Win32::System::JobObjects::TerminateJobObject(raw(job), 1);
+            }
             self.backend.close(self.hpcon);
         }
     }

@@ -108,6 +108,7 @@ dependencies = [
  "bratan-ipc",
  "bratan-proto",
  "bratan-server",
+ "cc",
  "crossbeam-channel",
  "embed-resource",
  "notify",
@@ -118,6 +119,7 @@ dependencies = [
  "tracing-subscriber",
  "unicode-width",
  "windows",
+ "windows-core",
 ]
 
 [[package]]

@@ -254,7 +254,7 @@ and the [Windows default terminal integration notes](docs/windows-default-termin
 
 ## Building
 
-Bratan needs Rust stable with the MSVC toolchain, and Zig 0.17.x (which builds
+Bratan needs Rust stable with the MSVC toolchain, the x64 Windows SDK including MIDL, and Zig 0.17.x (which builds
 the vendored `libghostty-vt`; `scripts\check-zig.ps1` checks the version).
 
 ```powershell
