@@ -11,9 +11,11 @@ Catatan verifikasi Fase 0 — Keempat tes latensi lulus saat dijalankan terpisah
 
 ## Fase 1 — Menu konteks tab
 
-- [ ] Tambahkan **Duplicate Tab** ke menu klik kanan tab terminal. Buka sesi baru dengan profil dan direktori kerja tab sumber jika tersedia.
-- [ ] Tambahkan **Split Tab** ke menu yang sama. Gunakan mekanisme split yang sudah ada untuk membuat panel baru di tab tersebut.
-- [ ] Uji klik kanan pada tab aktif dan tab lain. Pastikan tindakan berlaku pada tab yang diklik, opsi terminal tidak muncul di tab Settings, dan Rename serta Close tetap berfungsi.
+- [x] Tambahkan **Duplicate Tab** ke menu klik kanan tab terminal. Buka sesi baru dengan profil dan direktori kerja tab sumber jika tersedia.
+- [x] Tambahkan **Split Tab** ke menu yang sama. Gunakan mekanisme split yang sudah ada untuk membuat panel baru di tab tersebut.
+- [x] Uji klik kanan pada tab aktif dan tab lain. Pastikan tindakan berlaku pada tab yang diklik, opsi terminal tidak muncul di tab Settings, dan Rename serta Close tetap berfungsi.
+
+Catatan verifikasi Fase 1 — Seluruh 203 tes dalam rangkaian `Tabs` lulus saat keenam biner tes dijalankan berurutan. Uji klik kanan di Windows juga lulus untuk tab aktif, tab lain, dan Settings. Pada tab dengan beberapa panel, Duplicate dan Split mengikuti panel yang terakhir fokus di tab tersebut.
 
 ## Fase 2 — Lebar dan pengguliran tab
 

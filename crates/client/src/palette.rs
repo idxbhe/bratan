@@ -42,6 +42,32 @@ pub enum Mode {
     TabMenu(TabId, i32, i32),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabMenuAction {
+    Rename,
+    Duplicate,
+    Split,
+    Close,
+}
+
+/// The order used for drawing, hit testing and keyboard selection.
+pub const TAB_MENU: [(&str, TabMenuAction); 4] = [
+    ("Rename Tab", TabMenuAction::Rename),
+    ("Duplicate Tab", TabMenuAction::Duplicate),
+    ("Split Tab", TabMenuAction::Split),
+    ("Close Tab", TabMenuAction::Close),
+];
+
+impl Mode {
+    pub(crate) fn tab_popup_len(self) -> Option<usize> {
+        match self {
+            Mode::TabMenu(..) => Some(TAB_MENU.len()),
+            Mode::RenameTab(_) | Mode::ConfirmTab(_) => Some(2),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Choice {
     Action(Action),
@@ -109,8 +135,12 @@ impl Palette {
             .min(n.saturating_sub(SHOWN));
     }
 
-    /// Select row `i` of `visible()` (clamped).
+    /// Tab popups have fixed rows independent of the filtered command list.
     pub fn select(&mut self, i: usize) {
+        if let Some(count) = self.mode.tab_popup_len() {
+            self.selected = i.min(count - 1);
+            return;
+        }
         self.selected = i.min(self.visible().len().saturating_sub(1));
         self.keep_visible();
     }

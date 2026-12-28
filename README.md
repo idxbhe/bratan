@@ -135,6 +135,11 @@ the bar. If the close button no longer fits, right-click the tab to close it.
 **Tab profile icons** shows the focused split’s profile on each tab. Set
 `tab-profile-icons = false` to hide these icons.
 
+Right-click a terminal tab to rename, duplicate, split or close it, even when another
+tab is active. **Duplicate Tab** opens a fresh session using the focused pane’s
+profile and working directory when available. **Split Tab** divides that pane
+along its longer side and keeps the current tab selected.
+
 A bell marks a tab with an unread terminal or agent notification. Repeated notifications
 share one bell, even with profile icons off. Opening the tab in the foreground clears
 the bell for all its splits. An agent waiting for a reply can still show its attention dot.

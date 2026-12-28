@@ -43,7 +43,7 @@ use crate::link::{AttachError, ServerLink, kill_server, retry_attach};
 use crate::motion::{Dot, Layout, Motion, SlideSlot};
 use crate::new_tab_menu::{MenuDo, MenuHit, MenuOutcome, MenuRow, menu_action};
 use crate::paint::{Painter, text_width};
-use crate::palette::{Choice, Mode};
+use crate::palette::{Choice, Mode, TAB_MENU};
 use crate::profile_icons::{IconQuad, ProfileIcons};
 use crate::settings::{Edit, SettingsHit, SettingsView, Sources};
 use crate::titlebar::{self, Caption, NcGeom};
@@ -1449,15 +1449,12 @@ impl App {
             return;
         }
         if msg == WM_RBUTTONDOWN && self.view.palette().is_none() {
-            match hit {
-                Hit::NewTab => return self.toggle_menu(),
-                Hit::Tab(id) | Hit::TabClose(id) | Hit::SidebarTab(id) => {
-                    self.view
-                        .open_palette(Mode::TabMenu(id, x, y), &self.spawn_ctx);
-                    self.request_redraw();
-                    return;
-                }
-                _ => {}
+            if hit == Hit::NewTab {
+                return self.toggle_menu();
+            }
+            if self.view.open_tab_menu(&hit, x, y, &self.spawn_ctx) {
+                self.request_redraw();
+                return;
             }
         }
         // A press while the settings page is open: its parts act; its own tab or the gear closes it;
@@ -4247,13 +4244,6 @@ impl App {
             let panel_start = p.q.len();
             p.rounded_box(panel, col.bar_bg, radius, 0.0);
             p.rounded_box(panel, col.divider, radius, 1.0);
-            let labels = if menu {
-                ["Rename tab", "Close tab"]
-            } else if rename {
-                ["Rename", "Cancel"]
-            } else {
-                ["Close tab", "Cancel"]
-            };
             if !menu {
                 let title = if rename { "Rename tab" } else { "Close tab?" };
                 let left = panel.x + cw;
@@ -4334,7 +4324,14 @@ impl App {
                         p.rounded_box(r, chrome::mix(accent, col.bar_fg, 0.45), radius * 0.7, 1.0);
                     }
                 }
-                let label = truncate_cells(labels[i], (r.w / cw - 1).max(0) as usize);
+                let label = if menu {
+                    TAB_MENU[i].0
+                } else if rename {
+                    ["Rename", "Cancel"][i]
+                } else {
+                    ["Close tab", "Cancel"][i]
+                };
+                let label = truncate_cells(label, (r.w / cw - 1).max(0) as usize);
                 let dx = if menu {
                     cw
                 } else {

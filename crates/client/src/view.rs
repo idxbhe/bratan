@@ -19,7 +19,8 @@ use crate::chrome::{self, Chrome, Hit, HitCtx, Regions};
 use crate::font_table::FontId;
 use crate::new_tab_menu::{MenuLayout, NewTabMenu};
 use crate::palette::{
-    Choice, Mode, Palette, SHOWN, move_tab_items, palette_items, picker_items, profile_items,
+    Choice, Mode, Palette, SHOWN, TAB_MENU, TabMenuAction, move_tab_items, palette_items,
+    picker_items, profile_items,
 };
 use crate::selection::Selection;
 use crate::settings::{SettingsLayout, SettingsView};
@@ -125,6 +126,12 @@ impl SpawnCtx {
             agent_detect: c.agent_detect.clone(),
         }
     }
+}
+
+enum TabSource<'a> {
+    Workspace,
+    Profile(&'a Profile),
+    Duplicate(PaneId),
 }
 
 /// Where a new tab of `p` starts: its `dir`, with a leading `~` meaning the Windows profile folder for
@@ -603,16 +610,32 @@ impl WindowView {
         }]))
     }
 
-    pub fn tab_popup(&self) -> Option<Mode> {
-        match self.palette.as_ref()?.mode {
-            mode @ (Mode::RenameTab(_) | Mode::ConfirmTab(_) | Mode::TabMenu(..)) => Some(mode),
-            _ => None,
+    /// Right-clicking a terminal tab keeps the selection unchanged, even over its close button.
+    pub fn open_tab_menu(&mut self, hit: &Hit, x: i32, y: i32, ctx: &SpawnCtx) -> bool {
+        let (Hit::Tab(id) | Hit::TabClose(id) | Hit::SidebarTab(id)) = *hit else {
+            return false;
+        };
+        if self.local_tab(id).is_none() {
+            return false;
         }
+        self.open_palette(Mode::TabMenu(id, x, y), ctx);
+        true
+    }
+
+    fn local_tab(&self, id: TabId) -> Option<&Tab> {
+        self.snap
+            .tab(id)
+            .filter(|t| Some(t.workspace) == self.workspace)
+    }
+
+    pub fn tab_popup(&self) -> Option<Mode> {
+        let mode = self.palette.as_ref()?.mode;
+        mode.tab_popup_len().map(|_| mode)
     }
 
     pub fn popup_select(&mut self, index: usize) {
         if let Some(p) = self.palette.as_mut() {
-            p.selected = index;
+            p.select(index);
         }
     }
 
@@ -627,13 +650,14 @@ impl WindowView {
         if ev.action == KeyAction::Release {
             return Some(Out::default());
         }
-        if matches!(
-            p.mode,
-            Mode::ConfirmTab(_) | Mode::TabMenu(..) | Mode::RenameTab(_)
-        ) {
+        if let Some(count) = p.mode.tab_popup_len() {
             match ev.code {
                 KeyCode::Escape => self.palette = None,
-                KeyCode::Tab | KeyCode::ArrowDown | KeyCode::ArrowUp => p.selected ^= 1,
+                KeyCode::Tab | KeyCode::ArrowDown | KeyCode::ArrowUp => {
+                    let back = ev.code == KeyCode::ArrowUp
+                        || (ev.code == KeyCode::Tab && ev.mods.has(Mods::SHIFT));
+                    p.selected = (p.selected + if back { count - 1 } else { 1 }) % count;
+                }
                 KeyCode::Enter | KeyCode::NumpadEnter if ev.action == KeyAction::Press => {
                     return Some(self.accept_palette(ctx));
                 }
@@ -672,14 +696,27 @@ impl WindowView {
             return Out::default();
         };
         if let Mode::TabMenu(id, ..) = p.mode {
-            if p.selected == 1 {
-                return Out {
+            let (Some(tab), Some(&(_, action))) = (self.local_tab(id), TAB_MENU.get(p.selected))
+            else {
+                return Out::default();
+            };
+            return match action {
+                TabMenuAction::Rename => {
+                    self.open_palette(Mode::RenameTab(id), ctx);
+                    Out::default()
+                }
+                TabMenuAction::Duplicate => {
+                    let msg =
+                        self.new_tab_msg(tab.workspace, ctx, TabSource::Duplicate(tab.focused));
+                    self.hide_settings();
+                    Out::msgs(vec![msg])
+                }
+                TabMenuAction::Split => self.split_msg(tab, None, None, ctx),
+                TabMenuAction::Close => Out {
                     ui: Some(Ui::CloseTab(id)),
                     ..Out::default()
-                };
-            }
-            self.open_palette(Mode::RenameTab(id), ctx);
-            return Out::default();
+                },
+            };
         }
         if let Mode::ConfirmTab(id) = p.mode {
             return if p.selected == 0 && self.snap.tab(id).is_some() {
@@ -729,12 +766,14 @@ impl WindowView {
     pub fn palette_layout(&self) -> Option<PaletteLayout> {
         let p = self.palette.as_ref()?;
         let (cw, row_h) = (self.geom.cell.0 as i32, self.geom.cell.1 as i32 + 6);
-        if let Some(mode) = self.tab_popup() {
+        if let Some(count) = p.mode.tab_popup_len() {
             let (width, height) = self.geom.client;
-            let menu = matches!(mode, Mode::TabMenu(..));
+            let menu = matches!(p.mode, Mode::TabMenu(..));
             let w = (cw * if menu { 20 } else { 46 }).min(width).max(0);
-            let h = ((if menu { 2 } else { 4 }) * row_h + 16).min(height).max(0);
-            let (x, y) = match mode {
+            let h = ((if menu { count as i32 } else { 4 }) * row_h + 16)
+                .min(height)
+                .max(0);
+            let (x, y) = match p.mode {
                 Mode::TabMenu(_, x, y) => (
                     x.clamp(0, (width - w).max(0)),
                     y.clamp(0, (height - h).max(0)),
@@ -742,7 +781,7 @@ impl WindowView {
                 _ => ((width - w) / 2, (height - h) / 2),
             };
             let panel = Rect { x, y, w, h };
-            let rows = (0..2)
+            let rows = (0..count as i32)
                 .map(|i| {
                     let r = if menu {
                         Rect {
@@ -1383,14 +1422,9 @@ impl WindowView {
         self.relayout()
     }
 
-    /// Smallest pane: 2x1 cells plus padding (spec §4.1), of the largest look in the active tab.
-    fn min_px(&self) -> (i32, i32) {
-        let looks = self
-            .active_tab()
-            .map(|t| t.root.leaves())
-            .unwrap_or_default()
-            .into_iter()
-            .map(|p| self.look(p));
+    /// Smallest pane: 2x1 cells plus padding (spec §4.1), of the largest look in this tab.
+    fn min_px(&self, tab: &Tab) -> (i32, i32) {
+        let looks = tab.root.leaves().into_iter().map(|p| self.look(p));
         looks.fold((0, 0), |(w, h), l| {
             (
                 w.max(2 * l.cell.0 as i32 + 2 * l.pad.0),
@@ -1470,20 +1504,22 @@ impl WindowView {
 
     /// Pixel rectangle of every pane of the active tab (only the zoomed pane when zoomed).
     pub fn visible(&self) -> Vec<(PaneId, Rect)> {
-        let Some(tab) = self.active_tab() else {
-            return Vec::new();
-        };
+        self.active_tab()
+            .map_or_else(Vec::new, |t| self.pane_rects(t))
+    }
+
+    fn pane_rects(&self, tab: &Tab) -> Vec<(PaneId, Rect)> {
         let content = self.regions().content;
         match tab.zoomed.filter(|z| tab.root.contains(*z)) {
             Some(z) => vec![(z, content)],
-            None => tab.root.layout(content, 1, self.min_px()),
+            None => tab.root.layout(content, 1, self.min_px(tab)),
         }
     }
 
     pub fn dividers(&self) -> Vec<Divider> {
         match self.active_tab() {
             Some(t) if t.zoomed.is_none() => {
-                t.root.dividers(self.regions().content, 1, self.min_px())
+                t.root.dividers(self.regions().content, 1, self.min_px(t))
             }
             _ => Vec::new(),
         }
@@ -1609,7 +1645,7 @@ impl WindowView {
         {
             if self.requested_tab_for != Some(ws.id) {
                 self.requested_tab_for = Some(ws.id);
-                msgs.push(self.new_tab_msg(ws.id, ctx, None));
+                msgs.push(self.new_tab_msg(ws.id, ctx, TabSource::Workspace));
             }
         } else {
             self.requested_tab_for = None;
@@ -1625,14 +1661,18 @@ impl WindowView {
         (Self::cells_for(self.regions().content, &l), l.cell)
     }
 
-    /// Split the focused pane toward `dir`, running `prof`, else the focused pane's profile, in its directory.
-    fn split_msg(&self, dir: Dir, prof: Option<&Profile>, ctx: &SpawnCtx) -> Out {
-        let Some(t) = self.active_tab() else {
-            return Out::default();
-        };
+    /// Split this tab's focused pane. Menus split along the longer side unless a direction is given.
+    fn split_msg(&self, t: &Tab, dir: Option<Dir>, prof: Option<&Profile>, ctx: &SpawnCtx) -> Out {
         let meta = self.snap.pane(t.focused);
         let prof = prof.unwrap_or_else(|| ctx.profile(meta.map(|m| m.profile.as_str())));
-        let cwd = meta.and_then(|m| m.cwd.clone());
+        let cwd = meta.and_then(|m| m.cwd.as_deref());
+        // Only the active tab has cached pane views.
+        let r = self
+            .pane_rects(t)
+            .into_iter()
+            .find(|(id, _)| *id == t.focused)
+            .map_or_else(|| self.regions().content, |(_, rect)| rect);
+        let dir = dir.unwrap_or(if r.w >= r.h { Dir::Right } else { Dir::Down });
         let (axis, new_first) = match dir {
             Dir::Right => (Axis::Horizontal, false),
             Dir::Left => (Axis::Horizontal, true),
@@ -1640,10 +1680,6 @@ impl WindowView {
             Dir::Up => (Axis::Vertical, true),
         };
         // Half the focused pane's pixels, in the new profile's cells (cells_for keeps at least 2x1).
-        let r = self
-            .panes
-            .get(&t.focused)
-            .map_or_else(|| self.regions().content, |p| p.rect);
         let half = if axis == Axis::Horizontal {
             Rect { w: r.w / 2, ..r }
         } else {
@@ -1656,34 +1692,41 @@ impl WindowView {
             axis,
             new_first,
             profile: prof.name.clone(),
-            spawn: ctx.spawn(prof, cwd.as_deref(), cells, look.cell),
+            spawn: ctx.spawn(prof, cwd, cells, look.cell),
         })
     }
 
     /// Split the focused pane with profile `i`, along its longer side (the menu's Alt+click).
     pub fn split_profile(&self, i: usize, ctx: &SpawnCtx) -> Out {
-        let Some(p) = ctx.profiles.get(i) else {
+        let (Some(tab), Some(p)) = (self.active_tab(), ctx.profiles.get(i)) else {
             return Out::default();
         };
-        let wide = self
-            .focused()
-            .and_then(|f| self.panes.get(&f))
-            .is_none_or(|v| v.rect.w >= v.rect.h);
-        self.split_msg(if wide { Dir::Right } else { Dir::Down }, Some(p), ctx)
+        self.split_msg(tab, None, Some(p), ctx)
     }
 
-    /// A new tab in `ws` running `prof`, else the workspace's profile.
-    fn new_tab_msg(&self, ws: WorkspaceId, ctx: &SpawnCtx, prof: Option<&Profile>) -> ClientMsg {
+    /// Duplicates prefer the source directory and never inherit an unrelated active pane's cwd.
+    fn new_tab_msg(&self, ws: WorkspaceId, ctx: &SpawnCtx, source: TabSource<'_>) -> ClientMsg {
         let w = self.snap.workspace(ws);
-        let prof = prof.unwrap_or_else(|| ctx.profile(w.map(|w| w.profile.as_str())));
-        let focused_cwd = self
-            .focused()
-            .and_then(|p| self.snap.pane(p))
-            .and_then(|p| p.cwd.clone());
-        let cwd = profile_dir(prof)
-            .or_else(|| w.and_then(|w| w.root_dir.clone()))
-            .or(focused_cwd)
-            .or_else(|| std::env::var("USERPROFILE").ok());
+        let workspace_profile = || ctx.profile(w.map(|w| w.profile.as_str()));
+        let prof = match source {
+            TabSource::Workspace => workspace_profile(),
+            TabSource::Profile(p) => p,
+            TabSource::Duplicate(id) => self
+                .snap
+                .pane(id)
+                .map_or_else(workspace_profile, |p| ctx.profile(Some(&p.profile))),
+        };
+        let defaults = || profile_dir(prof).or_else(|| w.and_then(|w| w.root_dir.clone()));
+        let cwd = match source {
+            TabSource::Duplicate(id) => self
+                .snap
+                .pane(id)
+                .and_then(|p| p.cwd.clone())
+                .filter(|dir| !dir.is_empty())
+                .or_else(defaults),
+            _ => defaults().or_else(|| self.snap.pane(self.focused()?)?.cwd.clone()),
+        }
+        .or_else(|| std::env::var("USERPROFILE").ok());
         let est = self.est_size(&prof.name);
         ClientMsg::Model(ModelCmd::NewTab {
             workspace: ws,
@@ -1740,9 +1783,9 @@ impl WindowView {
             }
         };
         match a {
-            Action::NewTab => Out::msgs(vec![self.new_tab_msg(ws, ctx, None)]),
+            Action::NewTab => Out::msgs(vec![self.new_tab_msg(ws, ctx, TabSource::Workspace)]),
             Action::NewTabProfile(n) => match ctx.profiles.get(usize::from(n).saturating_sub(1)) {
-                Some(p) => Out::msgs(vec![self.new_tab_msg(ws, ctx, Some(p))]),
+                Some(p) => Out::msgs(vec![self.new_tab_msg(ws, ctx, TabSource::Profile(p))]),
                 None => Out::default(),
             },
             Action::CloseTab => tab.map_or_else(Out::default, |target| {
@@ -1756,7 +1799,9 @@ impl WindowView {
             Action::GotoTab(n) if (1..=count).contains(&usize::from(n)) => {
                 select(usize::from(n) - 1)
             }
-            Action::NewSplit(dir) => self.split_msg(dir, None, ctx),
+            Action::NewSplit(dir) => tab
+                .as_ref()
+                .map_or_else(Out::default, |t| self.split_msg(t, Some(dir), None, ctx)),
             Action::GotoSplit(target) => {
                 let Some(t) = tab else { return Out::default() };
                 let rects = self.visible();

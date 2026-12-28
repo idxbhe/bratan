@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use bratan_client::chrome::Hit;
-use bratan_client::view::{Geometry, SpawnCtx, Ui, WindowView};
+use bratan_client::view::{Geometry, Out, SpawnCtx, Ui, WindowView};
 use bratan_config::{Action, Config, SplitTarget};
 use bratan_proto::model::*;
 use bratan_proto::pane::PaneCmd;
@@ -2559,9 +2559,194 @@ fn settings_tab_stays_open_when_another_tab_is_selected() {
     );
 }
 
+fn right_click_tab(v: &mut WindowView, id: TabId, c: &SpawnCtx) {
+    let (_, r) = v
+        .tab_layout()
+        .0
+        .into_iter()
+        .find(|(t, _)| *t == id)
+        .unwrap();
+    let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
+    let hit = v.hit(x, y);
+    assert_eq!(hit, Hit::Tab(id));
+    assert!(v.open_tab_menu(&hit, x, y, c));
+    assert_eq!(v.tab_popup(), Some(Mode::TabMenu(id, x, y)));
+}
+
+fn click_tab_menu(v: &mut WindowView, label: &str, c: &SpawnCtx) -> Out {
+    use bratan_client::palette::TAB_MENU;
+    let index = TAB_MENU
+        .iter()
+        .position(|(name, _)| *name == label)
+        .unwrap();
+    let layout = v.palette_layout().unwrap();
+    assert_eq!(layout.rows.len(), TAB_MENU.len());
+    let (i, r) = layout.rows[index];
+    let hit = v.hit(r.x + r.w / 2, r.y + r.h / 2);
+    assert_eq!(hit, Hit::PaletteRow(i));
+    v.palette_click(&hit, c).unwrap()
+}
+
+#[test]
+fn tab_menu_duplicates_the_clicked_tabs_focused_profile_and_cwd() {
+    let c = ctx_profiles();
+    for active in [10, 11] {
+        let mut v = looked_view();
+        let mut s = snap(active);
+        s.workspaces[0].root_dir = Some(r"K:\root".into());
+        v.on_snapshot(s, &c);
+        right_click_tab(&mut v, 10, &c);
+        let out = click_tab_menu(&mut v, "Duplicate Tab", &c);
+        let [
+            ClientMsg::Model(ModelCmd::NewTab {
+                workspace,
+                profile,
+                spawn,
+            }),
+        ] = out.msgs.as_slice()
+        else {
+            panic!("expected one new tab")
+        };
+        assert_eq!(
+            (*workspace, profile.as_str(), spawn.cmdline.as_str()),
+            (1, "cmd", "cmd.exe")
+        );
+        assert_eq!(spawn.cwd.as_deref(), Some(r"C:\work"));
+        assert_eq!(spawn.default_bg, (4, 5, 6));
+        assert_eq!(
+            (spawn.cols, spawn.rows),
+            (99, 28),
+            "a full tab in cmd cells"
+        );
+        assert!(v.tab_popup().is_none());
+        assert_eq!(v.active_tab().unwrap().id, active);
+    }
+}
+
+#[test]
+fn tab_menu_duplicate_without_cwd_uses_profile_then_workspace_defaults() {
+    let mut v = view();
+    let mut c = ctx();
+    let mut s = snap(10);
+    s.workspaces[0].root_dir = Some(r"K:\root".into());
+    v.on_snapshot(s, &c);
+    for dir in [Some(r"K:\profile"), None] {
+        c.profiles[0].dir = dir.map(str::to_owned);
+        right_click_tab(&mut v, 11, &c);
+        let out = click_tab_menu(&mut v, "Duplicate Tab", &c);
+        let [ClientMsg::Model(ModelCmd::NewTab { profile, spawn, .. })] = out.msgs.as_slice()
+        else {
+            panic!("expected one new tab")
+        };
+        assert_eq!(profile, "pwsh");
+        assert_eq!(spawn.cwd.as_deref(), dir.or(Some(r"K:\root")));
+    }
+}
+
+#[test]
+fn tab_menu_splits_the_clicked_pane_along_its_longer_side() {
+    let c = ctx_profiles();
+    for active in [10, 11] {
+        let mut v = view();
+        v.on_snapshot(snap(active), &c);
+        for (id, target, direction, name, cwd, size) in [
+            (10, 2, Axis::Vertical, "cmd", Some(r"C:\work"), (61, 17)),
+            (11, 3, Axis::Horizontal, "pwsh", None, (62, 35)),
+        ] {
+            right_click_tab(&mut v, id, &c);
+            let out = click_tab_menu(&mut v, "Split Tab", &c);
+            let [
+                ClientMsg::Model(ModelCmd::Split {
+                    pane,
+                    axis,
+                    new_first,
+                    profile,
+                    spawn,
+                }),
+            ] = out.msgs.as_slice()
+            else {
+                panic!("expected one split")
+            };
+            assert_eq!((*pane, *axis, *new_first), (target, direction, false));
+            assert_eq!((profile.as_str(), spawn.cwd.as_deref()), (name, cwd));
+            assert_eq!((spawn.cols, spawn.rows), size);
+            assert_eq!(v.active_tab().unwrap().id, active);
+            assert!(v.tab_popup().is_none());
+        }
+    }
+}
+
+#[test]
+fn tab_menu_excludes_settings_and_its_close_button() {
+    use bratan_client::settings::{SettingsView, Sources};
+    let mut v = view();
+    let c = ctx();
+    v.on_snapshot(snap(10), &c);
+    v.open_settings(SettingsView::new(Sources::default(), vec![]));
+    let r = v.settings_tab_rect().unwrap();
+    let close = bratan_client::chrome::close_rect(r, &v.geometry().chrome);
+    for (rect, expected) in [(r, Hit::SettingsTab), (close, Hit::SettingsTabClose)] {
+        let (x, y) = (rect.x + rect.w / 2, rect.y + rect.h / 2);
+        let hit = v.hit(x, y);
+        assert_eq!(hit, expected);
+        assert!(!v.open_tab_menu(&hit, x, y, &c));
+        assert!(v.tab_popup().is_none());
+    }
+    right_click_tab(&mut v, 11, &c);
+    assert!(v.settings().is_some());
+    click_tab_menu(&mut v, "Duplicate Tab", &c);
+    assert!(v.settings_open() && v.settings().is_none());
+}
+
+#[test]
+fn tab_menu_keyboard_wraps_and_close_keeps_confirmation_on_the_clicked_tab() {
+    let mut v = view();
+    let mut c = ctx();
+    c.config.confirm_tab_close = bratan_config::ConfirmTabClose::Always;
+    v.on_snapshot(snap(10), &c);
+    right_click_tab(&mut v, 11, &c);
+    for (code, expected) in [
+        (KeyCode::ArrowUp, 3),
+        (KeyCode::ArrowDown, 0),
+        (KeyCode::Tab, 1),
+    ] {
+        v.palette_key(&key(code), &c);
+        assert_eq!(v.palette().unwrap().selected, expected);
+    }
+    let out = click_tab_menu(&mut v, "Close Tab", &c);
+    assert_eq!(out.ui, Some(Ui::CloseTab(11)));
+    assert!(out.msgs.is_empty());
+    v.request_tab_close(11, &c);
+    assert_eq!(v.tab_popup(), Some(Mode::ConfirmTab(11)));
+    assert_eq!(v.palette_layout().unwrap().rows.len(), 2);
+    assert_eq!(v.palette().unwrap().selected, 1, "Cancel by default");
+    v.palette_key(&key(KeyCode::ArrowUp), &c);
+    let close = v.palette_key(&key(KeyCode::Enter), &c).unwrap();
+    assert_eq!(close.msgs, vec![ClientMsg::Model(ModelCmd::CloseTab(11))]);
+}
+
+#[test]
+fn tab_menu_does_not_retarget_a_disappearing_tab() {
+    let mut v = with_sidebar();
+    let c = ctx();
+    v.on_snapshot(agents_snap([None, None, None, None]), &c);
+    assert!(!v.open_tab_menu(&Hit::SidebarTab(20), 8, 8, &c));
+    assert!(v.open_tab_menu(&Hit::SidebarTab(11), 8, 8, &c));
+    v.palette_key(&key(KeyCode::ArrowDown), &c);
+    let mut s = snap(10);
+    s.tabs.pop();
+    s.workspaces[0].tabs.pop();
+    s.panes.pop();
+    v.on_snapshot(s, &c);
+    assert_eq!(
+        v.palette_key(&key(KeyCode::Enter), &c),
+        Some(Out::default())
+    );
+    assert!(v.tab_popup().is_none());
+}
+
 #[test]
 fn rename_inactive_tab_and_restore_automatic_title() {
-    use bratan_client::palette::Mode;
     let mut v = view();
     let mut snapshot = snap(10);
     snapshot
@@ -2572,7 +2757,10 @@ fn rename_inactive_tab_and_restore_automatic_title() {
         .title_override = Some("x".into());
     v.on_snapshot(snapshot, &ctx());
     for (typed, expected) in [(" api ", Some("api".to_string())), ("", None)] {
-        v.open_palette(Mode::RenameTab(11), &ctx());
+        right_click_tab(&mut v, 11, &ctx());
+        assert_eq!(click_tab_menu(&mut v, "Rename Tab", &ctx()), Out::default());
+        assert_eq!(v.tab_popup(), Some(Mode::RenameTab(11)));
+        assert_eq!(v.palette_layout().unwrap().rows.len(), 2);
         assert!(v.palette().unwrap().query.is_empty());
         type_all(&mut v, typed);
         assert_eq!(v.palette().unwrap().query, typed);
