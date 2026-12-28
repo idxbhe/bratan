@@ -1,7 +1,7 @@
 //! RenderState snapshot → `FrameDelta`. Touches only viewport rows (spec §6.3).
 use libghostty_vt::error::Result;
 use libghostty_vt::render::{CellIterator, CursorVisualStyle, Dirty, RowIterator, Snapshot};
-use libghostty_vt::screen::CellWide;
+use libghostty_vt::screen::{CellContentTag, CellWide};
 use libghostty_vt::style::{RgbColor, Underline};
 use wraith_proto::{Color, Colors, CursorShape, CursorState, FrameDelta, Row, Scrollbar, StyleFlags, StyleRun};
 
@@ -28,21 +28,54 @@ pub fn build_frame(snap: &Snapshot<'_, '_>, seq: u64, force_full: bool) -> Resul
             let mut runs: Vec<StyleRun> = Vec::with_capacity(run_capacity);
 
             let mut cells = cells_it.update(row)?;
-            while let Some(cell) = cells.next() {
-                if matches!(cell.raw_cell()?.wide()?, CellWide::SpacerTail | CellWide::SpacerHead) {
+            let selection = row.selection()?;
+            // Style ids are page-local. Reuse the previous run only within this row,
+            // and never for a cell whose background is stored in the cell itself.
+            let mut previous = None;
+            for (x, raw) in row.cells_raw()?.enumerate() {
+                if matches!(raw.wide()?, CellWide::SpacerTail | CellWide::SpacerHead) {
                     continue;
                 }
-                let fg = cell.fg_color()?.map_or(Color::Default, |c| Color::Rgb(c.r, c.g, c.b));
-                let bg = cell.bg_color()?.map_or(Color::Default, |c| Color::Rgb(c.r, c.g, c.b));
-                let mut flags = if cell.has_styling()? { flags(&cell.style()?) } else { StyleFlags(0) };
-                if cell.is_selected()? {
+                let x = x as u16;
+                let selected = selection.is_some_and(|s| s.start_x <= x && x <= s.end_x);
+                let tag = raw.content_tag()?;
+                let style = match tag {
+                    CellContentTag::Codepoint | CellContentTag::CodepointGrapheme => {
+                        Some((raw.style_id()?, selected))
+                    }
+                    _ => None,
+                };
+                // Most output is a string of single codepoints in the same style.
+                // Only visit the render iterator for a style change or a cluster.
+                if tag == CellContentTag::Codepoint
+                    && style == previous
+                    && let Some(run) = runs.last_mut()
+                {
+                    run.text.push(match raw.codepoint()? {
+                        0 => ' ',
+                        cp => char::from_u32(cp).unwrap_or(char::REPLACEMENT_CHARACTER),
+                    });
+                    continue;
+                }
+                previous = style;
+                cells.select(x)?;
+                let fg = cells
+                    .fg_color()?
+                    .map_or(Color::Default, |c| Color::Rgb(c.r, c.g, c.b));
+                let bg = cells
+                    .bg_color()?
+                    .map_or(Color::Default, |c| Color::Rgb(c.r, c.g, c.b));
+                let mut flags = if cells.has_styling()? {
+                    flags(&cells.style()?)
+                } else {
+                    StyleFlags(0)
+                };
+                if selected {
                     flags.0 |= StyleFlags::SELECTED;
                 }
-                if cell.graphemes_len()? == 0 {
-                    text.clear();
+                cells.graphemes_utf8(&mut text)?;
+                if text.is_empty() {
                     text.push(' ');
-                } else {
-                    cell.graphemes_utf8(&mut text)?;
                 }
                 match runs.last_mut() {
                     Some(r) if r.fg == fg && r.bg == bg && r.flags == flags => r.text.push_str(&text),
