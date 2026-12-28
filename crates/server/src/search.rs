@@ -13,14 +13,20 @@ const TICKS_PER_FRAME: usize = 64;
 pub struct PaneSearch {
     search: Search<'static, 'static>,
     buf: MatchBuffer,
+    last_view: Option<SearchView>,
 }
 
 impl PaneSearch {
     pub fn new(term: &mut Terminal<'static, 'static>) -> Option<PaneSearch> {
-        Some(PaneSearch { search: Search::new(term).ok()?, buf: MatchBuffer::new() })
+        Some(PaneSearch {
+            search: Search::new(term).ok()?,
+            buf: MatchBuffer::new(),
+            last_view: None,
+        })
     }
 
     pub fn set_needle(&mut self, term: &mut Terminal<'static, 'static>, needle: &str) {
+        self.last_view = None;
         // An empty needle returns the search to idle (no matches).
         if let Err(e) = self.search.set_needle(term, needle.as_bytes()) {
             tracing::warn!("search: {e}");
@@ -29,25 +35,16 @@ impl PaneSearch {
 
     /// Select the next older (`older`) or newer match, scrolling the viewport to it.
     pub fn select(&mut self, term: &mut Terminal<'static, 'static>, older: bool) {
+        self.last_view = None;
         let _ = if older { self.search.select_next(term) } else { self.search.select_prev(term) };
     }
 
     /// One frame's worth of progress. True while there is more to do (the caller sends another frame).
     pub fn step(&mut self, term: &mut Terminal<'static, 'static>) -> bool {
-        self.step_frame(term, false)
-    }
-
-    pub(crate) fn step_frame(
-        &mut self,
-        term: &mut Terminal<'static, 'static>,
-        new_output: bool,
-    ) -> bool {
+        self.last_view = None;
         for _ in 0..TICKS_PER_FRAME {
             match self.search.tick() {
                 Ok(Status::Running) => {}
-                // view() takes a snapshot, which already feeds the search. Avoid a
-                // second live rescan when output is changing under the search.
-                Ok(Status::FeedRequired) if new_output => return true,
                 Ok(Status::FeedRequired) => {
                     if self.search.feed(term).is_err() {
                         return false;
@@ -59,8 +56,37 @@ impl PaneSearch {
         true
     }
 
+    /// Reuse only a completed result for the same viewport. A snapshot feeds
+    /// the live terminal, including the first feed after a query change.
+    pub(crate) fn frame(
+        &mut self,
+        term: &mut Terminal<'static, 'static>,
+        viewport_changed: bool,
+    ) -> (SearchView, bool) {
+        if !viewport_changed
+            && let Some(view) = &self.last_view
+        {
+            return (view.clone(), false);
+        }
+        // Tick copied history first. Stop at the next feed request so the
+        // snapshot below is the only live rescan in this frame.
+        for _ in 0..TICKS_PER_FRAME {
+            if !matches!(self.search.tick(), Ok(Status::Running)) {
+                break;
+            }
+        }
+        let view = self.view(term);
+        let more = matches!(
+            self.search.status(),
+            Ok(Status::Running | Status::FeedRequired)
+        );
+        self.last_view = (!more).then(|| view.clone());
+        (view, more)
+    }
+
     /// The count and the viewport's matches, split per row (a match may wrap across rows).
     pub fn view(&mut self, term: &mut Terminal<'static, 'static>) -> SearchView {
+        self.last_view = None;
         // snapshot() feeds the live screen. Read the count and selection only
         // after that feed, so they describe the same results as the highlights.
         let hits = self.viewport_hits(term);
@@ -110,6 +136,54 @@ mod tests {
     use super::*;
 
     #[test]
+    fn idle_frames_finish_searching_copied_history() {
+        let mut term = Terminal::new(80, 4).unwrap();
+        term.set_scrollback_max_bytes(None).unwrap();
+        term.set_scrollback_max_lines(Some(5000)).unwrap();
+        term.vt_write(b"needle\r\n");
+        for _ in 0..3000 {
+            term.vt_write(b"other text\r\n");
+        }
+        let mut search = PaneSearch::new(&mut term).unwrap();
+        search.set_needle(&mut term, "needle");
+        for i in 0..128 {
+            let (view, more) = search.frame(&mut term, i == 0);
+            if !more {
+                assert_eq!(view.total, 1);
+                assert!(view.hits.is_empty());
+                assert_eq!(search.frame(&mut term, false), (view, false));
+                return;
+            }
+        }
+        panic!("search did not catch up after output stopped");
+    }
+
+    #[test]
+    fn changing_the_query_during_output_never_reuses_old_hits() {
+        let mut term = Terminal::new(40, 4).unwrap();
+        let mut search = PaneSearch::new(&mut term).unwrap();
+        term.vt_write(b"fox cat");
+        search.set_needle(&mut term, "fox");
+        let (fox, _) = search.frame(&mut term, true);
+        assert_eq!(fox.total, 1);
+        assert_eq!(fox.hits[0].x0, 0);
+        assert_eq!(search.frame(&mut term, false).0, fox);
+
+        search.set_needle(&mut term, "cat");
+        let (cat, _) = search.frame(&mut term, false);
+        assert_eq!(cat.hits[0].x0, 4);
+        search.select(&mut term, true);
+        assert!(search.frame(&mut term, false).0.hits[0].selected);
+
+        term.vt_write(b"\r\x1b[2K  dog");
+        search.set_needle(&mut term, "dog");
+        let (dog, _) = search.frame(&mut term, true);
+        assert_eq!(dog.total, 1);
+        assert_eq!(dog.hits[0].x0, 2);
+        assert_eq!(dog.selected, None);
+    }
+
+    #[test]
     fn live_match_count_and_highlights_change_together() {
         let mut term = Terminal::new(80, 24).unwrap();
         let mut search = PaneSearch::new(&mut term).unwrap();
@@ -119,8 +193,7 @@ mod tests {
 
         for (output, count) in [("fox fox", 2), ("\r\x1b[2Kfox", 1), ("\r\x1b[2K", 0)] {
             term.vt_write(output.as_bytes());
-            search.step_frame(&mut term, true);
-            let view = search.view(&mut term);
+            let (view, _) = search.frame(&mut term, true);
             assert_eq!(view.total, count);
             assert_eq!(view.hits.len(), count as usize);
         }

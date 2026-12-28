@@ -705,8 +705,10 @@ impl Pane {
         frame.images = images;
         if let Some(s) = &mut self.search {
             // More to search: keep frames coming until it has caught up.
-            self.changed |= s.step_frame(&mut self.term, self.output_since.is_some());
-            frame.search = Some(s.view(&mut self.term));
+            let changed = self.output_since.is_some() || frame.full || !frame.dirty_rows.is_empty();
+            let (view, more) = s.frame(&mut self.term, changed);
+            self.changed |= more;
+            frame.search = Some(view);
         }
         let held_us = self
             .output_since
