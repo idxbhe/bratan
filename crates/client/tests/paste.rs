@@ -1,6 +1,89 @@
 use std::time::{Duration, SystemTime};
 
-use bratan_client::paste::{dib_to_png, paths_text, save_png};
+use bratan_client::paste::{PasteButton, PasteDialog, dib_to_png, paths_text, save_png};
+use bratan_proto::pane::PaneCmd;
+use bratan_proto::wire::ClientMsg;
+use bratan_proto::{KeyCode, Mods};
+
+#[test]
+fn preview_is_bounded_but_paste_keeps_all_text_and_the_original_target() {
+    let text = format!(
+        "a\r\nb\rc\n\x1b[31m\t\u{202e}\n{}\nlast\n",
+        "界".repeat(100_000)
+    );
+    let dialog = PasteDialog::new(42, text.clone());
+    assert_eq!(dialog.lines, 6);
+    assert_eq!(dialog.preview.len(), 5);
+    assert_eq!(&dialog.preview[..4], ["a", "b", "c", "␛[31m→�"]);
+    assert_eq!(dialog.preview[4], "界".repeat(64) + "…");
+    assert_eq!(
+        dialog.respond(PasteButton::Paste),
+        Some(ClientMsg::Cmd {
+            pane: 42,
+            cmd: PaneCmd::PasteConfirmed(text)
+        })
+    );
+}
+
+#[test]
+fn cancel_is_the_default_and_dismissals_never_paste() {
+    for (key, mods) in [
+        (KeyCode::Enter, 0),
+        (KeyCode::Escape, 0),
+        (KeyCode::F4, Mods::ALT),
+    ] {
+        let mut dialog = PasteDialog::new(1, "a\n\nb".into());
+        assert_eq!(dialog.lines, 3);
+        if key != KeyCode::Enter {
+            dialog.key(KeyCode::ArrowLeft, Mods(0));
+        }
+        let button = dialog.key(key, Mods(mods)).unwrap();
+        assert_eq!(dialog.respond(button), None);
+    }
+}
+
+#[test]
+fn keyboard_can_select_and_confirm_paste() {
+    let mut dialog = PasteDialog::new(1, "single\r".into());
+    assert_eq!(dialog.lines, 1);
+    for key in [
+        KeyCode::KeyV,
+        KeyCode::ArrowLeft,
+        KeyCode::ArrowRight,
+        KeyCode::Tab,
+    ] {
+        assert_eq!(dialog.key(key, Mods(0)), None);
+    }
+    assert_eq!(dialog.key(KeyCode::Space, Mods(Mods::ALT)), None);
+    assert_eq!(dialog.key(KeyCode::Enter, Mods(Mods::CTRL)), None);
+    assert_eq!(
+        dialog.key(KeyCode::Enter, Mods(0)),
+        Some(PasteButton::Paste)
+    );
+}
+
+#[test]
+fn dialog_buttons_fit_and_hit_at_multiple_scales() {
+    let dialog = PasteDialog::new(1, "x\n".repeat(100));
+    for cw in [8, 10, 12, 16] {
+        for size in [(1000, 640), (320, 180), (200, 100)] {
+            let l = dialog.layout(size, (cw, cw * 2));
+            assert!(l.panel.x >= 0 && l.panel.y >= 0);
+            assert!(l.panel.x + l.panel.w <= size.0 && l.panel.y + l.panel.h <= size.1);
+            assert!(l.paste.x + l.paste.w <= l.cancel.x);
+            assert!(l.close.y + l.close.h <= l.preview.y);
+            assert!(l.preview.y + l.preview.h <= l.paste.y);
+            assert_eq!(l.hit(l.panel.x, l.panel.y), None);
+            for (r, button) in [
+                (l.paste, PasteButton::Paste),
+                (l.cancel, PasteButton::Cancel),
+                (l.close, PasteButton::Close),
+            ] {
+                assert_eq!(l.hit(r.x + r.w / 2, r.y + r.h / 2), Some(button));
+            }
+        }
+    }
+}
 
 /// A BITMAPINFOHEADER DIB, `w`x`h` (negative `h` = top-down), followed by `pixels`.
 fn dib(w: i32, h: i32, bpp: u16, compression: u32, pixels: &[u8]) -> Vec<u8> {

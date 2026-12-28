@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use bratan_client::chrome::Hit;
+use bratan_client::paste::PasteButton;
 use bratan_client::view::{Geometry, Out, SpawnCtx, Ui, WindowView};
 use bratan_config::{Action, Config, SplitTarget};
 use bratan_proto::model::*;
@@ -130,6 +131,52 @@ fn view() -> WindowView {
 
 fn cmd(pane: PaneId, c: PaneCmd) -> ClientMsg {
     ClientMsg::Cmd { pane, cmd: c }
+}
+
+#[test]
+fn confirm_paste_once_in_the_origin_even_after_focus_changes() {
+    let mut v = view();
+    v.on_snapshot(snap(10), &ctx());
+    assert!(v.begin_paste(1, "first\nsecond".into()));
+    assert!(!v.begin_paste(2, "other\nrequest".into()));
+    v.on_snapshot(snap(11), &ctx());
+    assert_eq!(v.focused(), Some(3));
+    assert_eq!(
+        v.finish_paste(PasteButton::Paste),
+        Some(cmd(1, PaneCmd::PasteConfirmed("first\nsecond".into())))
+    );
+    assert_eq!(v.finish_paste(PasteButton::Paste), None);
+}
+
+#[test]
+fn cancelled_or_stale_paste_requests_cannot_be_confirmed() {
+    let mut v = view();
+    v.on_snapshot(snap(10), &ctx());
+    assert!(!v.begin_paste(99, "missing".into()));
+    for button in [PasteButton::Cancel, PasteButton::Close] {
+        assert!(v.begin_paste(2, "a\nb".into()));
+        assert_eq!(v.finish_paste(button), None);
+        assert_eq!(v.finish_paste(PasteButton::Paste), None);
+    }
+    let mut exited = snap(10);
+    exited.panes[1].exit = Some(0);
+    let mut removed = snap(11);
+    removed.tabs[0].root = leaf(1);
+    removed.tabs[0].focused = 1;
+    removed.panes.remove(1);
+    for changed in [exited, removed] {
+        v.on_snapshot(snap(10), &ctx());
+        assert!(v.begin_paste(2, "a\nb".into()));
+        v.on_snapshot(changed, &ctx());
+        assert_eq!(v.finish_paste(PasteButton::Paste), None);
+    }
+    assert!(v.begin_paste(3, "a\nb".into()));
+    v.on_workspace_taken(1);
+    assert_eq!(v.finish_paste(PasteButton::Paste), None);
+    v.set_workspace(1);
+    assert!(v.begin_paste(3, "a\nb".into()));
+    v.on_reconnect();
+    assert_eq!(v.finish_paste(PasteButton::Paste), None);
 }
 
 fn resizes(msgs: &[ClientMsg]) -> Vec<(PaneId, u16, u16)> {

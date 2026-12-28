@@ -22,6 +22,7 @@ use crate::palette::{
     Choice, Mode, Palette, SHOWN, TAB_MENU, TabMenuAction, move_tab_items, palette_items,
     picker_items, profile_items,
 };
+use crate::paste::{PasteButton, PasteDialog};
 use crate::selection::Selection;
 use crate::settings::{SettingsLayout, SettingsView};
 use crate::titlebar::Caption;
@@ -307,6 +308,7 @@ pub struct WindowView {
     known_ws: HashSet<WorkspaceId>,
     configured_done: bool,
     palette: Option<Palette>,
+    pub(crate) paste_dialog: Option<PasteDialog>,
     /// The settings page, kept open as its own tab; `settings_active` says whether that tab is the one
     /// being shown (false while another tab is selected).
     settings: Option<SettingsView>,
@@ -357,6 +359,7 @@ impl WindowView {
             known_ws: HashSet::new(),
             configured_done: false,
             palette: None,
+            paste_dialog: None,
             settings: None,
             settings_active: false,
             settings_index: None,
@@ -504,6 +507,28 @@ impl WindowView {
                 self.geom.bar_h,
             )
         })
+    }
+
+    fn paste_target_live(&self, pane: PaneId) -> bool {
+        self.snap.pane(pane).is_some_and(|p| p.exit.is_none())
+            && self
+                .workspace_tabs()
+                .iter()
+                .any(|&id| self.snap.tab(id).is_some_and(|tab| tab.root.contains(pane)))
+    }
+
+    pub fn begin_paste(&mut self, pane: PaneId, text: String) -> bool {
+        // A second event already in flight must never replace the displayed request.
+        if self.paste_dialog.is_some() || !self.paste_target_live(pane) {
+            return false;
+        }
+        self.cancel_tooltip();
+        self.paste_dialog = Some(PasteDialog::new(pane, text));
+        true
+    }
+
+    pub fn finish_paste(&mut self, button: PasteButton) -> Option<ClientMsg> {
+        self.paste_dialog.take()?.respond(button)
     }
 
     pub fn palette(&self) -> Option<&Palette> {
@@ -1341,6 +1366,7 @@ impl WindowView {
             return Vec::new();
         }
         self.workspace = None;
+        self.paste_dialog = None;
         self.requested_tab_for = None;
         self.subscribed.clear();
         self.panes.clear();
@@ -1364,6 +1390,7 @@ impl WindowView {
 
     /// The server gave this window a workspace; nothing is subscribed on its side yet.
     pub fn set_workspace(&mut self, ws: WorkspaceId) {
+        self.paste_dialog = None;
         self.colored.clear();
         self.workspace = Some(ws);
         self.first_tab = 0;
@@ -1378,6 +1405,7 @@ impl WindowView {
 
     /// A new connection: the server knows nothing about this window.
     pub fn on_reconnect(&mut self) {
+        self.paste_dialog = None;
         self.workspace = None;
         self.first_tab = 0;
         self.last_tab_layout = None;
@@ -1636,6 +1664,11 @@ impl WindowView {
 
     pub fn on_snapshot(&mut self, snap: ModelSnapshot, ctx: &SpawnCtx) -> Vec<ClientMsg> {
         self.snap = snap;
+        if let Some(dialog) = &self.paste_dialog
+            && !self.paste_target_live(dialog.pane)
+        {
+            self.paste_dialog = None;
+        }
         let live: HashSet<PaneId> = self.snap.panes.iter().map(|p| p.id).collect();
         self.sent_size.retain(|p, _| live.contains(p));
         self.zooms.retain(|p, _| live.contains(p));

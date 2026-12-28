@@ -45,6 +45,7 @@ use crate::motion::{Dot, Layout, Motion, SlideSlot};
 use crate::new_tab_menu::{MenuDo, MenuHit, MenuOutcome, MenuRow, menu_action};
 use crate::paint::{Painter, text_width};
 use crate::palette::{Choice, Mode, TAB_MENU};
+use crate::paste::PasteButton;
 use crate::profile_icons::{IconQuad, ProfileIcons};
 use crate::settings::{Edit, SettingsHit, SettingsView, Sources};
 use crate::titlebar::{self, Caption, NcGeom};
@@ -459,6 +460,8 @@ pub(crate) struct App {
     next_frame: Instant,
     /// The pane a selection drag started in.
     mouse_down: Option<PaneId>,
+    /// Consume repeats and releases even after the key press dismissed the dialog.
+    paste_keys: HashSet<KeyCode>,
     wheel_acc: i32,
     tab_wheel_acc: i32,
     /// The title last given to the window.
@@ -525,7 +528,7 @@ impl App {
     }
 
     fn nc_hit_test(&self, lparam: LPARAM) -> isize {
-        if self.view.tab_popup().is_some() {
+        if self.view.paste_dialog.is_some() || self.view.tab_popup().is_some() {
             return HTCLIENT as isize;
         }
         let mut pt = POINT {
@@ -733,6 +736,22 @@ impl App {
     }
 
     fn on_key(&mut self, ev: KeyEvent) {
+        use bratan_proto::KeyAction;
+        match ev.action {
+            KeyAction::Release if self.paste_keys.remove(&ev.code) => return,
+            KeyAction::Repeat if self.paste_keys.contains(&ev.code) => return,
+            _ => {}
+        }
+        if let Some(dialog) = &mut self.view.paste_dialog {
+            if ev.action == KeyAction::Press {
+                self.paste_keys.insert(ev.code);
+                self.dirty = true;
+                if let Some(button) = dialog.key(ev.code, ev.mods) {
+                    self.finish_paste(button);
+                }
+            }
+            return;
+        }
         if matches!(self.view.tab_popup(), Some(Mode::RenameTab(_)))
             && ev.mods.has(Mods::CTRL)
             && key_char(ev.code) == Some('v')
@@ -1144,6 +1163,13 @@ impl App {
         }
     }
 
+    fn finish_paste(&mut self, button: PasteButton) {
+        if let Some(msg) = self.view.finish_paste(button) {
+            self.link.send(msg);
+        }
+        self.request_redraw();
+    }
+
     /// What a paste into `pane` sends: the clipboard's text, else copied files' paths, else a copied
     /// image saved as a PNG and its path, when an agent runs in the pane (other programs can't use it).
     fn paste_text(&mut self, pane: PaneId) -> Option<String> {
@@ -1285,6 +1311,42 @@ impl App {
     fn mouse(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) {
         let mut x = i32::from((lparam.0 & 0xffff) as i16);
         let mut y = i32::from(((lparam.0 >> 16) & 0xffff) as i16);
+        if msg == WM_MOUSEMOVE {
+            // Clear hover on exit even when a modal dialog owns the pointer.
+            let mut track = TRACKMOUSEEVENT {
+                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: self.win.hwnd(),
+                dwHoverTime: 0,
+            };
+            unsafe {
+                let _ = TrackMouseEvent(&mut track);
+            }
+        }
+        let geom = self.view.geometry();
+        if let Some(dialog) = &mut self.view.paste_dialog {
+            let hit = dialog.layout(geom.client, geom.cell).hit(x, y);
+            match msg {
+                WM_MOUSEMOVE if dialog.hovered != hit => {
+                    dialog.hovered = hit;
+                    self.dirty = true;
+                }
+                WM_LBUTTONDOWN => {
+                    dialog.pressed = hit;
+                    self.dirty = true;
+                }
+                WM_LBUTTONUP => {
+                    if let Some(button) = dialog.pressed.take()
+                        && hit == Some(button)
+                    {
+                        self.finish_paste(button);
+                    }
+                    self.dirty = true;
+                }
+                _ => {}
+            }
+            return;
+        }
         if let Some(mode) = self.view.tab_popup() {
             let layout = self.view.palette_layout().unwrap();
             let y = y - self.popup_offset_y;
@@ -1424,16 +1486,6 @@ impl App {
             return;
         }
         if msg == WM_MOUSEMOVE {
-            // Ask for WM_MOUSELEAVE so the hover-revealed sidebar can start its grace when the pointer leaves.
-            let mut track = TRACKMOUSEEVENT {
-                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-                dwFlags: TME_LEAVE,
-                hwndTrack: self.win.hwnd(),
-                dwHoverTime: 0,
-            };
-            unsafe {
-                let _ = TrackMouseEvent(&mut track);
-            }
             let before = self.view.floating_sidebar();
             self.view.pointer_moved(x, y, Instant::now());
             self.dirty |= before != self.view.floating_sidebar();
@@ -1764,6 +1816,10 @@ impl App {
                 self.rebuild_fonts();
             }
             WinMsg::Close => {
+                if self.view.paste_dialog.is_some() {
+                    self.finish_paste(PasteButton::Close);
+                    return Some(LRESULT(0));
+                }
                 // The quick terminal hides; its process and workspace stay (spec §3.3).
                 if self.quick.is_some() {
                     crate::quick::hide(self);
@@ -1787,10 +1843,15 @@ impl App {
                         self.cancel_tab_drag();
                         return Some(LRESULT(0));
                     }
-                    if msg == WM_SYSKEYDOWN && vk == VK_F4.0 {
+                    if msg == WM_SYSKEYDOWN
+                        && vk == VK_F4.0
+                        && self.view.paste_dialog.is_none()
+                        && !self.paste_keys.contains(&KeyCode::F4)
+                    {
                         return None; // Alt+F4 closes the window as usual.
                     }
-                    if msg == WM_SYSKEYDOWN && vk == VK_SPACE.0 {
+                    if self.view.paste_dialog.is_none() && msg == WM_SYSKEYDOWN && vk == VK_SPACE.0
+                    {
                         // Alt+Space: the window menu. Keys skip TranslateMessage, so no WM_SYSCHAR would open it.
                         unsafe {
                             DefWindowProcW(
@@ -1835,6 +1896,11 @@ impl App {
                         }
                     }
                     self.on_key(ev);
+                    return Some(LRESULT(0));
+                }
+                WM_IME_STARTCOMPOSITION | WM_IME_COMPOSITION
+                    if self.view.paste_dialog.is_some() =>
+                {
                     return Some(LRESULT(0));
                 }
                 WM_IME_STARTCOMPOSITION => {
@@ -1890,6 +1956,10 @@ impl App {
                     }
                 }
                 WM_MOUSELEAVE => {
+                    if let Some(dialog) = &mut self.view.paste_dialog {
+                        dialog.hovered = None;
+                        dialog.pressed = None;
+                    }
                     self.view.pointer_left(Instant::now());
                     self.dirty = true;
                 }
@@ -1952,6 +2022,7 @@ impl App {
                     let hit = self.view.hit(pt.x, pt.y);
                     let tracking = matches!(hit, Hit::Pane(p) if self.view.panes.get(&p).is_some_and(|v| v.mouse_tracking));
                     let id = match chrome::cursor_for(&hit, &self.view.dividers(), tracking) {
+                        _ if self.view.paste_dialog.is_some() => IDC_ARROW,
                         _ if matches!(self.view.tab_drop(), Some((_, false))) => IDC_NO,
                         Cursor::Arrow => IDC_ARROW,
                         Cursor::IBeam => IDC_IBEAM,
@@ -1979,6 +2050,10 @@ impl App {
                 }
                 WM_SETFOCUS | WM_KILLFOCUS => {
                     if msg == WM_KILLFOCUS {
+                        self.paste_keys.clear();
+                        if let Some(dialog) = &mut self.view.paste_dialog {
+                            dialog.pressed = None;
+                        }
                         self.dismiss_settings_list();
                         self.view.release();
                         self.ime.end();
@@ -2147,24 +2222,27 @@ impl App {
             | PaneEvent::ScrollbackSaved => {}
             PaneEvent::Clipboard(t) | PaneEvent::Copied(t) => set_clipboard(self.win.hwnd(), &t),
             PaneEvent::PasteNeedsConfirm(t) => {
-                let lines = t.lines().count().max(1);
-                let q = wide(&format!(
-                    "Paste {lines} line(s) into the terminal?\n\n{}",
-                    t.chars().take(400).collect::<String>()
-                ));
-                let r = unsafe {
-                    MessageBoxW(
-                        Some(self.win.hwnd()),
-                        PCWSTR(q.as_ptr()),
-                        windows::core::w!("Bratan: paste"),
-                        MB_YESNO | MB_ICONQUESTION,
-                    )
-                };
-                if r == IDYES {
-                    self.send_pane(pane, PaneCmd::PasteConfirmed(t));
+                if !self.closing.contains(&pane) && self.view.begin_paste(pane, t) {
+                    self.matcher.reset();
+                    self.ime.end();
+                    self.mouse_down = None;
+                    self.caption_down = None;
+                    if self.view.dragging() || self.view.dragging_tab() {
+                        self.cancel_tab_drag();
+                    }
+                    self.view.release();
+                    self.request_redraw();
                 }
             }
             PaneEvent::Exited(code) => {
+                if self
+                    .view
+                    .paste_dialog
+                    .as_ref()
+                    .is_some_and(|d| d.pane == pane)
+                {
+                    self.finish_paste(PasteButton::Cancel);
+                }
                 // A pane this window asked to close: its exit is ours to ignore, never a reason to
                 // close the window while other panes are open.
                 if self.closing.remove(&pane) {
@@ -4248,7 +4326,14 @@ impl App {
             }
         }
         batches.flush(&mut q);
-        // Draw tab popups last, above the textured chrome buttons.
+        // Draw popups above the textured chrome buttons.
+        let popup_button = |p: &mut Painter<'_>, r: Rect, radius: f32, selected: bool| {
+            let fill = chrome::mix(col.bar_bg, col.bar_fg, if selected { 0.20 } else { 0.07 });
+            p.rounded_box(r, fill, radius, 0.0);
+            if selected {
+                p.rounded_box(r, chrome::mix(accent, col.bar_fg, 0.45), radius, 1.0);
+            }
+        };
         if let Some(mode) = popup_mode
             && let (Some(pal), Some(layout)) = (self.view.palette(), self.view.palette_layout())
         {
@@ -4348,12 +4433,7 @@ impl App {
             for (i, r) in layout.rows {
                 let selected = pal.selected == i;
                 if selected || !menu {
-                    let fill =
-                        chrome::mix(col.bar_bg, col.bar_fg, if selected { 0.20 } else { 0.07 });
-                    p.rounded_box(r, fill, radius * 0.7, 0.0);
-                    if selected {
-                        p.rounded_box(r, chrome::mix(accent, col.bar_fg, 0.45), radius * 0.7, 1.0);
-                    }
+                    popup_button(&mut p, r, radius * 0.7, selected);
                 }
                 let label = if menu {
                     TAB_MENU[i].0
@@ -4385,6 +4465,81 @@ impl App {
                 self.popup_offset_y as f32,
                 popup_a,
             );
+            batches.flush(&mut q);
+        }
+        if let Some(dialog) = &self.view.paste_dialog {
+            let mut p = Painter { q: &mut q };
+            let layout = dialog.layout(g.client, g.cell);
+            let fonts = self.fonts.get(0);
+            let (cw, ch) = (m.w.max(1) as i32, m.h.max(1) as i32);
+            let radius = sc.tab_radius as f32 * 0.5;
+            let (w, h) = g.client;
+            p.rect(Rect { x: 0, y: 0, w, h }, (0, 0, 0), 0.42);
+            p.rounded_box(layout.panel, col.bar_bg, radius, 0.0);
+            p.rounded_box(layout.panel, col.divider, radius, 1.0);
+            let field = layout.preview;
+            let unit = if dialog.lines == 1 { "line" } else { "lines" };
+            let title = format!("Paste {} {unit}?", dialog.lines);
+            let cells = ((layout.close.x - field.x) / cw).max(0) as usize;
+            p.text(
+                &self.gpu,
+                &mut self.atlas,
+                fonts,
+                field.x,
+                layout.close.y + 3,
+                &truncate_cells(&title, cells),
+                col.bar_fg,
+                1.0,
+            );
+            p.rounded_box(field, col.tab_active_bg, radius * 0.7, 0.0);
+            let rows = (field.h / ch) as usize;
+            let cells = (field.w / cw - 2).max(0) as usize;
+            for (i, line) in dialog.preview.iter().take(rows).enumerate() {
+                let mut label = truncate_cells(line, cells);
+                if i + 1 == rows && rows < dialog.lines && !label.ends_with('…') {
+                    label.push('…');
+                    label = truncate_cells(&label, cells);
+                }
+                p.text(
+                    &self.gpu,
+                    &mut self.atlas,
+                    fonts,
+                    field.x + cw,
+                    field.y + i as i32 * ch,
+                    &label,
+                    col.bar_fg,
+                    1.0,
+                );
+            }
+            for (button, r, label) in [
+                (PasteButton::Close, layout.close, "×"),
+                (PasteButton::Paste, layout.paste, "Paste"),
+                (PasteButton::Cancel, layout.cancel, "Cancel"),
+            ] {
+                let hover = dialog.hovered == Some(button);
+                if button != PasteButton::Close {
+                    popup_button(&mut p, r, radius * 0.7, dialog.selected == button);
+                }
+                if hover {
+                    let stroke = if dialog.pressed == Some(button) {
+                        2.0
+                    } else {
+                        1.0
+                    };
+                    p.rounded_box(r, col.bar_fg, radius * 0.7, stroke);
+                }
+                let label = truncate_cells(label, (r.w / cw).max(0) as usize);
+                p.text(
+                    &self.gpu,
+                    &mut self.atlas,
+                    fonts,
+                    r.x + (r.w - text_width(fonts, &label)) / 2,
+                    r.y + (r.h - ch) / 2,
+                    &label,
+                    col.bar_fg,
+                    1.0,
+                );
+            }
             batches.flush(&mut q);
         }
         let attempt = if self.atlas.generation != atlas_generation {
@@ -4971,6 +5126,7 @@ pub(crate) fn run_with_handoff(quick: bool, handoff: Option<crate::handoff::Sess
         next_spin: Instant::now(),
         next_frame: Instant::now(),
         mouse_down: None,
+        paste_keys: HashSet::new(),
         wheel_acc: 0,
         tab_wheel_acc: 0,
         title: String::new(),

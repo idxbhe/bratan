@@ -1,8 +1,168 @@
-//! What a paste sends when the clipboard holds files or an image instead of text: their paths.
+//! Clipboard conversions and the pending terminal paste confirmation.
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use bratan_proto::model::Rect;
+use bratan_proto::pane::PaneCmd;
+use bratan_proto::wire::{ClientMsg, PaneId};
+use bratan_proto::{KeyCode, Mods};
 use bratan_server::profile::to_wsl_path;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PasteButton {
+    Paste,
+    Cancel,
+    Close,
+}
+
+/// Keep the server's original request intact even if focus or the clipboard changes.
+pub struct PasteDialog {
+    pub(crate) pane: PaneId,
+    text: String,
+    pub lines: usize,
+    pub preview: Vec<String>,
+    pub(crate) selected: PasteButton,
+    pub(crate) hovered: Option<PasteButton>,
+    pub(crate) pressed: Option<PasteButton>,
+}
+
+impl PasteDialog {
+    pub fn new(pane: PaneId, text: String) -> Self {
+        // Count CR, LF and CRLF as line endings. Bound even a single very long line
+        // before converting control characters for display.
+        let mut lines = text.split_inclusive('\n').flat_map(|s| {
+            let s = s.strip_suffix('\n').unwrap_or(s);
+            s.strip_suffix('\r').unwrap_or(s).split('\r')
+        });
+        let preview: Vec<String> = lines
+            .by_ref()
+            .take(5)
+            .map(|line| {
+                let mut chars = line.chars();
+                let mut label: String = chars
+                    .by_ref()
+                    .take(64)
+                    .map(|c| match c {
+                        '\t' => '→',
+                        '\x1b' => '␛',
+                        '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => '�',
+                        c if c.is_control() => '�',
+                        c => c,
+                    })
+                    .collect();
+                if chars.next().is_some() {
+                    label.push('…');
+                }
+                label
+            })
+            .collect();
+        let lines = (preview.len() + lines.count()).max(1);
+        Self {
+            pane,
+            text,
+            lines,
+            preview,
+            selected: PasteButton::Cancel,
+            hovered: None,
+            pressed: None,
+        }
+    }
+
+    pub fn key(&mut self, code: KeyCode, mods: Mods) -> Option<PasteButton> {
+        use PasteButton::*;
+        match code {
+            KeyCode::Escape => return Some(Cancel),
+            KeyCode::F4 if mods.has(Mods::ALT) => return Some(Close),
+            // A window shortcut such as Alt+Space must not activate Paste.
+            _ if mods.has(Mods::CTRL | Mods::ALT | Mods::SUPER) => return None,
+            KeyCode::Tab => {
+                self.selected = if self.selected == Paste {
+                    Cancel
+                } else {
+                    Paste
+                }
+            }
+            KeyCode::ArrowLeft => self.selected = Paste,
+            KeyCode::ArrowRight => self.selected = Cancel,
+            KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => return Some(self.selected),
+            _ => {}
+        }
+        None
+    }
+
+    pub fn respond(self, button: PasteButton) -> Option<ClientMsg> {
+        (button == PasteButton::Paste).then_some(ClientMsg::Cmd {
+            pane: self.pane,
+            cmd: PaneCmd::PasteConfirmed(self.text),
+        })
+    }
+
+    /// Shared by the painter and mouse hit testing, in UI font cells.
+    pub fn layout(&self, client: (i32, i32), cell: (u32, u32)) -> PasteLayout {
+        let (cw, ch) = (cell.0.max(1) as i32, cell.1.max(1) as i32);
+        let (width, height) = client;
+        let row = ch + 6;
+        let pad = cw.min(width / 12).min(height / 12).max(0);
+        let rows = ((height - 6 * pad - 2 * row) / ch).clamp(0, self.preview.len() as i32);
+        let w = (60 * cw).min(width - 2 * pad).max(0);
+        let h = (4 * pad + 2 * row + rows * ch).min(height).max(0);
+        let x = (width - w) / 2;
+        let y = (height - h) / 2;
+        let panel = Rect { x, y, w, h };
+        let button_w = (11 * cw).min((w - 3 * pad) / 2).max(0);
+        let button_h = row.min((h - 4 * pad) / 2).max(0);
+        let cancel = Rect {
+            x: x + w - pad - button_w,
+            y: y + h - pad - button_h,
+            w: button_w,
+            h: button_h,
+        };
+        let paste = Rect {
+            x: cancel.x - pad - button_w,
+            ..cancel
+        };
+        let close_w = button_h.min(button_w);
+        let close = Rect {
+            x: x + w - pad - close_w,
+            y: y + pad,
+            w: close_w,
+            h: button_h,
+        };
+        let preview = Rect {
+            x: x + pad,
+            y: close.y + button_h + pad,
+            w: w - 2 * pad,
+            h: rows * ch,
+        };
+        PasteLayout {
+            panel,
+            close,
+            preview,
+            paste,
+            cancel,
+        }
+    }
+}
+
+pub struct PasteLayout {
+    pub panel: Rect,
+    pub close: Rect,
+    pub preview: Rect,
+    pub paste: Rect,
+    pub cancel: Rect,
+}
+
+impl PasteLayout {
+    pub fn hit(&self, x: i32, y: i32) -> Option<PasteButton> {
+        [
+            (self.paste, PasteButton::Paste),
+            (self.cancel, PasteButton::Cancel),
+            (self.close, PasteButton::Close),
+        ]
+        .into_iter()
+        .find_map(|(r, b)| r.contains(x, y).then_some(b))
+    }
+}
 
 /// Saved images older than this are deleted when the next one is saved; the agent reads the file
 /// some time after the paste, so it can't be deleted at once.

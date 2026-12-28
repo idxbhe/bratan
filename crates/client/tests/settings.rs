@@ -692,6 +692,40 @@ fn arrow_buttons_share_keyboard_steps_and_leave_read_only_rows_alone() {
 }
 
 #[test]
+fn paste_warning_mouse_and_keyboard_edits_survive_reopening_the_config() {
+    use bratan_config::edit;
+
+    let dir = std::env::temp_dir().join(format!("bratan-warning-{}", std::process::id()));
+    let path = dir.join("config");
+    let mut cfg = Config::default();
+    assert!(cfg.paste_warning);
+    for expected in [false, true] {
+        let mut v = view();
+        focus(&mut v, "paste-warning");
+        let change = if expected {
+            v.key(&key(KeyCode::ArrowRight), &cfg)
+        } else {
+            let layout = v.layout(content(800, 600), (8, 16));
+            let (_, r) = layout.rows.iter().find(|(i, _)| *i == v.focus).unwrap();
+            let value = v.row_parts(v.focus, *r, 8).value;
+            let hit = SettingsView::hit(&layout, value.x + value.w / 2, value.y + value.h / 2);
+            v.click(&hit.unwrap(), &cfg)
+        };
+        let Some(Edit::Set { key, value, which }) = change else {
+            panic!("expected a config edit");
+        };
+        assert_eq!(key, "paste-warning");
+        edit::write(&path, |src| edit::set(src, key, &value, which)).unwrap();
+        let (loaded, diagnostics) = bratan_config::load(&path, &dir);
+        assert!(diagnostics.is_empty());
+        assert_eq!(loaded.paste_warning, expected);
+        cfg = loaded;
+    }
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
 fn both_toggle_arrows_flip_either_value_and_the_center_still_toggles() {
     let mut v = view();
     focus(&mut v, "copy-on-select");
