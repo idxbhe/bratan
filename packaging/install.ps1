@@ -49,7 +49,7 @@ if ($owner -and $owner -ne $Prefix -and !$DryRun) {
 }
 if ($TerminalPackage) {
     # Reject a downgrade or conflicting registration before replacing any files.
-    $null = Test-BratanTerminalUpdate $TerminalPackage $Prefix $key
+    $null = Test-BratanTerminalUpdate $TerminalPackage $Prefix $owner
 }
 
 # Replacing files under a running Bratan would fail half-way; refuse instead.

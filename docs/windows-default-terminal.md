@@ -47,13 +47,19 @@ pengaturan penutupan pane tetap berlaku.
    berikan paket versi baru dengan parameter yang sama. Sebelum menyalin
    berkas, installer memeriksa kelas OpenConsole pada Windows Terminal x64,
    pasangan ekstensi Bratan, perintah aktivasi COM, lokasi pemilik, dan
-   versi paket. Windows memeriksa kepercayaan tanda tangan saat memasang
-   paket. Instalasi biasa tanpa parameter itu tidak mengubah registrasi.
+   versi paket. Installer mencatat lokasi pemilik sebelum mendaftarkan
+   paket pertama kali. Jika pendaftaran gagal, installer menghapus catatan
+   baru tersebut. Jika upgrade gagal, catatan pemilik lama tetap ada.
+   Windows memeriksa kepercayaan tanda tangan saat memasang paket.
+   Instalasi biasa tanpa parameter itu tidak mengubah registrasi.
    `bratan.exe --register` hanya membuat shortcut notifikasi seperti sebelumnya.
 4. Sebelum menghapus aplikasi pilih terminal lain jika Bratan masih aktif.
    `uninstall.ps1` menolak menghapus terminal yang masih dipilih. Penghapusan
-   hanya melepas paket milik lokasi instalasi tersebut. Jika data pemilik
-   gagal dibaca, installer dan uninstaller berhenti sebelum mengubah berkas.
+   hanya melepas paket milik lokasi instalasi tersebut. Jalankan
+   `uninstall.ps1 -DryRun` untuk memeriksa pilihan dan melihat paket yang
+   akan dilepas. Jika lokasi pemilik paket dan lokasi instalasi berbeda,
+   penghapusan berhenti. Jika data pemilik gagal dibaca, installer dan
+   uninstaller berhenti sebelum mengubah berkas.
    Penghapusan paket juga berhenti jika pilihan pengguna gagal dibaca.
    Jika kunci pilihan belum ada, Windows menentukan terminal secara otomatis.
 
@@ -76,9 +82,10 @@ pengaturan penutupan pane tetap berlaku.
   memiliki satu workspace dengan satu tab, mengirim peristiwa keluar tepat
   sekali dan membiarkan pane server utama tetap berjalan.
 - `powershell.exe -NoProfile -File scripts/test-terminal-registration.ps1`
-  memeriksa manifes dan menyimulasikan kegagalan pemasangan, pemasangan
-  ulang, upgrade saat Bratan dipilih dan setelah beralih, penolakan downgrade,
-  serta penghapusan tanpa menulis registri. Tambahkan
+  memeriksa manifes dan menyimulasikan kegagalan pencatatan pemilik,
+  pemasangan ulang, upgrade yang gagal maupun berhasil saat Bratan dipilih,
+  upgrade setelah beralih, penolakan downgrade, pratinjau dan penghapusan
+  tanpa menulis registri. Tambahkan
   `-UnsignedPackage .\dist\Bratan.Terminal-<versi>-x64.unsigned.msix`
   untuk memeriksa kelas OpenConsole yang terpasang, membaca manifes hasil
   build, dan memastikan installer menolak paket tanpa tanda tangan.
@@ -148,9 +155,23 @@ jika fitur sistem atau registrasi paket belum tersedia.
 
 ## Uji kelulusan berikutnya
 
-Uji instalasi baru, upgrade, batal pilih, ganti terminal dan uninstall.
-Luncurkan `cmd.exe` melalui Win+R saat Bratan tertutup dan saat sudah berjalan.
-Pastikan ada tepat satu pane untuk klien tersebut, lalu uji perubahan ukuran,
-Ctrl+C, direktori kerja, dan keluarnya klien. Ulangi dengan hak administrator
-dan periksa pemisahan server. Uji juga Windows tanpa fitur ini dan instalasi ZIP
-tanpa paket. Pengujian delegasi ini menjadi pekerjaan Fase 6–7.
+Gunakan lingkungan uji yang mengizinkan pemasangan dan dua versi paket
+bertanda tangan yang sudah dipercaya. Catat pilihan terminal awal.
+
+1. Pasang versi pertama. Pastikan Bratan muncul di pemilih Windows. Batalkan
+   pilihan dan periksa bahwa terminal awal tetap aktif. Pilih Bratan, simpan,
+   lalu kembali ke **Settings → Behaviour** dan periksa statusnya.
+2. Luncurkan `cmd.exe` melalui Win+R saat Bratan tertutup dan saat sudah
+   berjalan. Pastikan ada tepat satu pane baru untuk setiap klien. Uji input,
+   perubahan ukuran, Ctrl+C, direktori kerja, dan keluarnya klien. Ulangi
+   dengan hak administrator dan periksa pemisahan server.
+3. Tutup Bratan, pasang versi kedua di lokasi yang sama, lalu periksa bahwa
+   Bratan tetap dipilih dan ulangi uji Win+R. Pastikan `uninstall.ps1 -DryRun`
+   dan `uninstall.ps1` menolak penghapusan selama Bratan masih dipilih.
+4. Pilih terminal lain, periksa perubahan status, lalu hapus Bratan. Pastikan
+   paket hilang dan Win+R membuka terminal pilihan pengguna.
+5. Pasang kembali versi pertama. Pilih Bratan lalu beralih ke terminal lain
+   **sebelum** upgrade. Pasang versi kedua dan hapus Bratan. Pastikan pilihan
+   tetap sama setelah setiap langkah. Pulihkan dan verifikasi pilihan awal.
+
+Uji juga Windows tanpa fitur ini dan instalasi ZIP tanpa paket.

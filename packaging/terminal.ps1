@@ -67,26 +67,38 @@ function Test-BratanTerminalPackage([string]$Package) {
     } finally { $zip.Dispose() }
 }
 
-function Test-BratanTerminalUpdate([string]$Package, [string]$Location, [string]$Key) {
+function Test-BratanTerminalUpdate([string]$Package, [string]$Location, [string]$Owner) {
     $version = Test-BratanTerminalPackage $Package
     $existing = Get-BratanTerminalPackage
-    $owner = (Get-BratanRegistrationValues $Key).TerminalLocation
-    if ($existing -and $owner -ne $Location) { throw 'A different install owns the Bratan identity package.' }
+    if (($existing -or $Owner) -and $Owner -ne $Location) { throw 'A different install owns the Bratan identity package.' }
     if ($existing -and [version]$existing.Version -gt $version) { throw 'Cannot downgrade the Bratan identity package.' }
     return !$existing -or [version]$existing.Version -lt $version
 }
 
 function Register-BratanTerminal([string]$Package, [string]$Location, [string]$Key) {
-    if (Test-BratanTerminalUpdate $Package $Location $Key) {
+    $owner = (Get-BratanRegistrationValues $Key).TerminalLocation
+    if (!(Test-BratanTerminalUpdate $Package $Location $owner)) { return }
+    # Never leave a deployed package pointing to files the uninstaller
+    # considers unregistered. An upgrade already has an owner to preserve.
+    if (!$owner) {
+        New-ItemProperty -LiteralPath $Key -Name TerminalLocation -Value $Location -PropertyType String -ErrorAction Stop | Out-Null
+    }
+    try {
         # Windows Deployment checks the signature and trust chain. Keep the
         # family and COM class stable during upgrades, including when selected.
         Add-AppxPackage -Path $Package -ExternalLocation $Location -ErrorAction Stop
+    } catch {
+        if (!$owner) { Remove-ItemProperty -LiteralPath $Key -Name TerminalLocation -ErrorAction Stop }
+        throw
     }
-    New-ItemProperty -LiteralPath $Key -Name TerminalLocation -Value $Location -PropertyType String -Force | Out-Null
 }
 
-function Unregister-BratanTerminal([string]$Location, [string]$Key) {
-    $owner = (Get-BratanRegistrationValues $Key).TerminalLocation
+function Unregister-BratanTerminal([string]$Location, $Registration, [switch]$DryRun) {
+    $owner = $Registration.TerminalLocation
+    if ($owner -and $owner -ne $Registration.InstallLocation -and
+        ($owner -eq $Location -or $Registration.InstallLocation -eq $Location)) {
+        throw 'Bratan installation and terminal registration locations disagree. Repair the installation before uninstalling.'
+    }
     if (!$owner -or $owner -ne $Location) { return }
     $package = Get-BratanTerminalPackage
     if (!$package) { return }
@@ -94,6 +106,10 @@ function Unregister-BratanTerminal([string]$Location, [string]$Key) {
     if ($choice.DelegationConsole -eq "{$script:BratanConsoleClass}" -and
         $choice.DelegationTerminal -eq "{$script:BratanTerminalClass}") {
         throw 'Bratan is still the default terminal. Choose a different terminal in Windows Terminal > Settings > Startup, then retry uninstall.'
+    }
+    if ($DryRun) {
+        "dry run: would unregister $($package.PackageFullName)"
+        return
     }
     Remove-AppxPackage -Package $package.PackageFullName -ErrorAction Stop
 }
