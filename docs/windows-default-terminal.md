@@ -52,7 +52,10 @@ pengaturan penutupan pane tetap berlaku.
    `bratan.exe --register` hanya membuat shortcut notifikasi seperti sebelumnya.
 4. Sebelum menghapus aplikasi pilih terminal lain jika Bratan masih aktif.
    `uninstall.ps1` menolak menghapus terminal yang masih dipilih. Penghapusan
-   hanya melepas paket milik lokasi instalasi tersebut.
+   hanya melepas paket milik lokasi instalasi tersebut. Jika data pemilik
+   gagal dibaca, installer dan uninstaller berhenti sebelum mengubah berkas.
+   Penghapusan paket juga berhenti jika pilihan pengguna gagal dibaca.
+   Jika kunci pilihan belum ada, Windows menentukan terminal secara otomatis.
 
 ## Verifikasi
 

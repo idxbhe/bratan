@@ -42,12 +42,12 @@ $Prefix = [IO.Path]::GetFullPath($Prefix)
 if ($Prefix -eq [IO.Path]::GetPathRoot($Prefix)) { throw 'Choose an installation directory below the drive root.' }
 $Prefix = $Prefix.TrimEnd('\')
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Bratan'
-$owner = (Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue).TerminalLocation
+. (Join-Path $src 'terminal.ps1')
+$owner = (Get-BratanRegistrationValues $key).TerminalLocation
 if ($owner -and $owner -ne $Prefix -and !$DryRun) {
     throw 'Uninstall the registered Bratan installation before changing its location.'
 }
 if ($TerminalPackage) {
-    . (Join-Path $src 'terminal.ps1')
     # Reject a downgrade or conflicting registration before replacing any files.
     $null = Test-BratanTerminalUpdate $TerminalPackage $Prefix $key
 }

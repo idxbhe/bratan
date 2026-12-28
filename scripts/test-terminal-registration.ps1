@@ -44,11 +44,21 @@ $script:choice = @{
 }
 $script:version = [version]'1.2.3.0'
 $script:failDeployment = $false
+$script:unreadable = $null
 $here = $PSScriptRoot
 function Test-BratanTerminalPackage { $script:version }
 function Get-BratanTerminalPackage { $script:package }
-function Get-ItemProperty($LiteralPath) {
-    if ($LiteralPath -eq 'HKCU:\Console\%%Startup') { return $script:choice.Clone() }
+function Get-ItemProperty {
+    [CmdletBinding()]
+    param([string]$LiteralPath)
+    if ($LiteralPath -eq $script:unreadable) {
+        Write-Error 'Cannot read terminal registration'
+        return
+    }
+    if ($LiteralPath -eq 'HKCU:\Console\%%Startup') {
+        if (!$script:choice) { throw [System.Management.Automation.ItemNotFoundException]::new() }
+        return $script:choice.Clone()
+    }
     if ($LiteralPath -ne 'mock') { throw "Unexpected key $LiteralPath" }
     @{TerminalLocation=$script:owner}
 }
@@ -81,6 +91,14 @@ $script:version = [version]'1.3.0.0'
 $script:choice.DelegationTerminal = '{C57C5853-136D-4968-94A8-5A402F38D150}'
 Register-BratanTerminal 'signed.msix' $here mock
 Assert-Rejected { Unregister-BratanTerminal $here mock } 'Bratan is still the default*'
+foreach ($script:unreadable in 'mock', 'HKCU:\Console\%%Startup') {
+    if ($script:unreadable -eq 'mock') {
+        Assert-Rejected { Test-BratanTerminalUpdate 'signed.msix' $here mock } 'Cannot read terminal registration'
+    }
+    Assert-Rejected { Unregister-BratanTerminal $here mock } 'Cannot read terminal registration'
+    if (!$script:package) { throw 'Removed the package without confirming the owner and selection' }
+}
+$script:unreadable = $null
 $script:choice.DelegationTerminal = '{E12CFF52-A866-4C77-9A90-F570A7AA2C6B}'
 $script:version = [version]'1.4.0.0'
 Register-BratanTerminal 'signed.msix' $here mock
@@ -89,4 +107,8 @@ if (!$script:package) { throw 'Another install removed the package' }
 Unregister-BratanTerminal $here mock
 Unregister-BratanTerminal $here mock
 if (($script:actions -join ',') -ne 'add,add,add,remove') { throw 'Lifecycle mismatch' }
-'Manifest, failed deployment, install, reinstall, upgrade, downgrade, ownership, selection and uninstall passed.'
+$script:choice = $null
+Register-BratanTerminal 'signed.msix' $here mock
+Unregister-BratanTerminal $here mock
+if ($script:package) { throw 'Missing selection key blocked uninstall' }
+'Manifest, failed deployment, install, reinstall, upgrade, downgrade, ownership, selection, read failures and uninstall passed.'

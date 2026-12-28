@@ -7,6 +7,13 @@ function Get-BratanTerminalPackage {
     Get-AppxPackage -Name Bratan.Terminal | Where-Object { $_.Publisher -eq 'CN=Bratan' }
 }
 
+function Get-BratanRegistrationValues([string]$Key) {
+    # A missing key is normal on first install or when Windows decides.
+    # Other read failures must stop us before replacing or removing files.
+    try { Get-ItemProperty -LiteralPath $Key -ErrorAction Stop }
+    catch [System.Management.Automation.ItemNotFoundException] { return $null }
+}
+
 function Test-BratanTerminalManifest([xml]$Manifest) {
     $identity = $Manifest.Package.Identity
     $app = $Manifest.Package.Applications.Application
@@ -63,7 +70,7 @@ function Test-BratanTerminalPackage([string]$Package) {
 function Test-BratanTerminalUpdate([string]$Package, [string]$Location, [string]$Key) {
     $version = Test-BratanTerminalPackage $Package
     $existing = Get-BratanTerminalPackage
-    $owner = (Get-ItemProperty -LiteralPath $Key -ErrorAction SilentlyContinue).TerminalLocation
+    $owner = (Get-BratanRegistrationValues $Key).TerminalLocation
     if ($existing -and $owner -ne $Location) { throw 'A different install owns the Bratan identity package.' }
     if ($existing -and [version]$existing.Version -gt $version) { throw 'Cannot downgrade the Bratan identity package.' }
     return !$existing -or [version]$existing.Version -lt $version
@@ -79,11 +86,11 @@ function Register-BratanTerminal([string]$Package, [string]$Location, [string]$K
 }
 
 function Unregister-BratanTerminal([string]$Location, [string]$Key) {
-    $owner = (Get-ItemProperty -LiteralPath $Key -ErrorAction SilentlyContinue).TerminalLocation
+    $owner = (Get-BratanRegistrationValues $Key).TerminalLocation
     if (!$owner -or $owner -ne $Location) { return }
     $package = Get-BratanTerminalPackage
     if (!$package) { return }
-    $choice = Get-ItemProperty -LiteralPath 'HKCU:\Console\%%Startup' -ErrorAction SilentlyContinue
+    $choice = Get-BratanRegistrationValues 'HKCU:\Console\%%Startup'
     if ($choice.DelegationConsole -eq "{$script:BratanConsoleClass}" -and
         $choice.DelegationTerminal -eq "{$script:BratanTerminalClass}") {
         throw 'Bratan is still the default terminal. Choose a different terminal in Windows Terminal > Settings > Startup, then retry uninstall.'

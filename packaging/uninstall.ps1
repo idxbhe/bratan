@@ -13,7 +13,8 @@ $installed = 'bratan.exe', 'bratan-cli.exe', 'wr.exe', 'bratan-cli.exe.old', 'wr
 $installed += 'terminal.ps1'
 $remove = @($installed | ForEach-Object { Join-Path $prefix $_ } | Where-Object { Test-Path $_ })
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Bratan'
-$ours = (Get-ItemProperty $key -ErrorAction SilentlyContinue).InstallLocation -eq $prefix
+. (Join-Path $prefix 'terminal.ps1')
+$ours = (Get-BratanRegistrationValues $key).InstallLocation -eq $prefix
 if ($DryRun) {
     "dry run: would remove $prefix from the user PATH, the Start Menu shortcut if it points here$(if ($ours) { ', the HKCU uninstall entry' }), and:"
     $remove
@@ -22,7 +23,6 @@ if ($DryRun) {
 }
 
 if ($ours) {
-    . (Join-Path $prefix 'terminal.ps1')
     Unregister-BratanTerminal $prefix $key
 }
 $path = [Environment]::GetEnvironmentVariable('Path', 'User')
