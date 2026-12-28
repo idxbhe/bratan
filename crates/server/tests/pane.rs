@@ -367,20 +367,14 @@ fn wheel_action_rules() {
     assert_eq!(wheel_action(true, true, false), WheelAction::Report);
 }
 
-#[test]
-fn input_not_starved_by_flood() {
-    let h = spawn_pane(opts(&emit("flood"))).unwrap();
-    let mut m = Mirror::default();
-    assert!(pump(&h, &mut m, secs(5), |m, _| m.max_line() >= 1000).0);
+fn assert_flood_input(h: &PaneHandle, m: &mut Mirror) {
     let mut all = Vec::new();
     for _ in 0..50 {
         h.send(PaneCmd::Text("x".into())).unwrap();
-        all.extend(waits(
-            pump(&h, &mut m, Duration::from_millis(20), |_, _| false).1,
-        ));
+        all.extend(waits(pump(h, m, Duration::from_millis(20), |_, _| false).1));
     }
     all.extend(waits(
-        pump(&h, &mut m, Duration::from_millis(300), |_, _| false).1,
+        pump(h, m, Duration::from_millis(300), |_, _| false).1,
     ));
     assert_eq!(all.len(), 50);
     all.sort();
@@ -391,6 +385,14 @@ fn input_not_starved_by_flood() {
         assert!(all[49] < Duration::from_millis(5), "max wait {:?}", all[49]);
         assert!(all[48] < Duration::from_millis(2), "p99 wait {:?}", all[48]);
     }
+}
+
+#[test]
+fn input_not_starved_by_flood() {
+    let h = spawn_pane(opts(&emit("flood"))).unwrap();
+    let mut m = Mirror::default();
+    assert!(pump(&h, &mut m, secs(5), |m, _| m.max_line() >= 1000).0);
+    assert_flood_input(&h, &mut m);
 }
 
 fn working_set() -> usize {
@@ -753,25 +755,7 @@ fn search_keeps_input_fast_while_flooding() {
     assert!(pump(&h, &mut m, secs(5), |m, _| m.max_line() >= 1000).0);
     h.send(PaneCmd::Search(SearchCmd::Set("fox".into())))
         .unwrap();
-    let mut all = Vec::new();
-    for _ in 0..50 {
-        h.send(PaneCmd::Text("x".into())).unwrap();
-        all.extend(waits(
-            pump(&h, &mut m, Duration::from_millis(20), |_, _| false).1,
-        ));
-    }
-    all.extend(waits(
-        pump(&h, &mut m, Duration::from_millis(300), |_, _| false).1,
-    ));
-    assert_eq!(all.len(), 50);
-    all.sort();
-    eprintln!("p99 wait {:?}, max wait {:?}", all[48], all[49]);
-    // Shared 2-vCPU CI runners preempt us now and then (stalls of 65 ms seen, sometimes two in 50
-    // keys), so the latency gate only holds on a real machine. The rest of the test runs everywhere.
-    if std::env::var_os("CI").is_none() {
-        assert!(all[49] < Duration::from_millis(5), "max wait {:?}", all[49]);
-        assert!(all[48] < Duration::from_millis(2), "p99 wait {:?}", all[48]);
-    }
+    assert_flood_input(&h, &mut m);
     assert!(
         m.last
             .as_ref()

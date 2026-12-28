@@ -280,6 +280,30 @@ scripts\build-installer.ps1 -Profile debug   # ZIP and Setup, requires Inno Setu
 See [Packaging and release checks](docs/packaging.md) for output paths,
 the installation smoke test and the tag workflow.
 
+### Choosing a test suite
+
+Run `.\scripts\test.ps1` in PowerShell for a quick check during UI work.
+The script uses the existing debug build, runs tests sequentially, and stops
+on a failed Cargo invocation. Use the same Rust and Zig environment as for
+the build.
+
+| Command | Coverage |
+| --- | --- |
+| `.\scripts\test.ps1 Quick` (default) | Client tab layout, view, motion, new tab menu, clipboard helpers, client and configuration settings |
+| `.\scripts\test.ps1 Tabs` | Client tab suites, protocol and server models |
+| `.\scripts\test.ps1 Settings` | Client settings and view, configuration settings, edits and parsing |
+| `.\scripts\test.ps1 Paste` | Client clipboard helpers and paste tests using a real server pane |
+| `.\scripts\test.ps1 Functional` | Workspace except the four latency tests |
+| `.\scripts\test.ps1 Performance` | UI frame hold, input under load with and without search, and remote round trip |
+| `.\scripts\test.ps1 Full` | All default workspace tests, including latency checks |
+
+Use **Full** before release. CI and tag builds still run the workspace
+directly. Run **Performance** on an idle machine with `CI` unset to apply
+local thresholds. The four timing tests also check frame delivery and input
+handling, so include them when changing those paths. Five WSL tests and two
+Windows COM handoff tests require separate environments and remain ignored
+by default. Installer and registration checks are separate PowerShell scripts.
+
 ## Roadmap and Status
 
 Bratan is the author's daily driver and is still young.

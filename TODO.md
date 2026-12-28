@@ -1,5 +1,14 @@
 # Bratan — rencana pengembangan antarmuka
 
+## Fase 0 — Audit dan optimasi pengujian
+
+- [x] Periksa tes usang dan duplikasi di seluruh workspace. Dari 780 tes Rust, tidak ada isi tes yang identik setelah normalisasi spasi. Dua tes input saat output padat kini berbagi fungsi pengukuran dan tetap menguji kondisi dengan dan tanpa pencarian.
+- [x] Pisahkan pengujian fungsional dari empat pengukuran latensi untuk pengembangan lokal melalui mode `Functional` dan `Performance`.
+- [x] Sediakan [perintah pengujian](README.md#choosing-a-test-suite) melalui `scripts/test.ps1` dengan mode `Quick`, `Tabs`, `Settings`, dan `Paste`.
+- [x] Cocokkan daftar tes `Functional` dan `Performance` dengan `Full`. Seluruh 780 tes tercakup tanpa tumpang tindih, termasuk tujuh tes khusus WSL dan COM yang dilewati secara bawaan. CI dan alur rilis tetap menjalankan seluruh workspace.
+
+Catatan verifikasi Fase 0 — Keempat tes latensi lulus saat dijalankan terpisah. Pada pengulangan `Full`, `remote_input_round_trip_is_fast` mencatat p99 sebesar 3,36 ms, melewati batas 3 ms. Ambang tetap dipertahankan.
+
 ## Fase 1 — Menu konteks tab
 
 - [ ] Tambahkan **Duplicate Tab** ke menu klik kanan tab terminal. Buka sesi baru dengan profil dan direktori kerja tab sumber jika tersedia.
@@ -10,6 +19,7 @@
 
 - [ ] Tetapkan lebar minimum tab agar judul dan tombol tutup tetap terbaca saat banyak tab terbuka. Sesuaikan dengan skala layar dan batas lebar dari konfigurasi.
 - [ ] Aktifkan pengguliran horizontal saat tab tidak lagi muat. Dukung roda tetikus dan tampilkan tab aktif secara otomatis saat pengguna membuka atau berpindah tab.
+- [ ] Perbarui ekspektasi tab padat di `crates/client/tests/chrome.rs` dan `crates/client/tests/view.rs` saat pengguliran tersedia. Uji lebar minimum dan akses ke tab di luar layar.
 - [ ] Uji saat jendela dipersempit, diperlebar, dan setelah tab ditutup. Pastikan klik, menu konteks, dan tombol tutup tetap mengenai tab yang tepat setelah digulir.
 
 ## Fase 3 — Tata letak dan kontrol Settings
