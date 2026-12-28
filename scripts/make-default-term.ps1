@@ -1,13 +1,11 @@
 #requires -Version 5.1
 # Register only Bratan's per-user COM server. The Windows terminal picker
 # uses package extensions and is independent of this registration.
-#   .\register-com.ps1 -Status
-#   .\register-com.ps1 -ExePath .\bratan.exe -WhatIf
-#   .\register-com.ps1 -ExePath .\bratan.exe -Unregister
-[CmdletBinding(SupportsShouldProcess, DefaultParameterSetName = 'Status')]
+# Place this script next to bratan.exe and run .\make-default-term.ps1.
+# Optional switches: -WhatIf, -Status, -Unregister.
+[CmdletBinding(SupportsShouldProcess, DefaultParameterSetName = 'Change')]
 param(
     [Parameter(ParameterSetName = 'Status')][switch]$Status,
-    [Parameter(ParameterSetName = 'Change', Mandatory)][string]$ExePath,
     [Parameter(ParameterSetName = 'Change')][switch]$Unregister
 )
 $ErrorActionPreference = 'Stop'
@@ -45,14 +43,11 @@ if ($PSCmdlet.ParameterSetName -eq 'Status') {
     return
 }
 
-# Resolve the original location even if the executable has since been moved.
-$path = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($ExePath)
-if ([IO.Path]::GetFileName($path) -ne 'bratan.exe' -or ![IO.Path]::IsPathRooted($path)) {
-    throw 'Specify the path to bratan.exe.'
-}
+# Unregistration also works after the adjacent executable has been removed.
+$path = Join-Path $PSScriptRoot 'bratan.exe'
 $command = '"{0}" --terminal-handoff' -f $path
 if ($null -ne $current -and !$command.Equals($current)) {
-    throw 'A different COM command is registered. Check -Status and use the original path to unregister it.'
+    throw 'A different COM command is registered. Check -Status and run this script with -Unregister from the original installation folder.'
 }
 
 if ($Unregister) {
@@ -71,6 +66,9 @@ if ($Unregister) {
     return
 }
 
+if (![IO.File]::Exists($path)) {
+    throw 'Place make-default-term.ps1 in the same folder as bratan.exe.'
+}
 $file = Get-Item -LiteralPath $path
 if ($file -isnot [IO.FileInfo] -or $file.VersionInfo.ProductName -cne 'Bratan') {
     throw 'Expected a Bratan executable with product name Bratan.'

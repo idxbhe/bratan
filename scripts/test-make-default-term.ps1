@@ -1,8 +1,7 @@
 #requires -Version 5.1
-# Exercise register-com.ps1 against an in-memory registry and a debug executable.
+# Exercise make-default-term.ps1 against an in-memory registry and a debug executable.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$scriptPath = "$PSScriptRoot\register-com.ps1"
 [xml]$manifest = Get-Content -LiteralPath "$root\packaging\terminal\AppxManifest.xml" -Raw
 $serverInfo = ($manifest.Package.Applications.Application.Extensions.Extension |
     Where-Object Category -eq 'windows.comServer').ComServer.ExeServer
@@ -76,46 +75,55 @@ function Assert-Rejected([scriptblock]$Action, [string]$Expected) {
 }
 
 $dir = "$root\.temp\Bratan COM [$([guid]::NewGuid())]"
+$scriptFile = "$dir\make-default-term.ps1"
+# Windows PowerShell treats brackets as wildcard syntax when resolving & paths.
+$scriptPath = [Management.Automation.WildcardPattern]::Escape($scriptFile)
 $exe = "$dir\bratan.exe"
 $expected = '"{0}" {1}' -f $exe, $serverInfo.Arguments
 $null = [IO.Directory]::CreateDirectory($dir)
 try {
-    if ((& $scriptPath) -notlike 'Not registered*') { throw 'Expected status by default' }
-    Assert-Rejected { & $scriptPath -ExePath "$dir\other.exe" } 'Specify the path*'
+    # Invoke from outside the install directory to catch lookups relative to $PWD.
+    [IO.File]::Copy("$PSScriptRoot\make-default-term.ps1", $scriptFile)
+    if ((& $scriptPath -Status) -notlike 'Not registered*') { throw 'Expected empty status' }
+    Assert-Rejected { & $scriptPath } 'Place make-default-term.ps1*'
     [IO.File]::WriteAllText($exe, 'invalid')
-    Assert-Rejected { & $scriptPath -ExePath $exe } 'Expected a Bratan executable*'
+    Assert-Rejected { & $scriptPath } 'Expected a Bratan executable*'
     [IO.File]::Copy("$root\target\debug\bratan.exe", $exe, $true)
     $lm.Child = [TestComKey]::new('')
-    Assert-Rejected { & $scriptPath -ExePath $exe } '*already registered for all users*'
+    Assert-Rejected { & $scriptPath } '*already registered for all users*'
     $lm.Child = $null
     $cu.DenyRead = $true
-    Assert-Rejected { & $scriptPath -ExePath $exe } 'Registry read denied'
+    Assert-Rejected { & $scriptPath } 'Registry read denied'
     $cu.DenyRead = $false
-    & $scriptPath -ExePath $exe -WhatIf
+    & $scriptPath -WhatIf
     if ($cu.Child) { throw 'Preview created a key' }
 
-    & $scriptPath -ExePath $exe
+    & $scriptPath
     $server = $cu.Child.Child
     if ($server.Command -cne $expected -or $server.Kind -ne 'String' -or
         (& $scriptPath -Status) -cne "HKCU\$expectedClass\LocalServer32 (Default) = $expected") {
         throw 'Registration does not match the Bratan manifest'
     }
-    & $scriptPath -ExePath $exe
-    & $scriptPath -ExePath $exe -Unregister -WhatIf
-    $other = "$root\target\debug\bratan.exe"
-    Assert-Rejected { & $scriptPath -ExePath $other } 'A different COM command*'
-    Assert-Rejected { & $scriptPath -ExePath $other -Unregister } 'A different COM command*'
+    & $scriptPath
+    & $scriptPath -Unregister -WhatIf
+    if ($cu.Child.Child -ne $server -or $server.Command -cne $expected -or
+        $server.ValueCount -ne 1 -or $server.Kind -ne 'String') {
+        throw 'Repeated registration or removal preview changed the registration'
+    }
+    $server.Command = '"{0}\target\debug\bratan.exe" --terminal-handoff' -f $root
+    Assert-Rejected { & $scriptPath } 'A different COM command*'
+    Assert-Rejected { & $scriptPath -Unregister } 'A different COM command*'
     $server.Command = "$expected --other"
-    Assert-Rejected { & $scriptPath -ExePath $exe -Unregister } 'A different COM command*'
+    Assert-Rejected { & $scriptPath -Unregister } 'A different COM command*'
     $server.Command = $expected
     $server.Kind = 'ExpandString'
-    Assert-Rejected { & $scriptPath -ExePath $exe -Unregister } 'Expected only*'
+    Assert-Rejected { & $scriptPath -Unregister } 'Expected only*'
     $server.Kind = 'String'
     foreach ($key in @($server, $cu.Child)) {
         foreach ($field in 'ValueCount', 'SubKeyCount') {
             $key.$field++
-            Assert-Rejected { & $scriptPath -ExePath $exe } '*HKCU*'
-            Assert-Rejected { & $scriptPath -ExePath $exe -Unregister } '*HKCU*'
+            Assert-Rejected { & $scriptPath } '*HKCU*'
+            Assert-Rejected { & $scriptPath -Unregister } '*HKCU*'
             $key.$field--
         }
     }
@@ -124,15 +132,16 @@ try {
     # Retry when the server key was created but the command was never written.
     $server.ValueCount = 0
     $server.Command = ''
-    & $scriptPath -ExePath $exe
+    & $scriptPath
     if ($server.Command -cne $expected) { throw 'Failed to populate an empty LocalServer32' }
 
     [IO.File]::Delete($exe)
-    & $scriptPath -ExePath $exe -Unregister
-    & $scriptPath -ExePath $exe -Unregister
+    & $scriptPath -Unregister
+    & $scriptPath -Unregister
     if ($cu.Child) { throw 'Class was not removed' }
     'Bratan COM registration simulation passed.'
 } finally {
     [IO.File]::Delete($exe)
+    [IO.File]::Delete($scriptFile)
     [IO.Directory]::Delete($dir)
 }

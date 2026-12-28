@@ -50,7 +50,7 @@ Gunakan **Bratan** untuk nama yang tampil di layar dan `bratan` untuk nama tekni
 
 **Dijeda.** Pemilihan terminal default, pemasangan MSIX, dan uji paket bertanda tangan ditunda. Fase 7 sudah selesai.
 
-- [x] Sediakan [skrip registrasi COM per pengguna](docs/windows-default-terminal.md#registrasi-com-per-pengguna) yang terpisah dari installer. Pratinjau dan simulasi registrasi, konflik, serta penghapusan lulus di Windows PowerShell 5.1. Registrasi ini tidak menambahkan Bratan ke daftar terminal default.
+- [x] Sediakan [skrip registrasi COM per pengguna](docs/windows-default-terminal.md#registrasi-com-per-pengguna) yang terpisah dari installer. Jalankan `make-default-term.ps1` tanpa argumen di folder `bratan.exe`. Pratinjau dan simulasi registrasi, konflik, serta penghapusan lulus di Windows PowerShell 5.1. Registrasi ini tidak menambahkan Bratan ke daftar terminal default.
 
 Status implementasi dan prosedur uji ada di [integrasi terminal Windows](docs/windows-default-terminal.md). Uji COM lokal dengan OpenConsole dan `cmd.exe` memverifikasi satu pane, PID, input, ukuran, Ctrl+C, direktori kerja, dan kode keluar. Uji jendela Bratan juga memverifikasi input dan penutupan tanpa membuka shell pengganti. Simulasi installer mencakup kegagalan pencatatan pemilik, upgrade dan penghapusan, serta penolakan uninstall saat Bratan masih dipilih. Pemilihan melalui Windows serta upgrade dan uninstall nyata masih menunggu uji dengan paket bertanda tangan.
 

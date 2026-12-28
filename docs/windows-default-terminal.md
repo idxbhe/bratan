@@ -2,23 +2,24 @@
 
 ## Registrasi COM per pengguna
 
-Pengembangan fitur terminal default sedang dijeda. Untuk menguji aktivasi
-COM secara terpisah, gunakan `scripts\register-com.ps1` dari Windows
-PowerShell 5.1. Skrip ini tidak memasang MSIX, mendaftarkan OpenConsole atau
-proxy global, maupun mengubah terminal pilihan pengguna. Bratan **tidak
-akan muncul di pemilih terminal hanya dengan registrasi COM**.
-[Windows Terminal](https://github.com/microsoft/terminal/blob/main/src/propslib/DelegationConfig.cpp)
-mencari pasangan ekstensi host konsol dan terminal dari paket yang sama.
-
-Dari direktori proyek, sesuaikan `$exe` dengan lokasi `bratan.exe` milik Anda.
-Tanpa argumen, skrip hanya menampilkan status registrasi per pengguna.
+Salin [make-default-term.ps1](../scripts/make-default-term.ps1) ke folder
+yang berisi `bratan.exe`. Buka Windows PowerShell 5.1 di folder itu dan
+jalankan skrip tanpa argumen untuk mendaftarkan server COM Bratan.
 
 ```powershell
-$exe = '.\target\debug\bratan.exe'
-.\scripts\register-com.ps1 -Status
-.\scripts\register-com.ps1 -ExePath $exe -WhatIf
-.\scripts\register-com.ps1 -ExePath $exe
+.\make-default-term.ps1
 ```
+
+Skrip selalu mencari `bratan.exe` di folder skrip, termasuk ketika dipanggil
+dari direktori lain. Gunakan `-WhatIf` untuk melihat pratinjau sebelum
+mendaftar atau `-Status` untuk memeriksa registrasi saat ini.
+
+Pengembangan fitur terminal default sedang dijeda. Skrip ini tidak memasang
+MSIX, mendaftarkan OpenConsole atau proxy global, maupun mengubah terminal
+pilihan pengguna. Bratan **tidak akan muncul di pemilih terminal hanya
+dengan registrasi COM**.
+[Windows Terminal](https://github.com/microsoft/terminal/blob/main/src/propslib/DelegationConfig.cpp)
+mencari pasangan ekstensi host konsol dan terminal dari paket yang sama.
 
 Skrip memeriksa nama berkas dan nama produk Bratan, lalu mengisi nilai
 bawaan `REG_SZ` pada
@@ -29,16 +30,17 @@ saat peluncuran. Pendaftaran ulang dengan perintah yang sama tidak mengubah
 apa pun. Skrip menolak menimpa perintah lain atau menutupi registrasi tingkat
 mesin.
 
-Installer tidak mengelola entri ini. Untuk menghapusnya, berikan jalur
-semula meskipun berkas sudah dipindahkan. Perintah harus sama persis dengan
-hasil `-Status`. Jika ada nilai atau subkunci tambahan, skrip berhenti.
+Installer tidak mengelola entri ini. Untuk menghapusnya, jalankan salinan
+skrip di folder instalasi semula. Perintah ini tetap berfungsi setelah
+`bratan.exe` dipindahkan. Jika perintah yang terdaftar berbeda atau ada
+nilai atau subkunci tambahan, skrip berhenti.
 
 ```powershell
-.\scripts\register-com.ps1 -ExePath $exe -Unregister -WhatIf
-.\scripts\register-com.ps1 -ExePath $exe -Unregister
+.\make-default-term.ps1 -Unregister
 ```
 
-Jalankan `powershell.exe -NoProfile -File .\scripts\test-register-com.ps1`
+Dari direktori proyek, jalankan
+`powershell.exe -NoProfile -File .\scripts\test-make-default-term.ps1`
 untuk menguji skrip dengan `target\debug\bratan.exe` dan registri simulasi.
 Uji ini tidak mengaktifkan server COM atau menulis ke registri Windows.
 
