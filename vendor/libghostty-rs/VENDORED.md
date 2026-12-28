@@ -8,6 +8,7 @@ regenerated here against that Ghostty.
 
 Local changes:
 - `crates/libghostty-vt-sys/build.rs`: `GHOSTTY_COMMIT` pinned to Ghostty `7cd6fa0215a1299c69c27fe543f48ecab45b775f` (2026-11-02).
+- `crates/libghostty-vt-sys/build.rs` watches the crate-relative build script and any explicit `GHOSTTY_SOURCE_DIR` so unchanged builds can reuse the native library.
 - `crates/libghostty-vt-sys/src/{bindings,layouts}.rs`: regenerated against that commit:
 
       set GHOSTTY_SOURCE_DIR=<ghostty checkout at the pinned commit>
