@@ -165,6 +165,14 @@ Rest the pointer on a setting or a window button for 800 ms to see its tooltip.
 Turn off **Behaviour → Tooltips** or set `tooltips = false` to hide them everywhere.
 Warning marks and links to included files remain visible.
 
+**Behaviour → Paste Warning** is on by default. When a keyboard or right-click
+paste contains line breaks or the end of a bracketed paste, Bratan shows the
+line count and a short preview. **Paste** sends the full text once to the pane
+where you started the paste. **Cancel**, Esc and closing the dialog discard it.
+Cancel is selected initially. Use Tab or the arrow keys to select a button and
+Enter to activate it. Turn the setting off (`paste-warning = false`) to paste
+immediately. Bratan remembers the setting across restarts.
+
 Under **Animations**, choose **Follow Windows**, **On**, or **Off**.
 The corresponding config values are `animations = system`, `animations = true`, and `animations = false`.
 Set `tab-transition-duration` to 0–0.5 seconds (default 0.15) to adjust the terminal

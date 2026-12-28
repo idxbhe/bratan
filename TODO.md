@@ -38,7 +38,9 @@ Catatan verifikasi Fase 3 — Seluruh 210 tes dalam rangkaian `Settings` lulus s
 
 ## Fase 4 — Pengaturan dan dialog Paste Warning
 
-- [ ] Tambahkan **Paste Warning** ke Settings memakai kontrol On/Off dari fase 3. Gunakan On sebagai nilai awal agar perilaku konfigurasi lama tetap sama. Simpan pilihan setelah aplikasi ditutup.
-- [ ] Saat On, pertahankan kondisi pemicu konfirmasi yang sudah ada. Saat Off, teruskan paste tanpa dialog.
-- [ ] Ganti dialog bawaan Windows dengan dialog yang mengikuti tema, tipografi, dan gaya tombol Bratan. Tampilkan jumlah baris, pratinjau teks, serta tombol **Paste** dan **Cancel**.
-- [ ] Uji kedua nilai setelah aplikasi dibuka ulang. Pastikan Paste mengirim teks lengkap tepat sekali ke panel asal, sedangkan Cancel, Esc, dan menutup dialog tidak mengirim teks apa pun.
+- [x] Tambahkan **Paste Warning** ke Settings memakai kontrol On/Off dari fase 3. Gunakan On sebagai nilai awal agar perilaku konfigurasi lama tetap sama. Simpan pilihan setelah aplikasi ditutup.
+- [x] Saat On, pertahankan kondisi pemicu konfirmasi yang sudah ada. Saat Off, teruskan paste tanpa dialog.
+- [x] Ganti dialog bawaan Windows dengan dialog yang mengikuti tema, tipografi, dan gaya tombol Bratan. Tampilkan jumlah baris, pratinjau teks, serta tombol **Paste** dan **Cancel**.
+- [x] Uji kedua nilai setelah aplikasi dibuka ulang. Pastikan Paste mengirim teks lengkap tepat sekali ke panel asal, sedangkan Cancel, Esc, dan menutup dialog tidak mengirim teks apa pun.
+
+Catatan verifikasi Fase 4 — Seluruh 327 tes unik dari rangkaian `Paste`, `Settings`, dan `Tabs` lulus saat biner tes dijalankan berurutan. Uji Windows mencakup tiga peluncuran aplikasi, dua panel, teks melebihi panjang pratinjau, pengulangan Enter, serta pembatalan melalui Cancel, Esc, tombol ×, dan penutupan jendela.
