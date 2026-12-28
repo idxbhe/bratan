@@ -433,21 +433,37 @@ fn remote_input_round_trip_is_fast() {
     let (_, pane) = a.new_tab(&emit("flood"));
     a.subscribe(&[pane]);
     a.pump_until(pane, Duration::from_millis(500), |_, _| false);
-    let mut rtts = Vec::new();
+    let mut samples = Vec::with_capacity(50);
     for _ in 0..50 {
         let sent = Instant::now();
         a.send(ClientMsg::Cmd { pane, cmd: PaneCmd::Text("x".into()) });
-        let got = a.pump_until(pane, secs(2), |_, ev| matches!(ev, PaneEvent::InputWritten { .. }));
+        let mut pane_wait = Duration::ZERO;
+        let got = a.pump_until(pane, secs(2), |_, ev| {
+            if let PaneEvent::InputWritten { waited } = ev {
+                pane_wait = *waited;
+                return true;
+            }
+            false
+        });
         assert!(got, "no InputWritten");
-        rtts.push(sent.elapsed());
+        samples.push((sent.elapsed(), pane_wait));
         thread::sleep(Duration::from_millis(20));
     }
     stop_and_join(&pipe, handle);
-    rtts.sort();
+    samples.sort_unstable();
+    // Keep each round trip paired with its own pane wait. The rest includes
+    // both directions of the pipe and dispatch on the server and client.
+    let (p99, max) = (samples[48].0, samples[49].0);
+    for (label, (rtt, waited)) in [("p99", samples[48]), ("max", samples[49])] {
+        eprintln!(
+            "{label} round trip {rtt:?}, pane wait {waited:?}, outside pane {:?}",
+            rtt - waited
+        );
+    }
     // Shared CI runners stall for a few ms on their own; the 3 ms target holds on a real machine.
     let slack = if std::env::var_os("CI").is_some() { 2 } else { 1 };
-    assert!(rtts[49] < Duration::from_millis(10 * slack), "max {:?}", rtts[49]);
-    assert!(rtts[48] < Duration::from_millis(3 * slack), "p99 {:?}", rtts[48]);
+    assert!(max < Duration::from_millis(10 * slack), "max {max:?}");
+    assert!(p99 < Duration::from_millis(3 * slack), "p99 {p99:?}");
 }
 
 #[test]
