@@ -748,6 +748,105 @@ fn handoff_delivers_early_exit_once_and_leaves_the_running_server_alone() {
 }
 
 #[test]
+fn missing_executable_remains_retryable_and_keeps_the_latest_size() {
+    let pipe = unique();
+    let server = spawn_server_thread(&pipe).unwrap();
+    let mut c = Client::gui(&pipe);
+    c.attach_window(None);
+    let exe = layout_path("retry").with_file_name("cmd.exe");
+    let (_, pane) = c.new_tab(&format!("\"{}\" /d /q /k", exe.display()));
+    let restart = ClientMsg::Cmd {
+        pane,
+        cmd: PaneCmd::Restart,
+    };
+    for _ in 0..2 {
+        c.send(restart.clone());
+        let info = c.list().pop().unwrap();
+        assert_eq!((info.exited, info.shell_pid), (Some(1), 0));
+        assert_eq!(c.snap.pane(pane).unwrap().exit, Some(1));
+    }
+    c.send(ClientMsg::Cmd {
+        pane,
+        cmd: PaneCmd::Resize {
+            cols: 92,
+            rows: 31,
+            cell_w_px: 8,
+            cell_h_px: 16,
+        },
+    });
+    c.subscribe(&[pane]);
+    std::fs::copy(std::env::var_os("COMSPEC").unwrap(), &exe).unwrap();
+    c.send(restart.clone());
+    assert!(c.pump_until(pane, secs(5), |_, ev| matches!(
+        ev, PaneEvent::Frame(f) if f.full && (f.cols, f.rows) == (92, 31)
+    )));
+    let info = c.list().pop().unwrap();
+    assert_eq!(info.exited, None);
+    assert!(info.shell_pid != 0 && is_alive(info.shell_pid));
+    assert!(!c.snap.pane(pane).unwrap().title.contains("could not start"));
+    c.send(restart);
+    assert_eq!(c.list()[0].shell_pid, info.shell_pid);
+    stop_and_join(&pipe, server);
+}
+
+#[test]
+fn pty_restart_clears_exit_only_after_a_successful_launch() {
+    let pipe = unique();
+    let server = spawn_server_thread(&pipe).unwrap();
+    let mut c = Client::gui(&pipe);
+    let workspace = c.attach_window(None);
+    let dir = layout_path("restart-cwd").with_file_name("work");
+    std::fs::create_dir(&dir).unwrap();
+    let mut opts = spawn("cmd.exe /d /q /k");
+    opts.cwd = Some(dir.to_str().unwrap().into());
+    c.model(ModelCmd::NewTab {
+        workspace,
+        profile: "cmd".into(),
+        spawn: opts,
+    })
+    .unwrap();
+    let pane = c.snap.panes[0].id;
+    let pid = c.list()[0].shell_pid;
+    c.send(ClientMsg::Cmd {
+        pane,
+        cmd: PaneCmd::Text("exit 37\r".into()),
+    });
+    assert!(c.wait_snapshot(secs(5), |s| s.pane(pane).unwrap().exit == Some(37)));
+    std::fs::remove_dir(&dir).unwrap();
+    let restart = ClientMsg::Cmd {
+        pane,
+        cmd: PaneCmd::Restart,
+    };
+    c.send(restart.clone());
+    c.send(restart.clone());
+    // Reattach is handled on the pane thread after both restart attempts.
+    c.subscribe(&[pane]);
+    assert!(c.pump_until(pane, secs(5), |_, ev| matches!(
+        ev,
+        PaneEvent::MouseTracking(_)
+    )));
+    assert_eq!(c.list()[0].exited, Some(37));
+    assert_eq!(c.snap.pane(pane).unwrap().exit, Some(37));
+    // Snapshot and List helpers don't acknowledge frames. Subscribe again for the new shell.
+    c.subscribe(&[]);
+    std::fs::create_dir(&dir).unwrap();
+    c.send(restart.clone());
+    c.send(restart);
+    assert!(c.wait_snapshot(secs(5), |s| s.pane(pane).unwrap().exit.is_none()));
+    let info = c.list().pop().unwrap();
+    assert_ne!(info.shell_pid, pid);
+    assert!(info.shell_pid != 0 && is_alive(info.shell_pid));
+    c.subscribe(&[pane]);
+    c.send(ClientMsg::Cmd {
+        pane,
+        cmd: PaneCmd::Text("echo retry-ok\r".into()),
+    });
+    assert!(c.pump_until(pane, secs(5), |text, _| text.contains("retry-ok")));
+    assert_eq!(c.list()[0].shell_pid, info.shell_pid);
+    stop_and_join(&pipe, server);
+}
+
+#[test]
 fn exited_pane_survives_detach() {
     let pipe = server();
     let mut a = Client::gui(&pipe);
@@ -1496,6 +1595,50 @@ fn pane_with_history(path: &std::path::Path, pipe: &str, marker: &str) -> PaneId
     drop(c);
     stop_and_join(pipe, h);
     pane
+}
+
+#[test]
+fn restored_scrollback_keeps_more_than_ten_thousand_lines() {
+    let path = layout_path("long-history");
+    let pipe = unique();
+    let server = spawn_server_thread_at(&pipe, Some(path.clone())).unwrap();
+    let mut c = Client::gui(&pipe);
+    let workspace = c.attach_window(None);
+    let mut opts = spawn("cmd.exe /d /q /k");
+    opts.scrollback_lines = 104_166;
+    c.model(ModelCmd::NewTab {
+        workspace,
+        profile: "cmd".into(),
+        spawn: opts,
+    })
+    .unwrap();
+    let pane = c.snap.panes[0].id;
+    c.subscribe(&[pane]);
+    c.send(ClientMsg::Cmd {
+        pane,
+        cmd: PaneCmd::Text(format!("{}\r", emit("flood 11000"))),
+    });
+    assert!(c.pump_until(pane, secs(20), |text, _| text.contains("line-11000 ")));
+    drop(c);
+    stop_and_join(&pipe, server);
+
+    let server = restart_server_at(&pipe, &path);
+    let mut c = Client::gui(&pipe);
+    c.attach_window(None);
+    c.subscribe(&[pane]);
+    assert!(c.pump_until(pane, secs(10), |_, ev| matches!(ev, PaneEvent::Frame(_))));
+    c.send(ClientMsg::Cmd {
+        pane,
+        cmd: PaneCmd::Scroll(ScrollTo::Top),
+    });
+    assert!(
+        c.pump_until(pane, secs(5), |text, ev| {
+            matches!(ev, PaneEvent::Frame(f) if f.scrollbar.total > 11_000)
+                && text.contains("line-1 ")
+        }),
+        "the first line of the old shell must still be reachable"
+    );
+    stop_and_join(&pipe, server);
 }
 
 #[test]

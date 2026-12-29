@@ -287,6 +287,95 @@ fn relayout_sends_resize_only_on_cell_change() {
 }
 
 #[test]
+fn workspace_handoff_resizes_the_server_once_per_owner() {
+    use bratan_client::link::ServerLink;
+    use bratan_proto::pane::PaneEvent;
+    use bratan_proto::wire::ServerMsg;
+    use std::time::Instant;
+
+    let pipe = format!(r"\\.\pipe\bratan-size-test-{}", std::process::id());
+    let server = bratan_server::session::spawn_server_thread(&pipe).unwrap();
+    let connect = || ServerLink::connect(&pipe, std::path::Path::new("unused")).unwrap();
+    let mut a = connect();
+    let b = connect();
+    let mut wide = view();
+    let mut narrow = view();
+    let mut g = geom();
+    g.client.0 = 600;
+    narrow.set_geometry(g);
+    let ctx = ctx();
+    let attach = ClientMsg::AttachWindow { workspace: Some(1) };
+    a.send(attach.clone());
+    let mut spawn = ctx.spawn(&ctx.profiles[1], None, (80, 24), (8, 16));
+    spawn.cmdline = "cmd.exe /d /q /k".into();
+    a.send(ClientMsg::Model(ModelCmd::NewTab {
+        workspace: 1,
+        profile: "cmd".into(),
+        spawn,
+    }));
+
+    // Ignore snapshots from before WindowAttached, and acknowledge even the initial 80x24 frame.
+    let render = |link: &ServerLink, v: &mut WindowView, cols| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut attached = false;
+        let mut sizes = Vec::new();
+        loop {
+            match link.msgs.recv_deadline(deadline).expect("full frame") {
+                ServerMsg::WorkspaceTaken { workspace } => {
+                    v.on_workspace_taken(workspace);
+                    attached = false;
+                }
+                ServerMsg::WindowAttached { workspace } => {
+                    v.set_workspace(workspace);
+                    attached = true;
+                }
+                ServerMsg::Snapshot(s) if attached && !s.panes.is_empty() => {
+                    let msgs = v.on_snapshot(s.clone(), &ctx);
+                    sizes.extend(resizes(&msgs));
+                    assert!(resizes(&v.on_snapshot(s, &ctx)).is_empty());
+                    for msg in msgs {
+                        link.send(msg);
+                    }
+                }
+                ServerMsg::Event {
+                    pane,
+                    ev: PaneEvent::Frame(f),
+                } if attached => {
+                    link.send(cmd(pane, PaneCmd::Ready(f.seq)));
+                    if f.full && f.rows == 35 {
+                        assert_eq!((f.cols, f.rows), (cols, 35));
+                        assert_eq!(sizes, [(pane, cols, 35)]);
+                        break;
+                    }
+                }
+                ServerMsg::Error(e) => panic!("{e}"),
+                _ => {}
+            }
+        }
+    };
+    render(&a, &mut wide, 124);
+    b.send(attach.clone());
+    render(&b, &mut narrow, 74);
+    a.send(attach);
+    render(&a, &mut wide, 124);
+    a.finish(ClientMsg::ServerStop);
+    server.join().unwrap().unwrap();
+}
+
+#[test]
+fn voluntary_workspace_switch_forgets_previous_pane_sizes() {
+    let mut v = view();
+    let ctx = ctx();
+    let s = snap(11);
+    let first = resizes(&v.on_snapshot(s.clone(), &ctx));
+    v.set_workspace(2);
+    v.on_snapshot(s.clone(), &ctx);
+    v.set_workspace(1);
+    assert_eq!(resizes(&v.on_snapshot(s.clone(), &ctx)), first);
+    assert!(resizes(&v.on_snapshot(s, &ctx)).is_empty());
+}
+
+#[test]
 fn zoomed_tab_shows_only_the_zoomed_pane() {
     let mut v = view();
     let mut s = snap(10);

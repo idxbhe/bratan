@@ -3,6 +3,8 @@
 //! testable without ConPTY.
 mod migration;
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use bratan_proto::model::{
     AgentInfo, Axis, ModelCmd, ModelSnapshot, PaneMeta, PaneNode, Removal, Tab, TabId, Workspace,
@@ -27,6 +29,7 @@ pub struct Model {
     workspaces: Vec<Workspace>,
     tabs: Vec<Tab>,
     panes: Vec<PaneMeta>,
+    pane_options: BTreeMap<PaneId, SavedPaneOptions>,
     next_ws: WorkspaceId,
     next_tab: TabId,
     next_pane: PaneId,
@@ -40,7 +43,17 @@ struct Saved {
     workspaces: Vec<Workspace>,
     tabs: Vec<Tab>,
     panes: Vec<PaneMeta>,
+    #[serde(default)]
+    pane_options: BTreeMap<PaneId, SavedPaneOptions>,
     clock: u64,
+}
+
+/// Only settings that cannot be recovered from the window after a server restart.
+#[derive(Clone, Serialize, Deserialize)]
+struct SavedPaneOptions {
+    scrollback_lines: usize,
+    image_storage_limit: u64,
+    agent_detect: Vec<(String, String)>,
 }
 
 impl Default for Model {
@@ -56,6 +69,7 @@ impl Model {
             workspaces: vec![],
             tabs: vec![],
             panes: vec![],
+            pane_options: BTreeMap::new(),
             next_ws: 1,
             next_tab: 1,
             next_pane: 1,
@@ -163,6 +177,14 @@ impl Model {
     fn add_pane(&mut self, profile: &str, spawn: &SpawnOpts) -> PaneId {
         let id = self.next_pane;
         self.next_pane += 1;
+        self.pane_options.insert(
+            id,
+            SavedPaneOptions {
+                scrollback_lines: spawn.scrollback_lines,
+                image_storage_limit: spawn.image_storage_limit,
+                agent_detect: spawn.agent_detect.clone(),
+            },
+        );
         self.panes.push(PaneMeta {
             id,
             title: String::new(),
@@ -330,8 +352,7 @@ impl Model {
                             t.focused = focus;
                         }
                         t.zoomed = None;
-                        self.panes.retain(|p| p.id != pane);
-                        fx.push(Effect::Kill(pane));
+                        self.remove_pane(pane, &mut fx);
                     }
                     Removal::NotFound => return Err(format!("no pane {pane}")),
                 }
@@ -374,12 +395,17 @@ impl Model {
         Ok(fx)
     }
 
+    fn remove_pane(&mut self, pane: PaneId, fx: &mut Vec<Effect>) {
+        self.panes.retain(|p| p.id != pane);
+        self.pane_options.remove(&pane);
+        fx.push(Effect::Kill(pane));
+    }
+
     fn remove_tab(&mut self, tab: TabId, fx: &mut Vec<Effect>) {
         let i = self.tab_idx(tab).expect("checked by caller");
         let t = self.tabs.remove(i);
         for p in t.root.leaves() {
-            self.panes.retain(|m| m.id != p);
-            fx.push(Effect::Kill(p));
+            self.remove_pane(p, fx);
         }
         let ws = self
             .ws_mut(t.workspace)
@@ -410,8 +436,7 @@ impl Model {
             let i = self.tab_idx(tab).expect("listed above");
             let t = self.tabs.remove(i);
             for p in t.root.leaves() {
-                self.panes.retain(|m| m.id != p);
-                fx.push(Effect::Kill(p));
+                self.remove_pane(p, fx);
             }
         }
         self.workspaces.retain(|w| w.id != id);
@@ -538,6 +563,7 @@ impl Model {
             workspaces,
             tabs: self.tabs.clone(),
             panes,
+            pane_options: self.pane_options.clone(),
             clock: self.clock,
         };
         serde_json::to_string_pretty(&saved).expect("model serializes")
@@ -576,6 +602,7 @@ impl Model {
         }
         let in_tree = |id: PaneId| saved.tabs.iter().any(|t| t.root.contains(id));
         saved.panes.retain(|p| in_tree(p.id));
+        saved.pane_options.retain(|id, _| in_tree(*id));
         saved.workspaces.iter_mut().for_each(|w| w.attached = false);
         saved.panes.iter_mut().for_each(|p| p.exit = None);
         let max = |it: &mut dyn Iterator<Item = u64>| it.max().unwrap_or(0) + 1;
@@ -587,6 +614,7 @@ impl Model {
             workspaces: saved.workspaces,
             tabs: saved.tabs,
             panes: saved.panes,
+            pane_options: saved.pane_options,
             clock: saved.clock,
         };
         if m.workspaces.is_empty() {
@@ -601,26 +629,32 @@ impl Model {
             .iter()
             .map(|p| Effect::Spawn {
                 pane: p.id,
-                spawn: SpawnOpts {
-                    cmdline: p.cmdline.clone(),
-                    // The last cwd may be a WSL path (its cmdline has its own --cd) or since deleted:
-                    // CreateProcess fails on either, so such a pane starts in the server's directory.
-                    cwd: p.cwd.clone().filter(|c| {
-                        std::path::Path::new(c).is_absolute() && std::path::Path::new(c).is_dir()
-                    }),
-                    // The server's own environment dates from its start (after `bratan-cli update`, from the pane
-                    // that ran it): take PATH and the rest from the registry, as new tabs do.
-                    env: crate::pty::registry_env().unwrap_or_default(),
-                    cols: 80,
-                    rows: 24,
-                    cell_w_px: 8,
-                    cell_h_px: 16,
-                    scrollback_lines: 10_000,
-                    default_fg: (255, 255, 255),
-                    default_bg: (0, 0, 0),
-                    palette: vec![],
-                    image_storage_limit: 320 * 1024 * 1024,
-                    agent_detect: vec![],
+                spawn: {
+                    // Layouts written before pane_options keep the previous restore defaults.
+                    let opts = self.pane_options.get(&p.id);
+                    SpawnOpts {
+                        cmdline: p.cmdline.clone(),
+                        // The last cwd may be a WSL path (its cmdline has its own --cd) or since deleted:
+                        // CreateProcess fails on either, so such a pane starts in the server's directory.
+                        cwd: p.cwd.clone().filter(|c| {
+                            std::path::Path::new(c).is_absolute()
+                                && std::path::Path::new(c).is_dir()
+                        }),
+                        // The server's own environment dates from its start (after `bratan-cli update`, from the pane
+                        // that ran it): take PATH and the rest from the registry, as new tabs do.
+                        env: crate::pty::registry_env().unwrap_or_default(),
+                        cols: 80,
+                        rows: 24,
+                        cell_w_px: 8,
+                        cell_h_px: 16,
+                        scrollback_lines: opts.map_or(10_000, |o| o.scrollback_lines),
+                        default_fg: (255, 255, 255),
+                        default_bg: (0, 0, 0),
+                        palette: vec![],
+                        image_storage_limit: opts
+                            .map_or(320 * 1024 * 1024, |o| o.image_storage_limit),
+                        agent_detect: opts.map(|o| o.agent_detect.clone()).unwrap_or_default(),
+                    }
                 },
             })
             .collect()

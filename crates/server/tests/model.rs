@@ -490,6 +490,56 @@ fn json_roundtrip_restores_tree_and_spawns_fresh_shells() {
 }
 
 #[test]
+fn restore_preserves_per_pane_limits_and_rules_without_saving_the_environment() {
+    let mut m = Model::new();
+    let (_, p1) = new_tab0(&mut m);
+    let mut opts = sp(None);
+    opts.scrollback_lines = 104_166;
+    opts.image_storage_limit = 16 * 1024 * 1024;
+    opts.agent_detect = vec![("demo".into(), "demo".into())];
+    opts.env.push(("TEST_ONLY_ENV".into(), "not-saved".into()));
+    let p2 = spawned(
+        &m.apply(ModelCmd::Split {
+            pane: p1,
+            axis: Axis::Horizontal,
+            new_first: false,
+            profile: "test".into(),
+            spawn: opts,
+        })
+        .unwrap(),
+    );
+    let json = m.to_json();
+    assert!(!json.contains("TEST_ONLY_ENV"));
+    let restored = Model::from_json(&json).unwrap();
+    let limits = |m: &Model, id| {
+        m.restore_effects()
+            .into_iter()
+            .find_map(|effect| match effect {
+                Effect::Spawn { pane, spawn } if pane == id => Some((
+                    spawn.scrollback_lines,
+                    spawn.image_storage_limit,
+                    spawn.agent_detect,
+                )),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert_eq!(limits(&restored, p1), (1000, 1 << 20, vec![]));
+    assert_eq!(
+        limits(&restored, p2),
+        (104_166, 16 << 20, vec![("demo".into(), "demo".into())])
+    );
+    let mut old: serde_json::Value = serde_json::from_str(&json).unwrap();
+    old.as_object_mut().unwrap().remove("pane_options");
+    assert_eq!(
+        limits(&Model::from_json(&old.to_string()).unwrap(), p2),
+        (10_000, 320 << 20, vec![])
+    );
+    m.apply(ModelCmd::ClosePane(p2)).unwrap();
+    assert!(!m.to_json().contains("demo"));
+}
+
+#[test]
 fn restore_never_hands_createprocess_a_directory_it_cannot_enter() {
     let mut m = Model::new();
     let (_, p1) = new_tab0(&mut m);

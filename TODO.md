@@ -12,9 +12,11 @@
 
 ## Fase 2 — Pulihkan ukuran, proses dan konfigurasi sesi
 
-- [ ] **[4. Ukuran saat workspace kembali](docs/audit-bratan-0.6.10.md#4-workspace-kembali-dengan-jumlah-kolom-milik-jendela-lain)** — Kosongkan cache `sent_size` saat jendela menerima workspace. Uji perpindahan A → B → A melalui pipe. Frame server harus berukuran 124 × 35 → 74 × 35 → 124 × 35 tanpa Resize berulang pada snapshot identik.
-- [ ] **[5. Restart shell](docs/audit-bratan-0.6.10.md#5-enter-menghapus-status-gagal-tanpa-memulai-shell)** — Hapus status keluar hanya setelah proses berhasil berjalan. Uji executable yang hilang, kegagalan restart PTY, Enter berulang dan percobaan ulang yang berhasil. Pastikan `List` tidak melaporkan shell aktif dengan PID 0.
-- [ ] **[6. Opsi panel setelah pemulihan](docs/audit-bratan-0.6.10.md#6-pemulihan-sesi-mengabaikan-tiga-opsi-panel)** — Tentukan apakah `restore_effects` mengikuti konfigurasi saat server dimulai atau opsi terakhir per panel. Terapkan pilihan itu untuk `scrollback-limit`, `image-storage-limit` dan `agent-detect`. Uji layout lama, batas gambar 16 MiB, satu aturan deteksi tambahan dan riwayat aktual di atas 10.000 baris.
+- [x] **[4. Ukuran saat workspace kembali](docs/audit-bratan-0.6.10.md#4-workspace-kembali-dengan-jumlah-kolom-milik-jendela-lain)** — Kosongkan cache `sent_size` saat jendela menerima workspace. Uji perpindahan A → B → A melalui pipe. Frame server harus berukuran 124 × 35 → 74 × 35 → 124 × 35 tanpa Resize berulang pada snapshot identik.
+- [x] **[5. Restart shell](docs/audit-bratan-0.6.10.md#5-enter-menghapus-status-gagal-tanpa-memulai-shell)** — Hapus status keluar hanya setelah proses berhasil berjalan. Uji executable yang hilang, kegagalan restart PTY, Enter berulang dan percobaan ulang yang berhasil. Pastikan `List` tidak melaporkan shell aktif dengan PID 0.
+- [x] **[6. Opsi panel setelah pemulihan](docs/audit-bratan-0.6.10.md#6-pemulihan-sesi-mengabaikan-tiga-opsi-panel)** — Tentukan apakah `restore_effects` mengikuti konfigurasi saat server dimulai atau opsi terakhir per panel. Terapkan pilihan itu untuk `scrollback-limit`, `image-storage-limit` dan `agent-detect`. Uji layout lama, batas gambar 16 MiB, satu aturan deteksi tambahan dan riwayat aktual di atas 10.000 baris.
+
+**Verifikasi fase 2.** Dua klien lewat pipe menerima frame 124 × 35 → 74 × 35 → 124 × 35 dan snapshot identik tidak mengirim Resize lagi. Lulus 114 tes tampilan dari biner tes terbaru di target standar karena Windows masih mengunci bratan.exe. Empat tes regresi server lulus, termasuk percobaan ulang setelah executable atau direktori kerja kembali dan akses ke baris pertama setelah memulihkan 11.000 baris. Layout menyimpan tiga opsi terakhir tiap panel tanpa environment. Layout lama tetap memakai 10.000 baris, 320 MiB dan tanpa aturan tambahan.
 
 ## Fase 3 — Pertahankan status agen saat paste dibatalkan
 

@@ -245,6 +245,7 @@ fn serve(
         pipe: pipe.clone(),
         clients: HashMap::new(),
         panes: HashMap::new(),
+        failed_starts: HashMap::new(),
         model,
         layout,
         saved_rev,
@@ -290,6 +291,8 @@ struct Server {
     clients: HashMap<ClientId, Client>,
     /// Running panes. A pane in the model without a handle failed to start.
     panes: HashMap<PaneId, PaneHandle>,
+    /// Launch options for panes that never acquired a handle. Keep the environment in memory only.
+    failed_starts: HashMap<PaneId, PaneOptions>,
     model: Model,
     layout: Option<PathBuf>,
     saved_rev: u64,
@@ -770,7 +773,6 @@ impl Server {
                 if !self.owns_pane(id, pane) {
                     return;
                 }
-                let restart = matches!(cmd, PaneCmd::Restart);
                 let typing = match &cmd {
                     PaneCmd::Key(k) => k.action != bratan_proto::KeyAction::Release,
                     PaneCmd::Text(_) | PaneCmd::Paste(_) | PaneCmd::PasteConfirmed(_) => true,
@@ -781,9 +783,8 @@ impl Server {
                 }
                 if let Some(h) = self.panes.get(&pane) {
                     let _ = h.send(cmd);
-                }
-                if restart && self.model.clear_exit(pane) {
-                    self.push_snapshot();
+                } else {
+                    self.failed_pane_cmd(pane, cmd);
                 }
             }
             ClientMsg::Kill { pane } => {
@@ -882,6 +883,7 @@ impl Server {
                 Effect::Kill(pane) => {
                     // Dropping the handle shuts the pane down; its Job Object kills the shell tree.
                     self.panes.remove(&pane);
+                    self.failed_starts.remove(&pane);
                     self.agents.remove(&pane);
                     for c in self.clients.values_mut() {
                         c.subs.remove(&pane);
@@ -930,7 +932,40 @@ impl Server {
             agent_detect: spawn.agent_detect,
             restore: self.snapshot_path(pane).filter(|p| p.exists()),
         };
-        match crate::pane::start_pane(opts, adopted) {
+        self.launch(pane, opts, adopted);
+    }
+
+    fn failed_pane_cmd(&mut self, pane: PaneId, cmd: PaneCmd) {
+        let Some(opts) = self.failed_starts.get_mut(&pane) else {
+            return;
+        };
+        match cmd {
+            PaneCmd::Restart => {
+                let opts = self.failed_starts.remove(&pane).unwrap();
+                self.launch(pane, opts, None);
+                self.push_snapshot();
+            }
+            // The window already considers these settings sent when it retries.
+            PaneCmd::Resize {
+                cols,
+                rows,
+                cell_w_px,
+                cell_h_px,
+            } => {
+                (opts.cols, opts.rows, opts.cell_w_px, opts.cell_h_px) =
+                    (cols, rows, cell_w_px, cell_h_px);
+            }
+            PaneCmd::SetColors { fg, bg, palette } => {
+                (opts.default_fg, opts.default_bg, opts.palette) = (fg, bg, palette);
+            }
+            _ => {}
+        }
+    }
+
+    fn launch(&mut self, pane: PaneId, opts: PaneOptions, adopted: Option<Pty>) {
+        let retryable = adopted.is_none();
+        let opts = Arc::new(opts);
+        match crate::pane::start_pane(opts.clone(), adopted) {
             Ok(handle) => {
                 let events = handle.events.clone();
                 let tx = self.tx.clone();
@@ -942,8 +977,14 @@ impl Server {
                     }
                 });
                 self.panes.insert(pane, handle);
+                if self.model.clear_exit(pane) {
+                    self.model.note_title(pane, String::new());
+                }
             }
             Err(e) => {
+                if retryable {
+                    self.failed_starts.insert(pane, Arc::unwrap_or_clone(opts));
+                }
                 tracing::warn!("pane {pane}: could not start shell: {e}");
                 self.model.note_title(pane, format!("could not start: {e}"));
                 self.model.note_exit(pane, 1);
@@ -1090,6 +1131,12 @@ impl Server {
         }
         if ev == PaneEvent::ScrollbackSaved {
             return; // only awaited during a server stop
+        }
+        if ev == PaneEvent::Restarted {
+            if self.model.clear_exit(pane) {
+                self.push_snapshot();
+            }
+            return;
         }
         if let PaneEvent::Agent(sig) = ev {
             return self.agent_signal(pane, None, sig, Source::Passive);

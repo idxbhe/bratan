@@ -30,6 +30,7 @@ use crate::frame_build::build_frame;
 use crate::keymap::{self, to_ghostty_key};
 use crate::pty::{Pty, clamp_size};
 
+#[derive(Clone)]
 pub struct PaneOptions {
     pub cmdline: String,
     pub cwd: Option<PathBuf>,
@@ -177,10 +178,10 @@ impl FramePacer {
 }
 
 pub fn spawn_pane(opts: PaneOptions) -> io::Result<PaneHandle> {
-    start_pane(opts, None)
+    start_pane(Arc::new(opts), None)
 }
 
-pub(crate) fn start_pane(opts: PaneOptions, adopted: Option<Pty>) -> io::Result<PaneHandle> {
+pub(crate) fn start_pane(opts: Arc<PaneOptions>, adopted: Option<Pty>) -> io::Result<PaneHandle> {
     let (cmd_tx, cmd_rx) = unbounded();
     let (ev_tx, ev_rx) = unbounded();
     let (init_tx, init_rx) = bounded(1);
@@ -226,7 +227,7 @@ struct Outbox {
 const HOLD_MAX: Duration = Duration::from_secs(1);
 
 struct Pane {
-    opts: PaneOptions,
+    opts: Arc<PaneOptions>,
     activity: Arc<Mutex<PaneActivity>>,
     pty: Pty,
     chunks: Receiver<PtyChunk>,
@@ -268,7 +269,11 @@ fn rgb((r, g, b): (u8, u8, u8)) -> RgbColor {
 }
 
 impl Pane {
-    fn new(opts: PaneOptions, events: Sender<PaneEvent>, adopted: Option<Pty>) -> io::Result<Pane> {
+    fn new(
+        opts: Arc<PaneOptions>,
+        events: Sender<PaneEvent>,
+        adopted: Option<Pty>,
+    ) -> io::Result<Pane> {
         let (cols, rows) = clamp_size(opts.cols, opts.rows);
         let (pty, chunks) = match adopted {
             Some(pty) => {
@@ -725,6 +730,10 @@ impl Pane {
     }
 
     fn restart(&mut self) {
+        // Enter can repeat before the window sees the successful restart.
+        if !self.exited {
+            return;
+        }
         let (cols, rows, _, _) = self.size;
         match start_pty(&self.opts, cols, rows) {
             Ok((pty, chunks)) => {
@@ -736,6 +745,7 @@ impl Pane {
                 self.exited = false;
                 self.force_full = true;
                 self.changed = true;
+                let _ = self.events.send(PaneEvent::Restarted);
             }
             Err(e) => tracing::warn!("pane restart failed: {e}"),
         }

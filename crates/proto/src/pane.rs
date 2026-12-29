@@ -91,6 +91,9 @@ pub enum PaneEvent {
     AgentProcess(Option<String>),
     /// A `SaveScrollback` finished (written or failed; the server only waits for it).
     ScrollbackSaved,
+    /// Internal acknowledgement from the pane thread. Never sent over IPC.
+    #[serde(skip)]
+    Restarted,
 }
 
 /// An agent event, from a hook (`bratan-cli hook`) or seen in the terminal. Messages are untrusted text.

@@ -1395,6 +1395,8 @@ impl WindowView {
     pub fn set_workspace(&mut self, ws: WorkspaceId) {
         self.paste_dialog = None;
         self.colored.clear();
+        // Another owner may have resized these panes since our last attachment.
+        self.sent_size.clear();
         self.workspace = Some(ws);
         self.first_tab = 0;
         self.last_tab_layout = None;
