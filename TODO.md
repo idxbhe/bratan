@@ -1,46 +1,33 @@
-# Bratan — rencana pengembangan antarmuka
+# Bratan — tindak lanjut audit 0.6.10
 
-## Fase 0 — Audit dan optimasi pengujian
+[Audit lengkap](docs/audit-bratan-0.6.10.md) memuat bukti, langkah reproduksi dan hasil pengukuran. Nomor 1–7 dan huruf A–D mengikuti laporan. Mulai dari fase 1. Tandai setiap butir setelah perubahan dan pengujiannya selesai.
 
-- [x] Periksa tes usang dan duplikasi di seluruh workspace. Dari 780 tes Rust, tidak ada isi tes yang identik setelah normalisasi spasi. Dua tes input saat output padat kini berbagi fungsi pengukuran dan tetap menguji kondisi dengan dan tanpa pencarian.
-- [x] Pisahkan pengujian fungsional dari empat pengukuran latensi untuk pengembangan lokal melalui mode `Functional` dan `Performance`.
-- [x] Sediakan [perintah pengujian](README.md#choosing-a-test-suite) melalui `scripts/test.ps1` dengan mode `Quick`, `Tabs`, `Settings`, dan `Paste`.
-- [x] Cocokkan daftar tes `Functional` dan `Performance` dengan `Full`. Seluruh 780 tes tercakup tanpa tumpang tindih, termasuk tujuh tes khusus WSL dan COM yang dilewati secara bawaan. CI dan alur rilis tetap menjalankan seluruh workspace.
+## Fase 1 — Cegah salah input, panic dan hilangnya perubahan Settings
 
-Catatan verifikasi Fase 0 — Keempat tes latensi lulus saat dijalankan terpisah. Pada pengulangan `Full`, `remote_input_round_trip_is_fast` mencatat p99 sebesar 3,36 ms, melewati batas 3 ms. Ambang tetap dipertahankan.
+- [ ] **[1. Fokus panel saat zoom](docs/audit-bratan-0.6.10.md#1-fokus-dan-panel-yang-diperbesar-bisa-berbeda)** — Selaraskan `focused` dan `zoomed` saat fokus berpindah dan saat memuat layout lama. Uji Next, Previous, klik agen dan buka ulang sesi. Panel tujuan input harus terlihat dan menerima frame.
+- [ ] **[2. Posisi gulir tab](docs/audit-bratan-0.6.10.md#2-posisi-gulir-tab-lama-bisa-menyebabkan-panic)** — Reset posisi gulir saat workspace dilepas. Dengan 12 tab dan empat slot terlihat, pastikan `bar_slots()` aman dipanggil sebelum dan sesudah snapshot berikutnya. Uji Settings aktif dan di latar. Pertahankan gulir manual selama workspace tetap sama.
+- [ ] **[3. Penyimpanan Settings](docs/audit-bratan-0.6.10.md#3-dua-perubahan-settings-yang-berbeda-bisa-saling-menimpa)** — Lindungi seluruh transaksi baca, ubah dan simpan lintas proses di `edit::write`. Uji dua penulis yang tumpang tindih. Jika keduanya sukses, `font-size = 16` dan `paste-warning = false` harus tersimpan bersama. Periksa juga impor profil, komentar, encoding, symlink dan file hanya-baca.
 
-## Fase 1 — Menu konteks tab
+## Fase 2 — Pulihkan ukuran, proses dan konfigurasi sesi
 
-- [x] Tambahkan **Duplicate Tab** ke menu klik kanan tab terminal. Buka sesi baru dengan profil dan direktori kerja tab sumber jika tersedia.
-- [x] Tambahkan **Split Tab** ke menu yang sama. Gunakan mekanisme split yang sudah ada untuk membuat panel baru di tab tersebut.
-- [x] Uji klik kanan pada tab aktif dan tab lain. Pastikan tindakan berlaku pada tab yang diklik, opsi terminal tidak muncul di tab Settings, dan Rename serta Close tetap berfungsi.
+- [ ] **[4. Ukuran saat workspace kembali](docs/audit-bratan-0.6.10.md#4-workspace-kembali-dengan-jumlah-kolom-milik-jendela-lain)** — Kosongkan cache `sent_size` saat jendela menerima workspace. Uji perpindahan A → B → A melalui pipe. Frame server harus berukuran 124 × 35 → 74 × 35 → 124 × 35 tanpa Resize berulang pada snapshot identik.
+- [ ] **[5. Restart shell](docs/audit-bratan-0.6.10.md#5-enter-menghapus-status-gagal-tanpa-memulai-shell)** — Hapus status keluar hanya setelah proses berhasil berjalan. Uji executable yang hilang, kegagalan restart PTY, Enter berulang dan percobaan ulang yang berhasil. Pastikan `List` tidak melaporkan shell aktif dengan PID 0.
+- [ ] **[6. Opsi panel setelah pemulihan](docs/audit-bratan-0.6.10.md#6-pemulihan-sesi-mengabaikan-tiga-opsi-panel)** — Tentukan apakah `restore_effects` mengikuti konfigurasi saat server dimulai atau opsi terakhir per panel. Terapkan pilihan itu untuk `scrollback-limit`, `image-storage-limit` dan `agent-detect`. Uji layout lama, batas gambar 16 MiB, satu aturan deteksi tambahan dan riwayat aktual di atas 10.000 baris.
 
-Catatan verifikasi Fase 1 — Seluruh 203 tes dalam rangkaian `Tabs` lulus saat keenam biner tes dijalankan berurutan. Uji klik kanan di Windows juga lulus untuk tab aktif, tab lain, dan Settings. Pada tab dengan beberapa panel, Duplicate dan Split mengikuti panel yang terakhir fokus di tab tersebut.
+## Fase 3 — Pertahankan status agen saat paste dibatalkan
 
-## Fase 2 — Lebar dan pengguliran tab
+- [ ] **[7. Paste Warning dan status Ask](docs/audit-bratan-0.6.10.md#7-cancel-menghapus-tanda-agen-menunggu-jawaban)** — Panggil `typed` untuk paste setelah teks diteruskan ke PTY. Pastikan Cancel, Esc dan tombol tutup mempertahankan `(Asking, true)`. Uji paste terkonfirmasi, satu baris dan Paste Warning Off. Masing-masing harus mengirim teks tepat sekali ke panel asal dan memperbarui status agen.
 
-- [x] Tetapkan lebar minimum tab agar judul dan tombol tutup tetap terbaca saat banyak tab terbuka. Sesuaikan dengan skala layar dan batas lebar dari konfigurasi.
-- [x] Aktifkan pengguliran horizontal saat tab tidak lagi muat. Dukung roda tetikus dan tampilkan tab aktif secara otomatis saat pengguna membuka atau berpindah tab.
-- [x] Perbarui ekspektasi tab padat di `crates/client/tests/chrome.rs` dan `crates/client/tests/view.rs` saat pengguliran tersedia. Uji lebar minimum dan akses ke tab di luar layar.
-- [x] Uji saat jendela dipersempit, diperlebar, dan setelah tab ditutup. Pastikan klik, menu konteks, dan tombol tutup tetap mengenai tab yang tepat setelah digulir.
+## Fase 4 — Kurangi penyalinan dan alokasi saat mengirim dan menggambar frame
 
-Catatan verifikasi Fase 2 — Uji Windows dengan lima tab lulus pada lebar 1.000 dan 476 piksel. Roda vertikal dan horizontal, pemilihan tab, Rename, dan tombol tutup mengenai tab yang diharapkan setelah pengguliran.
+- [ ] **[A. Pengiriman event](docs/audit-bratan-0.6.10.md#a-pindahkan-event-asli-ke-penerima-terakhir)** — Pindahkan event asli ke penerima terakhir di `Server::pane_event`. Uji nol, satu dan beberapa penerima serta antrean penuh. Untuk satu penerima, pastikan tidak ada klon event dan urutan upload gambar, frame, lalu Ready tetap benar.
+- [ ] **[C. Warna antarmuka](docs/audit-bratan-0.6.10.md#c-ambil-dua-warna-tanpa-membangun-palet)** — Ambil warna teks dan latar di `App::render` tanpa membuat palet 256 entri. Bandingkan warna sebelum dan sesudah untuk profil tanpa skema, skema yang hilang dan pergantian tema. Pastikan panel baru dan `SetColors` tetap menerima palet lengkap.
 
-## Fase 3 — Tata letak dan kontrol Settings
+## Fase 5 — Optimalkan indikator agen dan penyimpanan layout
 
-- [x] Sembunyikan sidebar utama saat tab Settings aktif. Pulihkan kondisi sidebar sebelumnya ketika pengguna kembali ke tab terminal.
-- [x] Perlebar navigasi samping di dalam Settings agar label kategori terbaca. Pastikan area konten tetap dapat digunakan pada jendela sempit.
-- [x] Tambahkan jarak antara indikator pilihan dan isi item yang dipilih. Pertahankan perataan label saat pilihan berubah.
-- [x] Tambahkan tombol panah kiri dan kanan pada kontrol **On/Off**. Kedua tombol mengubah nilai dan tetap mendukung navigasi keyboard.
-- [x] Uji perpindahan tab, kategori, dan nilai On/Off dengan tetikus serta keyboard pada beberapa skala layar.
+- [ ] **[B. Indikator perhatian](docs/audit-bratan-0.6.10.md#b-hitung-indikator-dari-panel-yang-membutuhkan-perhatian)** — Hitung indikator dari panel dengan `attention = true`. Cocokkan hasil dengan implementasi lama pada 8.192 kombinasi, perpindahan tab dan pelepasan agen. Pertahankan urutan sidebar, ikon dan animasi. Bandingkan waktu pada 8, 64 dan 256 tab dengan beban agen yang sama.
+- [ ] **[D. Penulisan layout](docs/audit-bratan-0.6.10.md#d-hindari-menulis-ulang-layout-ketika-hanya-status-sementara-berubah)** — Pisahkan penanda perubahan permanen dari revisi snapshot. Hitung operasi simpan saat hanya status agen atau tanda belum dibaca berubah. Targetnya nol penulisan tambahan. Uji perubahan judul, direktori, struktur tab, urutan workspace, percobaan ulang setelah gagal dan penyimpanan terakhir saat server berhenti.
 
-Catatan verifikasi Fase 3 — Seluruh 210 tes dalam rangkaian `Settings` lulus saat kelima biner tes dijalankan berurutan. Tes tata letak dan interaksi mencakup skala 100%, 125%, 150%, dan 200%. Uji Windows pada skala 100% dengan lebar 1.000 dan 476 piksel memeriksa navigasi, perubahan nilai melalui tetikus dan keyboard, serta pemulihan sidebar.
+## Verifikasi tiap fase
 
-## Fase 4 — Pengaturan dan dialog Paste Warning
-
-- [x] Tambahkan **Paste Warning** ke Settings memakai kontrol On/Off dari fase 3. Gunakan On sebagai nilai awal agar perilaku konfigurasi lama tetap sama. Simpan pilihan setelah aplikasi ditutup.
-- [x] Saat On, pertahankan kondisi pemicu konfirmasi yang sudah ada. Saat Off, teruskan paste tanpa dialog.
-- [x] Ganti dialog bawaan Windows dengan dialog yang mengikuti tema, tipografi, dan gaya tombol Bratan. Tampilkan jumlah baris, pratinjau teks, serta tombol **Paste** dan **Cancel**.
-- [x] Uji kedua nilai setelah aplikasi dibuka ulang. Pastikan Paste mengirim teks lengkap tepat sekali ke panel asal, sedangkan Cancel, Esc, dan menutup dialog tidak mengirim teks apa pun.
-
-Catatan verifikasi Fase 4 — Seluruh 327 tes unik dari rangkaian `Paste`, `Settings`, dan `Tabs` lulus saat biner tes dijalankan berurutan. Uji Windows mencakup tiga peluncuran aplikasi, dua panel, teks melebihi panjang pratinjau, pengulangan Enter, serta pembatalan melalui Cancel, Esc, tombol ×, dan penutupan jendela.
+Tambahkan tes regresi untuk setiap bug. Jalankan [rangkaian tes terkait](README.md#choosing-a-test-suite) secara berurutan dan catat hasilnya. Untuk optimisasi, bandingkan sebelum dan sesudah pada profil debug dengan beban yang sama. Pisahkan waktu fungsi yang diukur dari performa aplikasi secara keseluruhan.
