@@ -1797,6 +1797,84 @@ fn agents_snap(a: [Option<AgentInfo>; 4]) -> ModelSnapshot {
 }
 
 #[test]
+fn attention_dots_match_badges_in_all_mixed_layout_states() {
+    use bratan_client::motion::Dot;
+    use bratan_server::model::Model;
+    use std::collections::HashSet;
+
+    fn check(v: &WindowView) {
+        let mut expected = HashSet::new();
+        for t in &v.snapshot().tabs {
+            if v.tab_agent(t.id).is_some_and(|a| a.attention) {
+                expected.insert(Dot::Tab(t.id));
+            }
+        }
+        for w in v.sidebar_rows().into_iter().filter(|w| w.attention) {
+            expected.insert(Dot::Workspace(w.id));
+        }
+        for row in v.agent_rows().into_iter().filter(|r| r.agent.attention) {
+            expected.insert(Dot::Agent(row.pane));
+        }
+        assert_eq!(v.attention_dots(), expected);
+    }
+
+    let mut v = with_sidebar();
+    let c = ctx();
+    let mut m = Model::new();
+    let spawn = c.spawn(&c.profiles[1], None, (80, 24), (8, 16));
+    for _ in 0..5 {
+        m.apply(ModelCmd::NewTab {
+            workspace: 1,
+            profile: "cmd".into(),
+            spawn: spawn.clone(),
+        })
+        .unwrap();
+    }
+    for layout in ["grid", "cols", "rows"] {
+        m.apply(ModelCmd::NewWorkspace {
+            name: None,
+            root_dir: None,
+            profile: "cmd".into(),
+            layout: layout.into(),
+            spawn: spawn.clone(),
+        })
+        .unwrap();
+    }
+    let mut s = m.snapshot();
+    assert_eq!(s.panes.len(), 13);
+    for mask in 0..8192 {
+        for (i, p) in s.panes.iter_mut().enumerate() {
+            let attention = mask & (1 << i) != 0;
+            p.agent = if i % 2 == 0 {
+                agent(AgentState::Working, attention, p.id)
+            } else if attention {
+                agent(AgentState::Asking, true, p.id)
+            } else {
+                None
+            };
+        }
+        v.on_snapshot(s.clone(), &c);
+        check(&v);
+    }
+    m.note_agent(1, agent(AgentState::Asking, true, 1));
+    m.apply(ModelCmd::MoveTab {
+        tab: 1,
+        to: 2,
+        index: None,
+    })
+    .unwrap();
+    v.on_snapshot(m.snapshot(), &c);
+    check(&v);
+    assert_eq!(
+        v.attention_dots(),
+        HashSet::from([Dot::Tab(1), Dot::Agent(1), Dot::Workspace(2)])
+    );
+    m.note_agent(1, None);
+    v.on_snapshot(m.snapshot(), &c);
+    assert!(v.attention_dots().is_empty());
+}
+
+#[test]
 fn agent_rows_sorted_waiting_oldest_first_then_working_then_idle() {
     let mut v = with_sidebar();
     v.on_snapshot(

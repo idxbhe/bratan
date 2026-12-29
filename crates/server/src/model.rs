@@ -26,6 +26,7 @@ pub enum Effect {
 
 pub struct Model {
     rev: u64,
+    layout_rev: u64,
     workspaces: Vec<Workspace>,
     tabs: Vec<Tab>,
     panes: Vec<PaneMeta>,
@@ -34,6 +35,11 @@ pub struct Model {
     next_tab: TabId,
     next_pane: PaneId,
     clock: u64,
+}
+
+enum Change {
+    LiveOnly,
+    Layout,
 }
 
 /// What `layout.json` holds.
@@ -66,6 +72,7 @@ impl Model {
     pub fn new() -> Model {
         let mut m = Model {
             rev: 0,
+            layout_rev: 0,
             workspaces: vec![],
             tabs: vec![],
             panes: vec![],
@@ -103,6 +110,11 @@ impl Model {
         self.rev
     }
 
+    /// Snapshot revision of the last change that is part of layout.json.
+    pub fn layout_rev(&self) -> u64 {
+        self.layout_rev
+    }
+
     pub fn has_workspace(&self, id: WorkspaceId) -> bool {
         self.workspaces.iter().any(|w| w.id == id)
     }
@@ -124,19 +136,22 @@ impl Model {
         if let Some(w) = self.workspaces.iter_mut().find(|w| w.id == id) {
             w.quick = true;
         }
-        self.touch();
+        self.touch(Change::Layout);
         id
     }
 
     /// A workspace with no tabs; the window that gets it opens the first tab.
     pub fn new_empty_workspace(&mut self) -> WorkspaceId {
         let id = self.add_workspace(None, None, "");
-        self.touch();
+        self.touch(Change::Layout);
         id
     }
 
-    fn touch(&mut self) {
+    fn touch(&mut self, change: Change) {
         self.rev += 1;
+        if matches!(change, Change::Layout) {
+            self.layout_rev = self.rev;
+        }
     }
 
     fn add_workspace(
@@ -391,7 +406,7 @@ impl Model {
                 };
             }
         }
-        self.touch();
+        self.touch(Change::Layout);
         Ok(fx)
     }
 
@@ -474,27 +489,33 @@ impl Model {
 
     /// Record a title change; true when the snapshot changed.
     pub fn note_title(&mut self, pane: PaneId, title: String) -> bool {
-        self.edit_meta(pane, |p| (p.title != title).then(|| p.title = title))
+        self.edit_meta(pane, Change::Layout, |p| {
+            (p.title != title).then(|| p.title = title)
+        })
     }
 
     pub fn note_cwd(&mut self, pane: PaneId, cwd: String) -> bool {
-        self.edit_meta(pane, |p| {
+        self.edit_meta(pane, Change::Layout, |p| {
             (p.cwd.as_deref() != Some(cwd.as_str())).then(|| p.cwd = Some(cwd))
         })
     }
 
     pub fn note_exit(&mut self, pane: PaneId, code: u32) -> bool {
-        self.edit_meta(pane, |p| {
+        self.edit_meta(pane, Change::Layout, |p| {
             (p.exit != Some(code)).then(|| p.exit = Some(code))
         })
     }
 
     pub fn note_agent(&mut self, pane: PaneId, agent: Option<AgentInfo>) -> bool {
-        self.edit_meta(pane, |p| (p.agent != agent).then(|| p.agent = agent))
+        self.edit_meta(pane, Change::LiveOnly, |p| {
+            (p.agent != agent).then(|| p.agent = agent)
+        })
     }
 
     pub fn note_notification(&mut self, pane: PaneId) -> bool {
-        self.edit_meta(pane, |p| (!p.unread).then(|| p.unread = true))
+        self.edit_meta(pane, Change::LiveOnly, |p| {
+            (!p.unread).then(|| p.unread = true)
+        })
     }
 
     /// Seeing a tab acknowledges all its splits, independently of agent attention.
@@ -513,30 +534,35 @@ impl Model {
             }
         }
         if changed {
-            self.touch();
+            self.touch(Change::LiveOnly);
         }
         changed
     }
 
     pub fn clear_exit(&mut self, pane: PaneId) -> bool {
-        self.edit_meta(pane, |p| p.exit.take().map(drop))
+        self.edit_meta(pane, Change::Layout, |p| p.exit.take().map(drop))
     }
 
-    fn edit_meta(&mut self, pane: PaneId, f: impl FnOnce(&mut PaneMeta) -> Option<()>) -> bool {
+    fn edit_meta(
+        &mut self,
+        pane: PaneId,
+        change: Change,
+        f: impl FnOnce(&mut PaneMeta) -> Option<()>,
+    ) -> bool {
         let changed = self.pane_mut(pane).is_some_and(|p| f(p).is_some());
         if changed {
-            self.touch();
+            self.touch(change);
         }
         changed
     }
 
     pub fn set_attached(&mut self, ws: WorkspaceId, attached: bool) {
-        self.clock += 1;
-        let stamp = self.clock;
+        let stamp = self.clock + 1;
         if let Ok(w) = self.ws_mut(ws) {
             w.attached = attached;
             w.last_used = stamp;
-            self.touch();
+            self.clock = stamp;
+            self.touch(Change::Layout);
         }
     }
 
@@ -608,6 +634,7 @@ impl Model {
         let max = |it: &mut dyn Iterator<Item = u64>| it.max().unwrap_or(0) + 1;
         let mut m = Model {
             rev: 0,
+            layout_rev: 0,
             next_ws: max(&mut saved.workspaces.iter().map(|w| w.id)),
             next_tab: max(&mut saved.tabs.iter().map(|t| t.id)),
             next_pane: max(&mut saved.panes.iter().map(|p| p.id)),

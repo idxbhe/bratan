@@ -2622,26 +2622,7 @@ impl App {
         self.motion.hover(hovered.as_ref(), now);
         if self.view.workspace().is_some() {
             // Every attention dot the model lights, drawn or not: a pulse marks only new attention.
-            let snap = self.view.snapshot();
-            let tabs = snap
-                .tabs
-                .iter()
-                .filter(|t| self.view.tab_agent(t.id).is_some_and(|a| a.attention))
-                .map(|t| Dot::Tab(t.id));
-            let ws = self
-                .view
-                .sidebar_rows()
-                .into_iter()
-                .filter(|r| r.attention)
-                .map(|r| Dot::Workspace(r.id));
-            let agents = self
-                .view
-                .agent_rows()
-                .into_iter()
-                .filter(|r| r.agent.attention)
-                .map(|r| Dot::Agent(r.pane));
-            self.motion
-                .set_lit(tabs.chain(ws).chain(agents).collect(), now);
+            self.motion.set_lit(self.view.attention_dots(), now);
         }
         // `agent-tab-pulse`: tabs whose agent needs the user breathe until it is answered.
         let needs_user = self

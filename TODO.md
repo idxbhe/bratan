@@ -33,8 +33,20 @@
 
 ## Fase 5 — Optimalkan indikator agen dan penyimpanan layout
 
-- [ ] **[B. Indikator perhatian](docs/audit-bratan-0.6.10.md#b-hitung-indikator-dari-panel-yang-membutuhkan-perhatian)** — Hitung indikator dari panel dengan `attention = true`. Cocokkan hasil dengan implementasi lama pada 8.192 kombinasi, perpindahan tab dan pelepasan agen. Pertahankan urutan sidebar, ikon dan animasi. Bandingkan waktu pada 8, 64 dan 256 tab dengan beban agen yang sama.
-- [ ] **[D. Penulisan layout](docs/audit-bratan-0.6.10.md#d-hindari-menulis-ulang-layout-ketika-hanya-status-sementara-berubah)** — Pisahkan penanda perubahan permanen dari revisi snapshot. Hitung operasi simpan saat hanya status agen atau tanda belum dibaca berubah. Targetnya nol penulisan tambahan. Uji perubahan judul, direktori, struktur tab, urutan workspace, percobaan ulang setelah gagal dan penyimpanan terakhir saat server berhenti.
+- [x] **[B. Indikator perhatian](docs/audit-bratan-0.6.10.md#b-hitung-indikator-dari-panel-yang-membutuhkan-perhatian)** — Hitung indikator dari panel dengan `attention = true`. Cocokkan hasil dengan implementasi lama pada 8.192 kombinasi, perpindahan tab dan pelepasan agen. Pertahankan urutan sidebar, ikon dan animasi. Bandingkan waktu pada 8, 64 dan 256 tab dengan beban agen yang sama.
+- [x] **[D. Penulisan layout](docs/audit-bratan-0.6.10.md#d-hindari-menulis-ulang-layout-ketika-hanya-status-sementara-berubah)** — Pisahkan penanda perubahan permanen dari revisi snapshot. Hitung operasi simpan saat hanya status agen atau tanda belum dibaca berubah. Targetnya nol penulisan tambahan. Uji perubahan judul, direktori, struktur tab, urutan workspace, percobaan ulang setelah gagal dan penyimpanan terakhir saat server berhenti.
+
+**Verifikasi fase 5.** Himpunan indikator cocok pada 8.192 kombinasi, sesudah memindahkan tab dan sesudah melepas agen. Perubahan tanda belum dibaca dan status Ask sebelumnya mengganti file layout dengan isi identik. Setelah perbaikan, tidak ada penulisan tambahan selama server berjalan. Uji revisi layout, percobaan ulang, penundaan simpan dan simpan terakhir saat berhenti lulus.
+
+Median waktu menghitung himpunan indikator dalam µs per panggilan, sebelum → sesudah. Beban debug sama dengan audit, 11 kelompok untuk setiap kombinasi. Pengukuran ini tidak mencakup penggambaran frame.
+
+| Tab | Tanpa agen | Satu agen tiap 16 tab | Semua tab |
+| ---: | ---: | ---: | ---: |
+| 8 | 13,87 → 0,33 | 16,09 → 3,11 | 56,51 → 40,04 |
+| 64 | 166,15 → 1,57 | 81,53 → 12,45 | 453,23 → 350,64 |
+| 256 | 1.404,00 → 5,67 | 947,88 → 117,50 | 2.908,50 → 1.832,69 |
+
+**Pemeriksaan akhir fase 2–5.** Lulus 127 tes integrasi server, 36 tes agen dan protokol, 181 tes klien dan 13 tes unit pustaka. Dua tes COM diabaikan. Clippy lulus untuk seluruh workspace. Pada pengujian awal, p99 perjalanan pulang-pergi input lewat pipe 3,95 ms melebihi batas 3 ms. Tiga percobaan terpisah menghasilkan 2,68, 1,82 dan 4,82 ms. Pengulangan seluruh 57 tes sesi lulus dengan batas asli. Uji latensi UI mencatat median 724 µs untuk 35 frame. Windows masih mengunci executable utama sehingga pengujian klien memakai biner terbaru hasil Cargo di target standar.
 
 ## Verifikasi tiap fase
 

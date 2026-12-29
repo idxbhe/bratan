@@ -276,7 +276,7 @@ struct Server {
     failed_starts: HashMap<PaneId, PaneOptions>,
     model: Model,
     layout: Option<PathBuf>,
-    saved_rev: u64,
+    saved_layout_rev: u64,
     save_due: Option<Instant>,
     /// The coding agent in each pane that has one (spec §5.3).
     agents: HashMap<PaneId, Agent>,
@@ -302,7 +302,7 @@ impl Server {
             clients: HashMap::new(),
             panes: HashMap::new(),
             failed_starts: HashMap::new(),
-            saved_rev: model.rev(),
+            saved_layout_rev: model.layout_rev(),
             model,
             layout,
             save_due: None,
@@ -389,7 +389,7 @@ impl Server {
                 return;
             }
             if self.layout.is_some()
-                && self.model.rev() != self.saved_rev
+                && self.model.layout_rev() != self.saved_layout_rev
                 && self.save_due.is_none()
             {
                 self.save_due = Some(Instant::now() + SAVE_DELAY);
@@ -415,7 +415,7 @@ impl Server {
             std::fs::rename(&tmp, path)
         };
         match write() {
-            Ok(()) => self.saved_rev = self.model.rev(),
+            Ok(()) => self.saved_layout_rev = self.model.layout_rev(),
             Err(e) => {
                 tracing::warn!("saving layout {}: {e}", path.display());
                 self.save_due = Some(Instant::now() + SAVE_DELAY);

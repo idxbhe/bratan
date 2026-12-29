@@ -490,6 +490,45 @@ fn json_roundtrip_restores_tree_and_spawns_fresh_shells() {
 }
 
 #[test]
+fn layout_revision_tracks_persisted_fields_and_workspace_recency() {
+    let mut m = Model::new();
+    let (tab, pane) = new_tab0(&mut m);
+    let saved = m.layout_rev();
+    let json = m.to_json();
+    for _ in 0..16 {
+        assert!(m.note_notification(pane));
+        assert!(m.tab_seen(tab));
+    }
+    assert_eq!(m.layout_rev(), saved);
+    assert_eq!(m.rev(), saved + 32);
+    assert_eq!(m.to_json(), json);
+
+    let mut last = saved;
+    let mut persisted = |m: &Model| {
+        assert!(m.layout_rev() > last);
+        assert_eq!(m.layout_rev(), m.rev());
+        last = m.layout_rev();
+    };
+    m.note_title(pane, "shell".into());
+    persisted(&m);
+    m.note_cwd(pane, "work".into());
+    persisted(&m);
+    let second = split(&mut m, pane, Axis::Vertical);
+    persisted(&m);
+    m.apply(ModelCmd::ClosePane(second)).unwrap();
+    persisted(&m);
+    let other = m.new_empty_workspace();
+    persisted(&m);
+    m.set_attached(other, true);
+    persisted(&m);
+    m.set_attached(other, false);
+    persisted(&m);
+    let restored = Model::from_json(&m.to_json()).unwrap();
+    assert_eq!(restored.most_recent_detached(), Some(other));
+    assert_eq!(restored.layout_rev(), 0);
+}
+
+#[test]
 fn restore_preserves_per_pane_limits_and_rules_without_saving_the_environment() {
     let mut m = Model::new();
     let (_, p1) = new_tab0(&mut m);

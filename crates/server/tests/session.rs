@@ -1633,6 +1633,45 @@ fn turn_end_in_a_background_window_counts_as_unseen() {
 }
 
 #[test]
+fn live_notifications_do_not_rewrite_the_layout() {
+    let path = layout_path("live-only");
+    let pipe = unique();
+    let server = spawn_server_thread_at(&pipe, Some(path.clone())).unwrap();
+    let mut c = Client::gui(&pipe);
+    c.attach_window(None);
+    let (tab, pane) = c.new_tab(&emit("bel"));
+    assert!(c.wait_snapshot(secs(5), |s| {
+        s.pane(pane).is_some_and(|p| p.exit.is_some() && p.unread)
+    }));
+    let after_debounce = |c: &mut Client| {
+        thread::sleep(Duration::from_millis(1500));
+        c.list(); // wait for any in-progress rename
+        std::fs::metadata(&path).unwrap().modified().unwrap()
+    };
+    let saved = after_debounce(&mut c);
+    let bytes = std::fs::read(&path).unwrap();
+    c.send(ClientMsg::Foreground(true));
+    c.send(ClientMsg::TabSeen(tab));
+    assert!(c.wait_snapshot(secs(5), |s| !s.pane(pane).unwrap().unread));
+    hook(&pipe, pane, ask("waiting"));
+    assert!(c.wait_snapshot(secs(5), |s| agent_state(s, pane)
+        == Some((AgentState::Asking, true))));
+    let after = after_debounce(&mut c);
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    assert_eq!(after, saved, "live changes rewrote identical layout bytes");
+
+    // Stop before the debounce deadline. The last durable change must still reach disk.
+    c.model(ModelCmd::RenameTab(tab, Some("final-name".into())))
+        .unwrap();
+    stop_and_join(&pipe, server);
+    assert!(
+        std::fs::read_to_string(path)
+            .unwrap()
+            .contains("final-name")
+    );
+}
+
+#[test]
 fn agents_are_not_saved_in_the_layout() {
     let path = layout_path("agents");
     let pipe = unique();

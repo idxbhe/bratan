@@ -17,6 +17,7 @@ use bratan_server::profile::{Profile, process_cwd, resolve, spawn_command};
 
 use crate::chrome::{self, Chrome, Hit, HitCtx, Regions};
 use crate::font_table::FontId;
+use crate::motion::Dot;
 use crate::new_tab_menu::{MenuLayout, NewTabMenu};
 use crate::palette::{
     Choice, Mode, Palette, SHOWN, TAB_MENU, TabMenuAction, move_tab_items, palette_items,
@@ -1145,6 +1146,22 @@ impl WindowView {
             .and_then(SettingsView::list)
             .and_then(|l| l.scrollbar_until());
         tip.into_iter().chain(grace).chain(scrollbar).min()
+    }
+
+    /// A tab's badge prioritizes attention over every other agent state. Any waiting
+    /// pane therefore lights its tab and workspace, even when the sidebar is hidden.
+    pub fn attention_dots(&self) -> HashSet<Dot> {
+        let mut lit = HashSet::new();
+        for pane in &self.snap.panes {
+            if pane.agent.as_ref().is_some_and(|a| a.attention)
+                && let Some(tab) = self.snap.tabs.iter().find(|t| t.root.contains(pane.id))
+            {
+                lit.insert(Dot::Agent(pane.id));
+                lit.insert(Dot::Tab(tab.id));
+                lit.insert(Dot::Workspace(tab.workspace));
+            }
+        }
+        lit
     }
 
     pub fn sidebar_rows(&self) -> Vec<SidebarRow> {
