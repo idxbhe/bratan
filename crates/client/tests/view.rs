@@ -2500,6 +2500,37 @@ fn split_keeps_focused_cwd_not_profile_dir() {
 }
 
 #[test]
+fn chrome_colors_follow_theme_changes_and_panes_keep_the_full_palette() {
+    let mut c = ctx_profiles();
+    let check = |c: &SpawnCtx, profile, expected| {
+        let pair = c.chrome_colors(profile);
+        assert_eq!(pair, expected);
+        let PaneCmd::SetColors { fg, bg, palette } = c.set_colors(profile) else {
+            panic!()
+        };
+        assert_eq!(pair, (fg, bg));
+        assert_eq!(palette.len(), 256);
+        let spawn = c.spawn(c.profile(Some(profile)), None, (80, 24), (8, 16));
+        assert_eq!(pair, (spawn.default_fg, spawn.default_bg));
+        assert_eq!(spawn.palette, palette);
+        palette
+    };
+    let rgb = bratan_config::Rgb;
+    c.config.foreground = rgb(20, 21, 22);
+    c.config.background = rgb(23, 24, 25);
+    let global = ((20, 21, 22), (23, 24, 25));
+    let plain = check(&c, "pwsh", global);
+    let mine = check(&c, "cmd", ((1, 2, 3), (4, 5, 6)));
+    assert_eq!(mine[..16], [(9, 9, 9); 16]);
+    assert_eq!(mine[16..], plain[16..]);
+    c.schemes.get_mut("Mine").unwrap().bg = rgb(30, 31, 32);
+    check(&c, "cmd", ((1, 2, 3), (30, 31, 32)));
+    c.schemes.clear();
+    assert_eq!(check(&c, "cmd", global), plain);
+    assert_eq!(c.chrome_colors("unknown"), global);
+}
+
+#[test]
 fn subscription_colors_follow_each_panes_profile() {
     let mut v = view();
     let msgs = v.on_snapshot(snap(10), &ctx_profiles());

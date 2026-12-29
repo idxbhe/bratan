@@ -26,8 +26,10 @@
 
 ## Fase 4 — Kurangi penyalinan dan alokasi saat mengirim dan menggambar frame
 
-- [ ] **[A. Pengiriman event](docs/audit-bratan-0.6.10.md#a-pindahkan-event-asli-ke-penerima-terakhir)** — Pindahkan event asli ke penerima terakhir di `Server::pane_event`. Uji nol, satu dan beberapa penerima serta antrean penuh. Untuk satu penerima, pastikan tidak ada klon event dan urutan upload gambar, frame, lalu Ready tetap benar.
-- [ ] **[C. Warna antarmuka](docs/audit-bratan-0.6.10.md#c-ambil-dua-warna-tanpa-membangun-palet)** — Ambil warna teks dan latar di `App::render` tanpa membuat palet 256 entri. Bandingkan warna sebelum dan sesudah untuk profil tanpa skema, skema yang hilang dan pergantian tema. Pastikan panel baru dan `SetColors` tetap menerima palet lengkap.
+- [x] **[A. Pengiriman event](docs/audit-bratan-0.6.10.md#a-pindahkan-event-asli-ke-penerima-terakhir)** — Pindahkan event asli ke penerima terakhir di `Server::pane_event`. Uji nol, satu dan beberapa penerima serta antrean penuh. Untuk satu penerima, pastikan tidak ada klon event dan urutan upload gambar, frame, lalu Ready tetap benar.
+- [x] **[C. Warna antarmuka](docs/audit-bratan-0.6.10.md#c-ambil-dua-warna-tanpa-membangun-palet)** — Ambil warna teks dan latar di `App::render` tanpa membuat palet 256 entri. Bandingkan warna sebelum dan sesudah untuk profil tanpa skema, skema yang hilang dan pergantian tema. Pastikan panel baru dan `SetColors` tetap menerima palet lengkap.
+
+**Verifikasi fase 4.** Lulus 115 tes tampilan dan lima tes pengiriman, urutan gambar dan antrean. Pada 0, 1 dan 3 penerima, jumlah salinan adalah 0, 0 dan 2. Median debug pembentukan satu pesan gambar (31 sampel) turun dari 426,1 ke 0,3 µs untuk 512 × 512 dan dari 6.304,5 ke 0,4 µs untuk 1.920 × 1.080. Pengambilan dua warna dengan skema turun dari 18,14 ke 0,57 µs dan tanpa skema dari 15,95 ke 0,17 µs (median 11 kelompok × 10.000 panggilan). Angka ini hanya mengukur fungsi terkait, di luar IPC dan GPU.
 
 ## Fase 5 — Optimalkan indikator agen dan penyimpanan layout
 

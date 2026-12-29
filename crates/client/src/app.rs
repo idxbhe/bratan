@@ -2580,10 +2580,7 @@ impl App {
             .active_tab()
             .and_then(|t| self.view.tab_profile(t.id));
         let (fg, bg) = active_profile
-            .map(|profile| {
-                let (fg, bg, _) = self.spawn_ctx.colors(profile);
-                (fg, bg)
-            })
+            .map(|profile| self.spawn_ctx.chrome_colors(profile))
             .unwrap_or((rgb(c.foreground), rgb(c.background)));
         let accent = c.selection_background.map_or(fg, rgb);
         let col = chrome_colors(bg, fg, accent);

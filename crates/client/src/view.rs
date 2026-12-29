@@ -72,25 +72,32 @@ impl SpawnCtx {
         )
     }
 
-    /// Foreground, background and 256-colour palette for a pane of `profile`: its scheme over the
-    /// global colours, or the global colours when it has none (or no longer exists).
-    pub fn colors(&self, profile: &str) -> (Rgb8, Rgb8, Vec<Rgb8>) {
-        let c = &self.config;
-        let rgb = |p: bratan_config::Rgb| (p.0, p.1, p.2);
-        let mut palette = c.palette;
+    fn resolve_colors(&self, profile: &str) -> (Rgb8, Rgb8, Option<&Scheme>) {
         let scheme = self
             .profiles
             .iter()
             .find(|p| p.name == profile)
             .and_then(|p| self.schemes.get(p.scheme.as_deref()?));
-        let (fg, bg) = match scheme {
-            Some(s) => {
-                palette[..16].copy_from_slice(&s.palette);
-                (s.fg, s.bg)
-            }
-            None => (c.foreground, c.background),
-        };
-        (rgb(fg), rgb(bg), palette.iter().copied().map(rgb).collect())
+        let (fg, bg) = scheme.map_or((self.config.foreground, self.config.background), |s| {
+            (s.fg, s.bg)
+        });
+        ((fg.0, fg.1, fg.2), (bg.0, bg.1, bg.2), scheme)
+    }
+
+    /// The window chrome needs only the active profile's foreground and background.
+    pub fn chrome_colors(&self, profile: &str) -> (Rgb8, Rgb8) {
+        let (fg, bg, _) = self.resolve_colors(profile);
+        (fg, bg)
+    }
+
+    /// Terminal panes also need all 256 colours, with scheme overrides for the first 16.
+    pub fn colors(&self, profile: &str) -> (Rgb8, Rgb8, Vec<Rgb8>) {
+        let (fg, bg, scheme) = self.resolve_colors(profile);
+        let mut palette = self.config.palette;
+        if let Some(s) = scheme {
+            palette[..16].copy_from_slice(&s.palette);
+        }
+        (fg, bg, palette.iter().map(|p| (p.0, p.1, p.2)).collect())
     }
 
     pub fn set_colors(&self, profile: &str) -> PaneCmd {

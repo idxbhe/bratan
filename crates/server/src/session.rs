@@ -238,26 +238,7 @@ fn serve(
     if let Some(l) = &layout {
         remove_stale_snapshots(l, &model);
     }
-    let saved_rev = model.rev();
-    let now = Instant::now();
-    let mut server = Server {
-        tx,
-        pipe: pipe.clone(),
-        clients: HashMap::new(),
-        panes: HashMap::new(),
-        failed_starts: HashMap::new(),
-        model,
-        layout,
-        saved_rev,
-        save_due: None,
-        agents: HashMap::new(),
-        push_due: None,
-        last_push: now,
-        epoch: now,
-        exit_when_idle: false,
-        stop_due: false,
-        pending_handoff: None,
-    };
+    let mut server = Server::new(tx, pipe.clone(), model, layout);
     if let Some((pty, title, spawn)) = handoff {
         // Model::new already provides a workspace. Leaving it empty would
         // move the window there and start a new shell when the console exits.
@@ -313,6 +294,45 @@ struct Server {
 }
 
 impl Server {
+    fn new(tx: Sender<Ev>, pipe: String, model: Model, layout: Option<PathBuf>) -> Self {
+        let now = Instant::now();
+        Self {
+            tx,
+            pipe,
+            clients: HashMap::new(),
+            panes: HashMap::new(),
+            failed_starts: HashMap::new(),
+            saved_rev: model.rev(),
+            model,
+            layout,
+            save_due: None,
+            agents: HashMap::new(),
+            push_due: None,
+            last_push: now,
+            epoch: now,
+            exit_when_idle: false,
+            stop_due: false,
+            pending_handoff: None,
+        }
+    }
+
+    fn connected(&mut self, id: ClientId, tx: Sender<ServerMsg>) {
+        self.clients.insert(
+            id,
+            Client {
+                tx,
+                kind: None,
+                workspace: None,
+                subs: HashSet::new(),
+                refused: false,
+                focused_at: None,
+                foreground: false,
+                watch: false,
+                quick: false,
+            },
+        );
+    }
+
     fn restore(&mut self) {
         let fx = self.model.restore_effects();
         self.run_effects(fx);
@@ -341,22 +361,7 @@ impl Server {
                 },
             };
             match ev {
-                Ev::Connected(id, tx) => {
-                    self.clients.insert(
-                        id,
-                        Client {
-                            tx,
-                            kind: None,
-                            workspace: None,
-                            subs: HashSet::new(),
-                            refused: false,
-                            focused_at: None,
-                            foreground: false,
-                            watch: false,
-                            quick: false,
-                        },
-                    );
-                }
+                Ev::Connected(id, tx) => self.connected(id, tx),
                 Ev::Gone(id) => self.drop_client(id, true),
                 Ev::Pane(pane, ev) => self.pane_event(pane, ev),
                 // A greeted GUI or CLI client; a hook may only send agent events (see `client_msg`).
@@ -1183,6 +1188,10 @@ impl Server {
         } else if changed {
             self.push_snapshot();
         }
+        self.forward_event(pane, ev);
+    }
+
+    fn forward_event(&mut self, pane: PaneId, ev: PaneEvent) {
         // Frames and images only go to windows that draw this pane; everything else to the workspace's window.
         let subscribed_only = matches!(
             ev,
@@ -1207,7 +1216,10 @@ impl Server {
             })
             .map(|(&id, _)| id)
             .collect();
-        for id in to {
+        let Some((&last, rest)) = to.split_last() else {
+            return;
+        };
+        for &id in rest {
             self.send(
                 id,
                 ServerMsg::Event {
@@ -1216,5 +1228,76 @@ impl Server {
                 },
             );
         }
+        self.send(last, ServerMsg::Event { pane, ev });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn subscribe(server: &mut Server, id: ClientId, pane: PaneId) -> Receiver<ServerMsg> {
+        let (tx, rx) = bounded(1);
+        server.connected(id, tx);
+        let c = server.clients.get_mut(&id).unwrap();
+        c.kind = Some(ClientKind::Gui);
+        c.subs.insert(pane);
+        rx
+    }
+
+    fn upload() -> PaneEvent {
+        PaneEvent::ImageUpload {
+            image_id: 1,
+            width: 1,
+            height: 1,
+            rgba: vec![1, 2, 3, 255],
+        }
+    }
+
+    #[test]
+    fn exactly_one_subscriber_gets_the_original_image_buffer() {
+        for count in [0, 1, 3] {
+            let mut server = Server::new(unbounded().0, String::new(), Model::new(), None);
+            let other = subscribe(&mut server, 9, 2);
+            let clients: Vec<_> = (0..count).map(|id| subscribe(&mut server, id, 1)).collect();
+            let ev = upload();
+            let PaneEvent::ImageUpload { ref rgba, .. } = ev else {
+                unreachable!()
+            };
+            let original = rgba.as_ptr();
+            server.forward_event(1, ev);
+            assert!(other.is_empty());
+            let mut moved = 0;
+            for rx in clients {
+                let ServerMsg::Event { pane: 1, ev } = rx.try_recv().unwrap() else {
+                    panic!()
+                };
+                assert_eq!(ev, upload());
+                let PaneEvent::ImageUpload { rgba, .. } = ev else {
+                    unreachable!()
+                };
+                moved += usize::from(rgba.as_ptr() == original);
+            }
+            assert_eq!(moved, usize::from(count > 0));
+        }
+    }
+
+    #[test]
+    fn a_full_queue_detaches_only_the_slow_subscriber() {
+        let mut server = Server::new(unbounded().0, String::new(), Model::new(), None);
+        let slow = subscribe(&mut server, 1, 1);
+        let fast = subscribe(&mut server, 2, 1);
+        server.send(1, ServerMsg::Panes(vec![]));
+        server.forward_event(1, upload());
+        assert!(!server.clients.contains_key(&1));
+        assert!(server.clients.contains_key(&2));
+        assert!(matches!(slow.try_recv(), Ok(ServerMsg::Panes(_))));
+        assert_eq!(
+            fast.try_recv().unwrap(),
+            ServerMsg::Event {
+                pane: 1,
+                ev: upload()
+            }
+        );
     }
 }

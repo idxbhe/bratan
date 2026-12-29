@@ -866,6 +866,56 @@ fn exited_pane_survives_detach() {
 }
 
 #[test]
+fn image_upload_precedes_placement_and_ready_allows_the_next_frame() {
+    let pipe = unique();
+    let server = spawn_server_thread(&pipe).unwrap();
+    let mut c = Client::gui(&pipe);
+    c.attach_window(None);
+    let (_, pane) = c.new_tab(&emit("kitty"));
+    c.subscribe(&[pane]);
+    let mut uploaded = false;
+    let mut placed = None;
+    let deadline = Instant::now() + secs(5);
+    loop {
+        match c
+            .next(deadline.saturating_duration_since(Instant::now()))
+            .expect("image frame")
+        {
+            ServerMsg::Event {
+                ev: PaneEvent::ImageUpload { rgba, .. },
+                ..
+            } => {
+                assert_eq!(rgba, [0, 0, 0, 255]);
+                uploaded = true;
+            }
+            ServerMsg::Event {
+                ev: PaneEvent::Frame(f),
+                ..
+            } => {
+                if !f.images.is_empty() {
+                    assert!(uploaded);
+                    if let Some(first) = placed {
+                        assert!(f.seq > first);
+                        break;
+                    }
+                    placed = Some(f.seq);
+                    c.send(ClientMsg::Cmd {
+                        pane,
+                        cmd: PaneCmd::Redraw,
+                    });
+                }
+                c.send(ClientMsg::Cmd {
+                    pane,
+                    cmd: PaneCmd::Ready(f.seq),
+                });
+            }
+            _ => {}
+        }
+    }
+    stop_and_join(&pipe, server);
+}
+
+#[test]
 fn slow_client_survives_input_burst_and_keeps_shell_on_hard_overflow() {
     let pipe = server();
     let (mut r, mut w) = connect(&pipe).unwrap().split();
