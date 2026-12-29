@@ -290,6 +290,7 @@ fn relayout_sends_resize_only_on_cell_change() {
 fn zoomed_tab_shows_only_the_zoomed_pane() {
     let mut v = view();
     let mut s = snap(10);
+    s.tabs[0].focused = 1;
     s.tabs[0].zoomed = Some(1);
     let msgs = v.on_snapshot(s, &ctx());
     assert_eq!(subscribes(&msgs), vec![vec![1]]);
@@ -306,6 +307,66 @@ fn zoomed_tab_shows_only_the_zoomed_pane() {
         )]
     );
     assert!(v.dividers().is_empty());
+}
+
+#[test]
+fn zoomed_split_navigation_keeps_input_visible_and_subscribed() {
+    use bratan_server::model::Model;
+
+    let c = ctx();
+    let mut v = view();
+    let mut m = Model::new();
+    let spawn = c.spawn(c.profile(None), None, (80, 24), (8, 16));
+    m.apply(ModelCmd::NewTab {
+        workspace: 1,
+        profile: "pwsh".into(),
+        spawn: spawn.clone(),
+    })
+    .unwrap();
+    m.apply(ModelCmd::Split {
+        pane: 1,
+        axis: Axis::Horizontal,
+        new_first: false,
+        profile: "pwsh".into(),
+        spawn,
+    })
+    .unwrap();
+    m.apply(ModelCmd::ToggleZoom(1)).unwrap();
+    v.on_snapshot(m.snapshot(), &c);
+
+    for (target, expected) in [
+        (Some(SplitTarget::Next), 1),
+        (Some(SplitTarget::Previous), 2),
+        (None, 1), // Click an agent in the other split.
+    ] {
+        let msgs = match target {
+            Some(dir) => v.action(Action::GotoSplit(dir), &c).msgs,
+            None => v.focus_pane(expected),
+        };
+        for msg in msgs {
+            let ClientMsg::Model(command) = msg else {
+                panic!("unexpected message")
+            };
+            m.apply(command).unwrap();
+        }
+        m = Model::from_json(&m.to_json()).unwrap();
+        let out = v.on_snapshot(m.snapshot(), &c);
+        assert_eq!(subscribes(&out), vec![vec![expected]]);
+        assert_eq!(v.visible(), vec![(expected, v.regions().content)]);
+        let input = PaneCmd::Text("x".into());
+        assert_eq!(v.input(input.clone()), Some(cmd(expected, input)));
+    }
+}
+
+#[test]
+fn older_server_snapshot_shows_the_input_target_when_zoomed() {
+    let mut v = view();
+    let mut s = snap(10);
+    s.tabs[0].zoomed = Some(1);
+    let msgs = v.on_snapshot(s, &ctx());
+    assert_eq!(v.focused(), Some(2));
+    assert_eq!(v.visible(), vec![(2, v.regions().content)]);
+    assert_eq!(subscribes(&msgs), vec![vec![2]]);
 }
 
 #[test]
@@ -1041,6 +1102,40 @@ fn next_previous_workspace_wrap() {
     };
     assert_eq!(v.action(Action::NextWorkspace, &ctx()).msgs, attach(2));
     assert_eq!(v.action(Action::PreviousWorkspace, &ctx()).msgs, attach(3));
+}
+
+#[test]
+fn taking_a_scrolled_workspace_leaves_only_settings_until_the_next_snapshot() {
+    use bratan_client::settings::{SettingsView, Sources};
+    let c = ctx();
+    for active in [true, false] {
+        let mut v = view();
+        let mut g = geom();
+        g.client.0 = 600;
+        v.set_geometry(g);
+        let mut s = many_tabs(21);
+        s.workspaces[0].tabs.truncate(12);
+        s.tabs.truncate(12);
+        s.panes.retain(|p| p.id <= 21);
+        v.on_snapshot(s.clone(), &c);
+        v.open_settings(SettingsView::new(Sources::default(), vec![]));
+        if !active {
+            v.hide_settings();
+        }
+        assert_eq!(v.bar_slots().0.len(), 4);
+        assert_ne!(v.tab_layout().0[0].0, 10);
+        v.on_workspace_taken(1);
+        for _ in 0..2 {
+            let slots = v.bar_slots().0;
+            assert_eq!(slots.len(), 1);
+            assert_eq!(slots[0].0, None);
+            v.on_snapshot(s.clone(), &c);
+        }
+        v.set_workspace(1);
+        v.on_snapshot(s, &c);
+        assert_eq!(v.bar_slots().0.len(), 4);
+        assert_eq!(v.settings().is_some(), active);
+    }
 }
 
 #[test]

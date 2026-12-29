@@ -356,6 +356,29 @@ fn zoom_toggles_and_split_close_clears_zoom() {
 }
 
 #[test]
+fn focus_moves_zoom_and_repairs_stale_saved_zoom() {
+    let mut m = Model::new();
+    let (tab, left) = new_tab0(&mut m);
+    let right = split(&mut m, left, Axis::Horizontal);
+    m.apply(ModelCmd::ToggleZoom(tab)).unwrap();
+    m.apply(ModelCmd::FocusPane(left)).unwrap();
+    let snap = m.snapshot();
+    let t = snap.tab(tab).unwrap();
+    assert_eq!((t.focused, t.zoomed), (left, Some(left)));
+
+    // Old layouts could keep a different (or missing) pane in zoomed.
+    let mut saved: serde_json::Value = serde_json::from_str(&m.to_json()).unwrap();
+    for stale in [right, 999] {
+        saved["tabs"][0]["zoomed"] = stale.into();
+        let mut restored = Model::from_json(&saved.to_string()).unwrap();
+        assert_eq!(restored.snapshot().tab(tab).unwrap().zoomed, Some(left));
+        restored.apply(ModelCmd::ToggleZoom(tab)).unwrap();
+        restored.apply(ModelCmd::FocusPane(right)).unwrap();
+        assert_eq!(restored.snapshot().tab(tab).unwrap().zoomed, None);
+    }
+}
+
+#[test]
 fn unknown_ids_are_errors_not_panics() {
     let mut m = Model::new();
     let ws = ws0(&m);

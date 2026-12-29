@@ -1366,6 +1366,9 @@ impl WindowView {
             return Vec::new();
         }
         self.workspace = None;
+        // Settings can still be drawn before the next workspace snapshot.
+        self.first_tab = 0;
+        self.last_tab_layout = None;
         self.paste_dialog = None;
         self.requested_tab_for = None;
         self.subscribed.clear();
@@ -1564,9 +1567,11 @@ impl WindowView {
 
     fn pane_rects(&self, tab: &Tab) -> Vec<(PaneId, Rect)> {
         let content = self.terminal_content();
-        match tab.zoomed.filter(|z| tab.root.contains(*z)) {
-            Some(z) => vec![(z, content)],
-            None => tab.root.layout(content, 1, self.min_px(tab)),
+        // An older server may still report the previous zoom after FocusPane.
+        if tab.zoomed.is_some() && tab.root.contains(tab.focused) {
+            vec![(tab.focused, content)]
+        } else {
+            tab.root.layout(content, 1, self.min_px(tab))
         }
     }
 

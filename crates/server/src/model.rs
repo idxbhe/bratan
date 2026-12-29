@@ -338,8 +338,10 @@ impl Model {
             }
             ModelCmd::FocusPane(pane) => {
                 let i = self.tab_of_pane(pane)?;
-                self.tabs[i].focused = pane;
-                let (tab, ws) = (self.tabs[i].id, self.tabs[i].workspace);
+                let t = &mut self.tabs[i];
+                t.focused = pane;
+                t.zoomed = t.zoomed.map(|_| pane);
+                let (tab, ws) = (t.id, t.workspace);
                 self.ws_mut(ws)?.active_tab = Some(tab);
             }
             ModelCmd::SetRatio { tab, path, ratio } => {
@@ -557,12 +559,14 @@ impl Model {
                 }
             }
         }
-        for t in &saved.tabs {
+        for t in &mut saved.tabs {
             let leaves = t.root.leaves();
             if !saved.workspaces.iter().any(|w| w.id == t.workspace) || !leaves.contains(&t.focused)
             {
                 return Err(format!("tab {} is inconsistent", t.id));
             }
+            // Older versions could move keyboard focus without moving the zoom.
+            t.zoomed = t.zoomed.map(|_| t.focused);
             if let Some(p) = leaves
                 .iter()
                 .find(|p| !saved.panes.iter().any(|m| m.id == **p))
