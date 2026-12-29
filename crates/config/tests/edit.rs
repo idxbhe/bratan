@@ -153,6 +153,98 @@ fn write_reads_the_file_fresh() {
 }
 
 #[test]
+fn overlapping_settings_writes_preserve_both_changes_across_processes() {
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    const CHILD_DIR: &str = "BRATAN_TEST_EDIT_CHILD_DIR";
+    if let Some(dir) = std::env::var_os(CHILD_DIR) {
+        let dir = PathBuf::from(dir);
+        std::fs::write(dir.join("ready"), "").unwrap();
+        write(&dir.join("config"), |s| {
+            set(s, "paste-warning", "false", Which::Last)
+        })
+        .unwrap();
+        return;
+    }
+
+    let dir = temp("overlap");
+    let path = dir.join("config");
+    std::fs::write(&path, "# keep\nfont-size = 12\npaste-warning = true\n").unwrap();
+    let mut child = None;
+    write(&path, |s| {
+        // Start the second writer after the first one has read the old contents.
+        let mut other = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "overlapping_settings_writes_preserve_both_changes_across_processes",
+                "--test-threads=1",
+            ])
+            .env(CHILD_DIR, &dir)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let start = Instant::now();
+        while !dir.join("ready").exists() {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Without serialization the second edit can finish and be overwritten.
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(
+            other.try_wait().unwrap().is_none(),
+            "second writer finished early"
+        );
+        child = Some(other);
+        set(s, "font-size", "16", Which::Last)
+    })
+    .unwrap();
+    let mut child = child.unwrap();
+    let start = Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if start.elapsed() > Duration::from_secs(10) {
+            let _ = child.kill();
+            panic!("second writer stuck");
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(child.wait().unwrap().success());
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        "# keep\nfont-size = 16\npaste-warning = false\n"
+    );
+}
+
+#[test]
+fn busy_writer_reports_contention_and_allows_retry_after_release() {
+    let p = temp("busy").join("config");
+    write(&p, |s| {
+        let err = write(&p, |_| panic!("must not edit while locked")).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::WouldBlock);
+        set(s, "font-size", "16", Which::Last)
+    })
+    .unwrap();
+    write(&p, |s| set(s, "paste-warning", "false", Which::Last)).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(p).unwrap(),
+        format!("{HEADER}\nfont-size = 16\npaste-warning = false\n")
+    );
+}
+
+#[test]
+fn write_reports_an_external_change_instead_of_overwriting_it() {
+    let p = temp("external").join("config");
+    std::fs::write(&p, "font-size = 12\n").unwrap();
+    let result = write(&p, |s| {
+        std::fs::write(&p, "font-size = 14\n").unwrap();
+        set(s, "paste-warning", "false", Which::Last)
+    });
+    assert!(result.is_err());
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "font-size = 14\n");
+    assert!(!p.with_extension("tmp").exists());
+}
+
+#[test]
 fn write_keeps_utf16() {
     let p = temp("u16").join("config");
     let enc = |s: &str| {

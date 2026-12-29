@@ -1,7 +1,9 @@
 //! In-place edits of the config file for the settings panel: only the edited key's lines change, and
 //! the file keeps its comments, order, line endings and encoding.
+use std::fs::{self, File, TryLockError};
 use std::io::{Error, ErrorKind, Result};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 /// The first line of a config file that Settings creates.
 pub const HEADER: &str = "# Bratan config — edited by hand and by Settings (ctrl+comma)";
@@ -110,7 +112,10 @@ enum Encoding {
     Utf16Be,
 }
 
-fn decode(bytes: &[u8]) -> Result<(String, Encoding)> {
+fn decode(bytes: Option<&[u8]>) -> Result<(String, Encoding)> {
+    let Some(bytes) = bytes else {
+        return Ok((format!("{HEADER}\n"), Encoding::Utf8));
+    };
     let utf16 = |be: bool| {
         if !bytes.len().is_multiple_of(2) {
             return Err(Error::new(
@@ -138,32 +143,67 @@ fn decode(bytes: &[u8]) -> Result<(String, Encoding)> {
     }
 }
 
-fn read_enc(path: &Path) -> Result<(String, Encoding)> {
-    match std::fs::read(path) {
-        Ok(b) => decode(&b),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok((format!("{HEADER}\n"), Encoding::Utf8)),
+fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(b) => Ok(Some(b)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
     }
 }
 
 /// The file's text. A missing file reads as just the header; a UTF-8 BOM stays as `\u{feff}`.
 pub fn read(path: &Path) -> Result<String> {
-    read_enc(path).map(|(s, _)| s)
+    decode(read_bytes(path)?.as_deref()).map(|(s, _)| s)
+}
+
+// The config itself is replaced by rename. Keep the lock file in place so
+// writers waiting on an open handle and new writers always lock the same file.
+fn lock_writer(path: &Path) -> Result<File> {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".bratan.lock");
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(name)?;
+    // Settings saves on the UI thread. Don't block it indefinitely on another process.
+    let start = Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(TryLockError::Error(e)) => return Err(e),
+            Err(TryLockError::WouldBlock) if start.elapsed() < Duration::from_millis(500) => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(TryLockError::WouldBlock) => {
+                return Err(Error::new(
+                    ErrorKind::WouldBlock,
+                    "another window is saving the config file. Please try again",
+                ));
+            }
+        }
+    }
 }
 
 /// Read the file fresh, apply `edit`, and replace the file atomically in its own encoding.
 pub fn write(path: &Path, edit: impl FnOnce(&str) -> String) -> Result<()> {
     // Write through a symlinked config (dotfiles) rather than replacing the link with a file.
-    let resolved = std::fs::canonicalize(path).ok();
+    let resolved = fs::canonicalize(path).ok();
     let path = resolved.as_deref().unwrap_or(path);
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        fs::create_dir_all(dir)?;
+    }
+    let _lock = lock_writer(path)?;
     // A rename replaces a read-only file on NTFS, so check first.
-    if std::fs::metadata(path).is_ok_and(|m| m.permissions().readonly()) {
+    if fs::metadata(path).is_ok_and(|m| m.permissions().readonly()) {
         return Err(Error::new(
             ErrorKind::PermissionDenied,
             "the config file is read-only",
         ));
     }
-    let (src, enc) = read_enc(path)?;
+    let original = read_bytes(path)?;
+    let (src, enc) = decode(original.as_deref())?;
     let text = edit(&src);
     let bytes: Vec<u8> = match enc {
         Encoding::Utf8 => text.into_bytes(),
@@ -176,16 +216,21 @@ pub fn write(path: &Path, edit: impl FnOnce(&str) -> String) -> Result<()> {
             .chain(text.encode_utf16().flat_map(u16::to_be_bytes))
             .collect(),
     };
-    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir)?;
-    }
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
     // `rename` is MoveFileExW(MOVEFILE_REPLACE_EXISTING) on Windows.
-    let r = std::fs::write(&tmp, &bytes).and_then(|()| std::fs::rename(&tmp, path));
+    let r = fs::write(&tmp, &bytes).and_then(|()| {
+        // External editors don't take our lock. Check as late as possible.
+        if read_bytes(path)? != original {
+            return Err(Error::other(
+                "the config file changed while saving. Please try again",
+            ));
+        }
+        fs::rename(&tmp, path)
+    });
     if r.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+        let _ = fs::remove_file(&tmp);
     }
     r
 }

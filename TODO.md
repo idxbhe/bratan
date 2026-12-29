@@ -1,12 +1,14 @@
 # Bratan — tindak lanjut audit 0.6.10
 
-[Audit lengkap](docs/audit-bratan-0.6.10.md) memuat bukti, langkah reproduksi dan hasil pengukuran. Nomor 1–7 dan huruf A–D mengikuti laporan. Mulai dari fase 1. Tandai setiap butir setelah perubahan dan pengujiannya selesai.
+[Audit lengkap](docs/audit-bratan-0.6.10.md) memuat bukti, langkah reproduksi dan hasil pengukuran. Nomor 1–7 dan huruf A–D mengikuti laporan. Tandai setiap butir setelah perubahan dan pengujiannya selesai.
 
 ## Fase 1 — Cegah salah input, panic dan hilangnya perubahan Settings
 
-- [ ] **[1. Fokus panel saat zoom](docs/audit-bratan-0.6.10.md#1-fokus-dan-panel-yang-diperbesar-bisa-berbeda)** — Selaraskan `focused` dan `zoomed` saat fokus berpindah dan saat memuat layout lama. Uji Next, Previous, klik agen dan buka ulang sesi. Panel tujuan input harus terlihat dan menerima frame.
-- [ ] **[2. Posisi gulir tab](docs/audit-bratan-0.6.10.md#2-posisi-gulir-tab-lama-bisa-menyebabkan-panic)** — Reset posisi gulir saat workspace dilepas. Dengan 12 tab dan empat slot terlihat, pastikan `bar_slots()` aman dipanggil sebelum dan sesudah snapshot berikutnya. Uji Settings aktif dan di latar. Pertahankan gulir manual selama workspace tetap sama.
-- [ ] **[3. Penyimpanan Settings](docs/audit-bratan-0.6.10.md#3-dua-perubahan-settings-yang-berbeda-bisa-saling-menimpa)** — Lindungi seluruh transaksi baca, ubah dan simpan lintas proses di `edit::write`. Uji dua penulis yang tumpang tindih. Jika keduanya sukses, `font-size = 16` dan `paste-warning = false` harus tersimpan bersama. Periksa juga impor profil, komentar, encoding, symlink dan file hanya-baca.
+- [x] **[1. Fokus panel saat zoom](docs/audit-bratan-0.6.10.md#1-fokus-dan-panel-yang-diperbesar-bisa-berbeda)** — Selaraskan `focused` dan `zoomed` saat fokus berpindah dan saat memuat layout lama. Uji Next, Previous, klik agen dan buka ulang sesi. Panel tujuan input harus terlihat dan menerima frame.
+- [x] **[2. Posisi gulir tab](docs/audit-bratan-0.6.10.md#2-posisi-gulir-tab-lama-bisa-menyebabkan-panic)** — Reset posisi gulir saat workspace dilepas. Dengan 12 tab dan empat slot terlihat, pastikan `bar_slots()` aman dipanggil sebelum dan sesudah snapshot berikutnya. Uji Settings aktif dan di latar. Pertahankan gulir manual selama workspace tetap sama.
+- [x] **[3. Penyimpanan Settings](docs/audit-bratan-0.6.10.md#3-dua-perubahan-settings-yang-berbeda-bisa-saling-menimpa)** — Lindungi seluruh transaksi baca, ubah dan simpan lintas proses di `edit::write`. Uji dua penulis yang tumpang tindih. Jika keduanya sukses, `font-size = 16` dan `paste-warning = false` harus tersimpan bersama. Periksa juga impor profil, komentar, encoding, symlink dan file hanya-baca.
+
+**Verifikasi fase 1.** Lulus 38 tes model, 112 tes tampilan, 129 tes konfigurasi dan 11 tes unit pustaka. Dua tes COM diabaikan. Clippy lulus untuk seluruh workspace. Windows mengunci `target/debug/bratan.exe`, sehingga 112 tes tampilan dijalankan langsung dari biner tes terbaru yang dibuat Cargo di target standar. Penyimpanan memakai file pendamping `.bratan.lock` dengan batas tunggu 500 ms. Pemeriksaan perubahan oleh editor luar dilakukan tepat sebelum penggantian file.
 
 ## Fase 2 — Pulihkan ukuran, proses dan konfigurasi sesi
 
