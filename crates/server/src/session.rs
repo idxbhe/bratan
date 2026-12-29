@@ -775,7 +775,7 @@ impl Server {
                 }
                 let typing = match &cmd {
                     PaneCmd::Key(k) => k.action != bratan_proto::KeyAction::Release,
-                    PaneCmd::Text(_) | PaneCmd::Paste(_) | PaneCmd::PasteConfirmed(_) => true,
+                    PaneCmd::Text(_) => true,
                     _ => false,
                 };
                 if typing {
@@ -1137,6 +1137,9 @@ impl Server {
                 self.push_snapshot();
             }
             return;
+        }
+        if ev == PaneEvent::PasteWritten {
+            return self.agent_edit(pane, typed);
         }
         if let PaneEvent::Agent(sig) = ev {
             return self.agent_signal(pane, None, sig, Source::Passive);

@@ -1320,6 +1320,56 @@ fn hook_event_for_unknown_pane_is_ignored() {
 }
 
 #[test]
+fn paste_acknowledges_an_ask_only_when_written_to_the_original_pane() {
+    let pipe = unique();
+    let server = spawn_server_thread(&pipe).unwrap();
+    let mut c = Client::gui(&pipe);
+    c.attach_window(None);
+    let (_, pane) = c.new_tab("cmd.exe /d /q /k");
+    let other = c.split(pane, "cmd.exe /d /q /k");
+    c.subscribe(&[pane, other]);
+    let asking = Some((AgentState::Asking, true));
+    let text = "echo first\necho second";
+    let send = |c: &mut Client, cmd| c.send(ClientMsg::Cmd { pane, cmd });
+    // A prompt from the same pane is an ordered barrier for earlier writes.
+    let prompt = |c: &mut Client, expected| {
+        send(c, PaneCmd::Paste(text.into()));
+        let mut writes = 0;
+        assert!(c.pump_until(pane, secs(5), |_, ev| {
+            if matches!(ev, PaneEvent::InputWritten { .. }) {
+                writes += 1;
+            }
+            matches!(ev, PaneEvent::PasteNeedsConfirm(t) if t == text)
+        }));
+        assert_eq!(writes, expected);
+        // Force a current snapshot even when agent updates are coalesced.
+        c.model(ModelCmd::FocusPane(other)).unwrap();
+    };
+    hook(&pipe, pane, ask("waiting"));
+    assert!(c.wait_snapshot(secs(5), |s| agent_state(s, pane) == asking));
+    // Cancel, Esc and close all leave the prompt unanswered on the wire.
+    prompt(&mut c, 0);
+    assert_eq!(agent_state(&c.snap, pane), asking);
+    send(&mut c, PaneCmd::PasteConfirmed(String::new()));
+    prompt(&mut c, 0);
+    assert_eq!(agent_state(&c.snap, pane), asking);
+    for cmd in [
+        PaneCmd::PasteConfirmed(text.into()),
+        PaneCmd::Paste("single".into()),
+        PaneCmd::PasteConfirmed("warning\noff".into()),
+    ] {
+        if agent_state(&c.snap, pane) != asking {
+            hook(&pipe, pane, ask("waiting"));
+            assert!(c.wait_snapshot(secs(5), |s| agent_state(s, pane) == asking));
+        }
+        send(&mut c, cmd);
+        prompt(&mut c, 1);
+        assert_eq!(agent_state(&c.snap, pane), Some((AgentState::Idle, false)));
+    }
+    stop_and_join(&pipe, server);
+}
+
+#[test]
 fn agent_info_reaches_snapshot() {
     let pipe = server();
     let mut c = Client::gui(&pipe);

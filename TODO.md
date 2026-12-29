@@ -20,7 +20,9 @@
 
 ## Fase 3 — Pertahankan status agen saat paste dibatalkan
 
-- [ ] **[7. Paste Warning dan status Ask](docs/audit-bratan-0.6.10.md#7-cancel-menghapus-tanda-agen-menunggu-jawaban)** — Panggil `typed` untuk paste setelah teks diteruskan ke PTY. Pastikan Cancel, Esc dan tombol tutup mempertahankan `(Asking, true)`. Uji paste terkonfirmasi, satu baris dan Paste Warning Off. Masing-masing harus mengirim teks tepat sekali ke panel asal dan memperbarui status agen.
+- [x] **[7. Paste Warning dan status Ask](docs/audit-bratan-0.6.10.md#7-cancel-menghapus-tanda-agen-menunggu-jawaban)** — Panggil `typed` untuk paste setelah teks diteruskan ke PTY. Pastikan Cancel, Esc dan tombol tutup mempertahankan `(Asking, true)`. Uji paste terkonfirmasi, satu baris dan Paste Warning Off. Masing-masing harus mengirim teks tepat sekali ke panel asal dan memperbarui status agen.
+
+**Verifikasi fase 3.** Lulus 10 tes clipboard dan dialog dari biner tes Cargo, serta tes panel, status agen dan antrean lambat lewat pipe. Cancel, Esc dan tutup tidak mengirim konfirmasi. Permintaan tanpa jawaban dan paste kosong mempertahankan Asking. Konfirmasi, satu baris dan Paste Warning Off menghasilkan satu penulisan ke panel asal dan menghapus tanda perhatian.
 
 ## Fase 4 — Kurangi penyalinan dan alokasi saat mengirim dan menggambar frame
 

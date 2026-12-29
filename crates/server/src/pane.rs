@@ -470,7 +470,9 @@ impl Pane {
                     self.write_input(sent, &out);
                 }
             }
-            PaneCmd::Text(t) => self.write_input(sent, t.as_bytes()),
+            PaneCmd::Text(t) => {
+                self.write_input(sent, t.as_bytes());
+            }
             PaneCmd::Paste(t) => {
                 if paste::is_safe(&t) {
                     self.write_paste(sent, t);
@@ -589,10 +591,11 @@ impl Pane {
         true
     }
 
-    fn write_input(&mut self, sent: Instant, bytes: &[u8]) {
+    fn write_input(&mut self, sent: Instant, bytes: &[u8]) -> bool {
         // Typing returns the viewport to the live screen.
         self.term.scroll_viewport(ScrollViewport::Bottom);
-        if self.pty.write(bytes).is_ok() && bytes.contains(&b'\r') {
+        let written = self.pty.write(bytes).is_ok();
+        if written && bytes.contains(&b'\r') {
             let mut state = self.activity.lock().unwrap();
             if state.at_prompt.is_some() {
                 state.at_prompt = Some(false);
@@ -601,14 +604,21 @@ impl Pane {
         let _ = self.events.send(PaneEvent::InputWritten {
             waited: sent.elapsed(),
         });
+        written
     }
 
     fn write_paste(&mut self, sent: Instant, text: String) {
+        if text.is_empty() {
+            return;
+        }
         let bracketed = self.term.mode(Mode::BRACKETED_PASTE).unwrap_or(false);
         let mut data = text.into_bytes();
         let mut buf = vec![0u8; data.len() + 16];
-        if let Ok(n) = paste::encode(&mut data, bracketed, &mut buf) {
-            self.write_input(sent, &buf[..n]);
+        if let Ok(n) = paste::encode(&mut data, bracketed, &mut buf)
+            && n > 0
+            && self.write_input(sent, &buf[..n])
+        {
+            let _ = self.events.send(PaneEvent::PasteWritten);
         }
     }
 

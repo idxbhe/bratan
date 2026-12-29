@@ -2220,6 +2220,7 @@ impl App {
             | PaneEvent::Agent(_)
             | PaneEvent::AgentProcess(_)
             | PaneEvent::Restarted
+            | PaneEvent::PasteWritten
             | PaneEvent::ScrollbackSaved => {}
             PaneEvent::Clipboard(t) | PaneEvent::Copied(t) => set_clipboard(self.win.hwnd(), &t),
             PaneEvent::PasteNeedsConfirm(t) => {

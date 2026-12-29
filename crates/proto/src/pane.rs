@@ -94,6 +94,9 @@ pub enum PaneEvent {
     /// Internal acknowledgement from the pane thread. Never sent over IPC.
     #[serde(skip)]
     Restarted,
+    /// The PTY accepted a paste. A confirmation request alone is not user input.
+    #[serde(skip)]
+    PasteWritten,
 }
 
 /// An agent event, from a hook (`bratan-cli hook`) or seen in the terminal. Messages are untrusted text.
