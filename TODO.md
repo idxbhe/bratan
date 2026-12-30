@@ -1,53 +1,53 @@
-# Bratan — tindak lanjut audit 0.6.10
+# Bratan 0.6.10 — rencana perbaikan audit lanjutan
 
-[Audit lengkap](docs/audit-bratan-0.6.10.md) memuat bukti, langkah reproduksi dan hasil pengukuran. Nomor 1–7 dan huruf A–D mengikuti laporan. Tandai setiap butir setelah perubahan dan pengujiannya selesai.
+Mulai dari **fase 1** untuk mencegah hilangnya sesi. Semua pekerjaan [audit sebelumnya](docs/audit-bratan-0.6.10.md) sudah selesai. Hasil verifikasinya tersimpan di `TODO.md` pada commit `b1d4668`.
 
-## Fase 1 — Cegah salah input, panic dan hilangnya perubahan Settings
+Pada `28a7d64`, 12 skenario [audit lanjutan](docs/audit-bratan-0.6.10-lanjutan.md) mengonfirmasi **10 temuan**. Nomor 2 dan 4 masing-masing memiliki dua skenario. Nomor 11 masih perlu uji desktop. Kegagalan pembersihan tes Settings dan empat usulan optimisasi dihitung terpisah.
 
-- [x] **[1. Fokus panel saat zoom](docs/audit-bratan-0.6.10.md#1-fokus-dan-panel-yang-diperbesar-bisa-berbeda)** — Selaraskan `focused` dan `zoomed` saat fokus berpindah dan saat memuat layout lama. Uji Next, Previous, klik agen dan buka ulang sesi. Panel tujuan input harus terlihat dan menerima frame.
-- [x] **[2. Posisi gulir tab](docs/audit-bratan-0.6.10.md#2-posisi-gulir-tab-lama-bisa-menyebabkan-panic)** — Reset posisi gulir saat workspace dilepas. Dengan 12 tab dan empat slot terlihat, pastikan `bar_slots()` aman dipanggil sebelum dan sesudah snapshot berikutnya. Uji Settings aktif dan di latar. Pertahankan gulir manual selama workspace tetap sama.
-- [x] **[3. Penyimpanan Settings](docs/audit-bratan-0.6.10.md#3-dua-perubahan-settings-yang-berbeda-bisa-saling-menimpa)** — Lindungi seluruh transaksi baca, ubah dan simpan lintas proses di `edit::write`. Uji dua penulis yang tumpang tindih. Jika keduanya sukses, `font-size = 16` dan `paste-warning = false` harus tersimpan bersama. Periksa juga impor profil, komentar, encoding, symlink dan file hanya-baca.
+## Fase 1 — Lindungi layout dan riwayat saat pemulihan
 
-**Verifikasi fase 1.** Lulus 38 tes model, 112 tes tampilan, 129 tes konfigurasi dan 11 tes unit pustaka. Dua tes COM diabaikan. Clippy lulus untuk seluruh workspace. Windows mengunci `target/debug/bratan.exe`, sehingga 112 tes tampilan dijalankan langsung dari biner tes terbaru yang dibuat Cargo di target standar. Penyimpanan memakai file pendamping `.bratan.lock` dengan batas tunggu 500 ms. Pemeriksaan perubahan oleh editor luar dilakukan tepat sebelum penggantian file.
+- [ ] **[1. Layout gagal dibaca](docs/audit-bratan-0.6.10-lanjutan.md#1-gagal-membaca-layout-dapat-menghapus-sesi-yang-valid)** — Di `session::load_model`, bedakan berkas yang belum ada, layout valid, galat I/O dan data rusak. Coba baca ulang saat terkunci. Karantina layout rusak bersama riwayatnya. Jika pembacaan atau karantina gagal, blokir pembersihan snapshot serta penulisan layout dan riwayat di lokasi asal, termasuk saat simpan otomatis dan saat server berhenti.
+  - Uji kunci Windows `share_mode(0)` yang dilepas sebelum dan sesudah server berhenti. Saat dibuka kembali, panel 1 dan isi `1.snap` harus pulih. Uji juga karantina yang gagal dan pembersihan snapshot usang setelah layout berhasil dimuat.
+- [ ] **[9. Tab aktif tidak valid](docs/audit-bratan-0.6.10-lanjutan.md#9-layout-dengan-tab-aktif-yang-tidak-ada-lolos-validasi)** — Di `Model::from_json`, periksa keanggotaan `active_tab` dalam workspace. Catat peringatan dan pilih tab pertama jika referensi hilang atau milik workspace lain. Gunakan `None` untuk workspace kosong.
+  - Dengan daftar `[1]` dan tab aktif 99, uji bahwa tab 1 beserta panelnya pulih dan bertahan setelah simpan ulang. Sesuaikan asersi uji lokal yang saat ini mengharapkan seluruh layout ditolak.
 
-## Fase 2 — Pulihkan ukuran, proses dan konfigurasi sesi
+## Fase 2 — Pertahankan pilihan workspace dan profil pengguna
 
-- [x] **[4. Ukuran saat workspace kembali](docs/audit-bratan-0.6.10.md#4-workspace-kembali-dengan-jumlah-kolom-milik-jendela-lain)** — Kosongkan cache `sent_size` saat jendela menerima workspace. Uji perpindahan A → B → A melalui pipe. Frame server harus berukuran 124 × 35 → 74 × 35 → 124 × 35 tanpa Resize berulang pada snapshot identik.
-- [x] **[5. Restart shell](docs/audit-bratan-0.6.10.md#5-enter-menghapus-status-gagal-tanpa-memulai-shell)** — Hapus status keluar hanya setelah proses berhasil berjalan. Uji executable yang hilang, kegagalan restart PTY, Enter berulang dan percobaan ulang yang berhasil. Pastikan `List` tidak melaporkan shell aktif dengan PID 0.
-- [x] **[6. Opsi panel setelah pemulihan](docs/audit-bratan-0.6.10.md#6-pemulihan-sesi-mengabaikan-tiga-opsi-panel)** — Tentukan apakah `restore_effects` mengikuti konfigurasi saat server dimulai atau opsi terakhir per panel. Terapkan pilihan itu untuk `scrollback-limit`, `image-storage-limit` dan `agent-detect`. Uji layout lama, batas gambar 16 MiB, satu aturan deteksi tambahan dan riwayat aktual di atas 10.000 baris.
+- [ ] **[2. Pembuatan workspace](docs/audit-bratan-0.6.10-lanjutan.md#2-membuat-workspace-dapat-merebut-workspace-jendela-lain)** — Ganti `awaiting_new_ws` dengan balasan server yang mengaitkan ID workspace baru dengan permintaan pembuat. Pilih workspace untuk aksi pengguna, termasuk lewat palet. Pembuatan otomatis dari konfigurasi harus mempertahankan pilihan jendela.
+  - Uji kedua urutan kedatangan snapshot lewat dua klien pipe. Bila B mendapat 2 dan A membuat 3, A harus membuka 3 dan B tetap di 2 tanpa `WorkspaceTaken`. Uji juga permintaan gagal dan koneksi ulang.
+- [ ] **[3. Impor profil Windows Terminal](docs/audit-bratan-0.6.10-lanjutan.md#3-impor-windows-terminal-mengalahkan-profil-dari-include-relatif)** — Teruskan jalur konfigurasi sebenarnya dari `wt::import` ke `plan_import` dalam transaksi `edit::write`. Laporkan kegagalan include wajib dan batalkan impor sebelum menulis perubahan.
+  - Jalankan impor dari direktori lain. Pastikan hanya `Extra` yang ditambahkan, `Work` tetap menjadi profil default dengan perintah `mine.exe` dan isi include tetap sama. Impor kedua harus menambahkan nol profil.
 
-**Verifikasi fase 2.** Dua klien lewat pipe menerima frame 124 × 35 → 74 × 35 → 124 × 35 dan snapshot identik tidak mengirim Resize lagi. Lulus 114 tes tampilan dari biner tes terbaru di target standar karena Windows masih mengunci bratan.exe. Empat tes regresi server lulus, termasuk percobaan ulang setelah executable atau direktori kerja kembali dan akses ke baris pertama setelah memulihkan 11.000 baris. Layout menyimpan tiga opsi terakhir tiap panel tanpa environment. Layout lama tetap memakai 10.000 baris, 320 MiB dan tanpa aturan tambahan.
+## Fase 3 — Perbaiki konfigurasi dan tes Settings
 
-## Fase 3 — Pertahankan status agen saat paste dibatalkan
+- [ ] **[Pembersihan tes Settings](docs/audit-bratan-0.6.10-lanjutan.md#verifikasi)** — Di `crates/client/tests/settings.rs`, bersihkan `config.bratan.lock` milik tes setelah semua penulis selesai. Pertahankan kunci aplikasi di `edit::lock_writer`. Ulangi tes `paste_warning_mouse_and_keyboard_edits_survive_reopening_the_config` dua kali. Kedua nilai harus terbaca benar dan direktori uji terhapus tanpa galat 145.
+- [ ] **[10. Encoding include](docs/audit-bratan-0.6.10-lanjutan.md#10-file-utf-16-yang-bekerja-sebagai-config-utama-gagal-sebagai-include)** — Untuk konsistensi, gunakan `decode` yang sama untuk konfigurasi utama dan include. Abaikan hanya `NotFound` untuk include opsional. Laporkan sumber galat lain. Uji UTF-8 dan UTF-16 LE/BE dengan BOM, urutan override serta impor fase 2. Nilai `font-size = 19` harus sama melalui kedua jalur.
+- [ ] **[8. Prioritas warna](docs/audit-bratan-0.6.10-lanjutan.md#8-mengatur-ulang-satu-warna-dapat-menonaktifkan-warna-eksplisit-lainnya)** — Lacak tema, foreground, background dan palet secara terpisah di parser. Hitung `colors_set` dari pengaturan yang masih aktif. Dengan kedua urutan `foreground = #112233` dan `background =` kosong, warna eksplisit tetap menang atas skema Windows Terminal. Uji dengan tema, tanpa tema dan setelah semua warna direset.
+- [ ] **[11. Verifikasi hot reload pada instalasi baru](docs/audit-bratan-0.6.10-lanjutan.md#11-pemantauan-config-dapat-terlewat-pada-instalasi-baru)** — Gunakan profil tanpa konfigurasi lama dengan `APPDATA` dan `LOCALAPPDATA` berbeda. Mulai tanpa direktori konfigurasi, impor melalui palet, lalu edit berkas dari luar. Periksa apakah profil baru dan perubahan berikutnya langsung berlaku tanpa memulai ulang aplikasi.
+  - Jika gagal, buat direktori sebelum `reload::start` mendaftarkan pemantau dan muat ulang konfigurasi setelah impor berhasil. Jika lulus, catat hasil dan tutup temuan tanpa perubahan kode.
 
-- [x] **[7. Paste Warning dan status Ask](docs/audit-bratan-0.6.10.md#7-cancel-menghapus-tanda-agen-menunggu-jawaban)** — Panggil `typed` untuk paste setelah teks diteruskan ke PTY. Pastikan Cancel, Esc dan tombol tutup mempertahankan `(Asking, true)`. Uji paste terkonfirmasi, satu baris dan Paste Warning Off. Masing-masing harus mengirim teks tepat sekali ke panel asal dan memperbarui status agen.
+## Fase 4 — Jaga fokus input dan ukuran panel
 
-**Verifikasi fase 3.** Lulus 10 tes clipboard dan dialog dari biner tes Cargo, serta tes panel, status agen dan antrean lambat lewat pipe. Cancel, Esc dan tutup tidak mengirim konfirmasi. Permintaan tanpa jawaban dan paste kosong mempertahankan Asking. Konfirmasi, satu baris dan Paste Warning Off menghasilkan satu penulisan ke panel asal dan menghapus tanda perhatian.
+- [ ] **[4. Find tersembunyi](docs/audit-bratan-0.6.10-lanjutan.md#4-find-masih-mengambil-input-setelah-panelnya-hilang-dari-tampilan)** — Tutup Find saat target keluar dari tampilan. Kirim `SearchCmd::Close` jika panel masih bisa dijangkau. Bersihkan status lokal saat koneksi berganti. Uji pindah tab atau workspace, tutup panel, zoom dan koneksi ulang. Tombol serta input IME harus masuk ke panel aktif tanpa mengubah kueri lama.
+- [ ] **[5. Ukuran minimum split bertingkat](docs/audit-bratan-0.6.10-lanjutan.md#5-split-bertingkat-bisa-menyisakan-panel-selebar-nol-piksel)** — Hitung minimum setiap cabang di `PaneNode` dari bawah ke atas. Jumlahkan kedua minimum dan celah pada sumbu split, ambil maksimum pada sumbu lain. Gunakan batas yang sama untuk panel dan pemisah.
+  - Uji `((1, 2), 3)` pada lebar 120 px, rasio luar 0,1 dan celah 1 px. Tiap panel harus mendapat minimal 20 px. Uji sumbu vertikal, kombinasi sumbu, posisi pemisah dan ruang yang terlalu kecil tanpa ukuran negatif.
 
-## Fase 4 — Kurangi penyalinan dan alokasi saat mengirim dan menggambar frame
+## Fase 5 — Selaraskan status agen dengan tampilan dan proses shell
 
-- [x] **[A. Pengiriman event](docs/audit-bratan-0.6.10.md#a-pindahkan-event-asli-ke-penerima-terakhir)** — Pindahkan event asli ke penerima terakhir di `Server::pane_event`. Uji nol, satu dan beberapa penerima serta antrean penuh. Untuk satu penerima, pastikan tidak ada klon event dan urutan upload gambar, frame, lalu Ready tetap benar.
-- [x] **[C. Warna antarmuka](docs/audit-bratan-0.6.10.md#c-ambil-dua-warna-tanpa-membangun-palet)** — Ambil warna teks dan latar di `App::render` tanpa membuat palet 256 entri. Bandingkan warna sebelum dan sesudah untuk profil tanpa skema, skema yang hilang dan pergantian tema. Pastikan panel baru dan `SetColors` tetap menerima palet lengkap.
+- [ ] **[6. Hasil agen di balik Settings](docs/audit-bratan-0.6.10-lanjutan.md#6-hasil-agen-dapat-dianggap-sudah-terlihat-di-balik-settings)** — Pisahkan langganan frame dari status terlihat di `WindowView` dan `Server::visible`. Saat Settings aktif di jendela depan, `TurnEnd` harus memicu `attention`, `unread` dan satu `Notify` tanpa mengubah ukuran terminal. Akui hasil saat panel terlihat kembali. Pertahankan `Ask` sampai dijawab.
+- [ ] **[7. Agen setelah restart shell](docs/audit-bratan-0.6.10-lanjutan.md#7-agen-yang-hanya-dikenali-dari-hook-tetap-bekerja-setelah-shell-dimulai-ulang)** — Bersihkan status agen proses lama di server dan model saat shell keluar. Atur ulang pelacakan `agent_proc` saat restart berhasil. Uji agen yang hanya dikenali lewat hook, agen hasil pemindaian dan restart gagal lalu berhasil. Setelah `exit 37`, shell baru harus bebas dari status `Working` lama dan dapat mendeteksi agen baru bernama sama.
 
-**Verifikasi fase 4.** Lulus 115 tes tampilan dan lima tes pengiriman, urutan gambar dan antrean. Pada 0, 1 dan 3 penerima, jumlah salinan adalah 0, 0 dan 2. Median debug pembentukan satu pesan gambar (31 sampel) turun dari 426,1 ke 0,3 µs untuk 512 × 512 dan dari 6.304,5 ke 0,4 µs untuk 1.920 × 1.080. Pengambilan dua warna dengan skema turun dari 18,14 ke 0,57 µs dan tanpa skema dari 15,95 ke 0,17 µs (median 11 kelompok × 10.000 panggilan). Angka ini hanya mengukur fungsi terkait, di luar IPC dan GPU.
+## Fase 6 — Ukur dan kurangi alokasi
 
-## Fase 5 — Optimalkan indikator agen dan penyimpanan layout
+Gunakan [pengukuran audit](docs/audit-bratan-0.6.10-lanjutan.md#optimisasi-berisiko-rendah) sebagai pembanding. Dua percobaan pertama mengurangi alokasi di kode uji. Untuk dua usulan terakhir, ukur dampak di fungsi pemanggil sebelum menerapkan perubahan.
 
-- [x] **[B. Indikator perhatian](docs/audit-bratan-0.6.10.md#b-hitung-indikator-dari-panel-yang-membutuhkan-perhatian)** — Hitung indikator dari panel dengan `attention = true`. Cocokkan hasil dengan implementasi lama pada 8.192 kombinasi, perpindahan tab dan pelepasan agen. Pertahankan urutan sidebar, ikon dan animasi. Bandingkan waktu pada 8, 64 dan 256 tab dengan beban agen yang sama.
-- [x] **[D. Penulisan layout](docs/audit-bratan-0.6.10.md#d-hindari-menulis-ulang-layout-ketika-hanya-status-sementara-berubah)** — Pisahkan penanda perubahan permanen dari revisi snapshot. Hitung operasi simpan saat hanya status agen atau tanda belum dibaca berubah. Targetnya nol penulisan tambahan. Uji perubahan judul, direktori, struktur tab, urutan workspace, percobaan ulang setelah gagal dan penyimpanan terakhir saat server berhenti.
-
-**Verifikasi fase 5.** Himpunan indikator cocok pada 8.192 kombinasi, sesudah memindahkan tab dan sesudah melepas agen. Perubahan tanda belum dibaca dan status Ask sebelumnya mengganti file layout dengan isi identik. Setelah perbaikan, tidak ada penulisan tambahan selama server berjalan. Uji revisi layout, percobaan ulang, penundaan simpan dan simpan terakhir saat berhenti lulus.
-
-Median waktu menghitung himpunan indikator dalam µs per panggilan, sebelum → sesudah. Beban debug sama dengan audit, 11 kelompok untuk setiap kombinasi. Pengukuran ini tidak mencakup penggambaran frame.
-
-| Tab | Tanpa agen | Satu agen tiap 16 tab | Semua tab |
-| ---: | ---: | ---: | ---: |
-| 8 | 13,87 → 0,33 | 16,09 → 3,11 | 56,51 → 40,04 |
-| 64 | 166,15 → 1,57 | 81,53 → 12,45 | 453,23 → 350,64 |
-| 256 | 1.404,00 → 5,67 | 947,88 → 117,50 | 2.908,50 → 1.832,69 |
-
-**Pemeriksaan akhir fase 2–5.** Lulus 127 tes integrasi server, 36 tes agen dan protokol, 181 tes klien dan 13 tes unit pustaka. Dua tes COM diabaikan. Clippy lulus untuk seluruh workspace. Pada pengujian awal, p99 perjalanan pulang-pergi input lewat pipe 3,95 ms melebihi batas 3 ms. Tiga percobaan terpisah menghasilkan 2,68, 1,82 dan 4,82 ms. Pengulangan seluruh 57 tes sesi lulus dengan batas asli. Uji latensi UI mencatat median 724 µs untuk 35 frame. Windows masih mengunci executable utama sehingga pengujian klien memakai biner terbaru hasil Cargo di target standar.
+- [ ] **Penelusuran panel** — Kumpulkan ID di satu `Vec` dalam `PaneNode::leaves`. Cocokkan urutan pada pohon seimbang, miring dan campuran sumbu dengan 8, 32 dan 64 daun.
+- [ ] **Sidebar agen** — Gunakan satu hasil `agent_rows()` untuk posisi dan gambar di `App::render`. Uji prioritas, urutan, persegi panjang dan sasaran klik setelah perubahan status pada 1, 8 dan 32 agen.
+- [ ] **Penutupan panel** — Pinjam snapshot di `App::mark_closing`. Ukur input Find, `ClosePane` dan `CloseTab`. Pastikan himpunan panel yang ditutup tetap sama dan tidak ada salinan penuh snapshot.
+- [ ] **Nilai awal konfigurasi** — Buat `Config::default()` di `keys::apply` hanya ketika dibutuhkan atau pakai bersama per pemuatan. Ukur 0, 1, 10 dan 100 entri serta konfigurasi nyata. Pertahankan hasil reset, keybind dan urutan include.
 
 ## Verifikasi tiap fase
 
-Tambahkan tes regresi untuk setiap bug. Jalankan [rangkaian tes terkait](README.md#choosing-a-test-suite) secara berurutan dan catat hasilnya. Untuk optimisasi, bandingkan sebelum dan sesudah pada profil debug dengan beban yang sama. Pisahkan waktu fungsi yang diukur dari performa aplikasi secara keseluruhan.
+Tambahkan tes regresi permanen untuk setiap perbaikan. Centang butir setelah pengujian lulus. Gunakan [rangkaian tes proyek](README.md#choosing-a-test-suite) secara berurutan di `target/` standar dengan profil debug. Jika format pesan berubah, uji pertukaran pesan dan sesuaikan `PROTO_VERSION` bila perubahan tidak kompatibel.
+
+Sebelum menutup pekerjaan, jalankan `.\scripts\test.ps1 Functional`, lalu `.\scripts\test.ps1 Performance`. Bandingkan jumlah alokasi sebelum dan sesudah optimisasi dengan beban yang sama. Catat terpisah kegagalan hook, Shift+Enter atau latensi UI yang muncul sesekali. Audit belum membuktikan regresi pada ketiganya.
