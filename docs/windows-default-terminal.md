@@ -18,10 +18,9 @@ mendaftar atau `-Status` untuk memeriksa registrasi COM dan paket
 Jika muncul `Bratan.Terminal is missing`, ikuti langkah
 [pemasangan paket identitas](#membuat-dan-memasang-paket-identitas).
 
-Pengembangan fitur terminal default sedang dijeda. Skrip ini tidak memasang
-MSIX, mendaftarkan OpenConsole atau proxy global, maupun mengubah terminal
-pilihan pengguna. Bratan **tidak akan muncul di pemilih terminal hanya
-dengan registrasi COM**.
+Skrip ini tidak memasang MSIX, mendaftarkan OpenConsole atau proxy global,
+maupun mengubah terminal pilihan pengguna. Bratan **tidak akan muncul
+di pemilih terminal hanya dengan registrasi COM**.
 [Windows Terminal](https://github.com/microsoft/terminal/blob/main/src/propslib/DelegationConfig.cpp)
 mencari pasangan ekstensi host konsol dan terminal dari paket yang sama.
 
@@ -147,10 +146,29 @@ pengaturan penutupan pane tetap berlaku.
   `-UnsignedPackage .\dist\Bratan.Terminal-<versi>-x64.unsigned.msix`
   untuk memeriksa kelas OpenConsole yang terpasang, membaca manifes hasil
   build, dan memastikan installer menolak paket tanpa tanda tangan.
-- **Belum terverifikasi** pada paket terpasang adalah enumerasi pasangan
-  ekstensi dengan host dari Windows Terminal, aktivasi dari pemilih Windows,
-  serta siklus instalasi nyata. Ikuti uji kelulusan di bagian akhir sebelum
-  menyatakan fase 6 selesai.
+
+### Uji serah terima melalui Windows
+
+Setelah memasang paket bertanda tangan dan menyimpan pilihan Bratan di
+Windows Terminal, jalankan perintah berikut dari direktori proyek. Sesuaikan
+`-Location` dengan direktori instalasi.
+
+```powershell
+powershell.exe -NoProfile -File .\scripts\test-terminal-handoff.ps1 -Location "$env:LOCALAPPDATA\Programs\Bratan"
+```
+
+Uji ini memeriksa manifes dan kedua nilai pilihan Windows, lalu membuka
+`cmd.exe` dengan judul unik selama delapan detik. Uji berhasil jika judul
+tersebut muncul di jendela baru milik `bratan.exe --terminal-handoff` dari
+direktori yang diminta dan klien keluar dengan kode 0. Skrip tidak mengubah
+pilihan terminal, registrasi paket, atau kepercayaan sertifikat.
+
+Pada Windows 10 22H2 build 19045.7850 dengan Windows Terminal x64
+1.25.3551.0, katalog Windows mencantumkan kedua ekstensi dari paket
+`Bratan.Terminal` 0.6.12.0. Bratan muncul di pemilih dan uji di atas
+berhasil saat Bratan sudah berjalan. Pratinjau penghapusan juga menolak
+melepas paket selama Bratan dipilih. Siklus upgrade dan penghapusan nyata
+dengan dua versi paket masih perlu diuji sesuai langkah di bagian akhir.
 
 ## Catatan kajian fase 1
 
