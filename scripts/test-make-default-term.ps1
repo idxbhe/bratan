@@ -60,6 +60,16 @@ class TestComKey {
 $cu = [TestComKey]::new($expectedClass)
 $lm = [TestComKey]::new($expectedClass)
 $lm.ReadOnly = $true
+$packagePresent = $false
+$choice = @{}
+function Get-AppxPackage([string]$Name) {
+    if ($Name -ne 'Bratan.Terminal') { throw 'Unexpected package lookup' }
+    if ($packagePresent) { [pscustomobject]@{ Publisher = 'CN=Bratan' } }
+}
+function Get-ItemProperty([string]$LiteralPath) {
+    if ($LiteralPath -ne 'HKCU:\Console\%%Startup') { throw 'Unexpected selection lookup' }
+    return $choice
+}
 function Get-Item([string]$LiteralPath) {
     if ($LiteralPath -eq 'HKCU:\') { return $cu }
     if ($LiteralPath -eq 'HKLM:\') { return $lm }
@@ -84,7 +94,10 @@ $null = [IO.Directory]::CreateDirectory($dir)
 try {
     # Invoke from outside the install directory to catch lookups relative to $PWD.
     [IO.File]::Copy("$PSScriptRoot\make-default-term.ps1", $scriptFile)
-    if ((& $scriptPath -Status) -notlike 'Not registered*') { throw 'Expected empty status' }
+    $status = @(& $scriptPath -Status)
+    if ($status[0] -notlike 'Not registered*' -or $status[1] -notlike 'Bratan.Terminal is missing*') {
+        throw 'Expected an unregistered COM server and missing terminal package'
+    }
     Assert-Rejected { & $scriptPath } 'Place make-default-term.ps1*'
     [IO.File]::WriteAllText($exe, 'invalid')
     Assert-Rejected { & $scriptPath } 'Expected a Bratan executable*'
@@ -100,10 +113,17 @@ try {
 
     & $scriptPath
     $server = $cu.Child.Child
+    $status = @(& $scriptPath -Status)
     if ($server.Command -cne $expected -or $server.Kind -ne 'String' -or
-        (& $scriptPath -Status) -cne "HKCU\$expectedClass\LocalServer32 (Default) = $expected") {
+        $status[0] -cne "HKCU\$expectedClass\LocalServer32 (Default) = $expected" -or
+        $status[1] -notlike 'Bratan.Terminal is missing*') {
         throw 'Registration does not match the Bratan manifest'
     }
+    $packagePresent = $true
+    $choice.DelegationTerminal = "{$($serverInfo.Class.Id)}"
+    if (@(& $scriptPath -Status)[1] -notlike 'To select Bratan*') { throw 'A partial selection is not enough' }
+    $choice.DelegationConsole = '{2EACA947-7F5F-4CFA-BA87-8F7FBEEFBE69}'
+    if (@(& $scriptPath -Status)[1] -ne 'Bratan is the Windows default terminal.') { throw 'Expected Bratan selection' }
     & $scriptPath
     & $scriptPath -Unregister -WhatIf
     if ($cu.Child.Child -ne $server -or $server.Command -cne $expected -or

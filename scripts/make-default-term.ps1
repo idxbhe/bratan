@@ -9,7 +9,8 @@ param(
     [Parameter(ParameterSetName = 'Change')][switch]$Unregister
 )
 $ErrorActionPreference = 'Stop'
-$classPath = 'Software\Classes\CLSID\{C57C5853-136D-4968-94A8-5A402F38D150}'
+$terminalClass = '{C57C5853-136D-4968-94A8-5A402F38D150}'
+$classPath = "Software\Classes\CLSID\$terminalClass"
 $serverPath = "$classPath\LocalServer32"
 $user = Get-Item -LiteralPath 'HKCU:\'
 
@@ -36,10 +37,35 @@ function Get-BratanCommand {
     }
 }
 
+function Show-BratanTerminalStatus {
+    # COM activation, visibility in the picker and the user's choice are separate.
+    try {
+        $package = Get-AppxPackage -Name Bratan.Terminal -ErrorAction Stop |
+            Where-Object { $_.Publisher -eq 'CN=Bratan' }
+    } catch {
+        Write-Warning 'Cannot check Bratan.Terminal. Run this script with -Status in Windows PowerShell 5.1.'
+        return
+    }
+    if (!$package) {
+        'Bratan.Terminal is missing. COM registration alone does not add Bratan to the Windows terminal picker.'
+        'Place a trusted, signed Bratan.Terminal.msix beside Bratan Setup, then rerun Setup and select terminal registration.'
+        return
+    }
+    try { $choice = Get-ItemProperty -LiteralPath 'HKCU:\Console\%%Startup' -ErrorAction Stop }
+    catch [System.Management.Automation.ItemNotFoundException] { $choice = $null }
+    if ($choice.DelegationTerminal -eq $terminalClass -and
+        $choice.DelegationConsole -eq '{2EACA947-7F5F-4CFA-BA87-8F7FBEEFBE69}') {
+        'Bratan is the Windows default terminal.'
+    } else {
+        'To select Bratan, open Windows Terminal > Settings > Startup > Default terminal application, choose Bratan and save.'
+    }
+}
+
 $current = Get-BratanCommand
 if ($PSCmdlet.ParameterSetName -eq 'Status') {
     if ($null -eq $current) { "Not registered under HKCU\$serverPath." }
     else { "HKCU\$serverPath (Default) = $current" }
+    Show-BratanTerminalStatus
     return
 }
 
@@ -73,7 +99,11 @@ $file = Get-Item -LiteralPath $path
 if ($file -isnot [IO.FileInfo] -or $file.VersionInfo.ProductName -cne 'Bratan') {
     throw 'Expected a Bratan executable with product name Bratan.'
 }
-if ($null -ne $current) { "Already registered $command"; return }
+if ($null -ne $current) {
+    "COM server already registered $command"
+    Show-BratanTerminalStatus
+    return
+}
 $machine = (Get-Item -LiteralPath 'HKLM:\').OpenSubKey($classPath)
 if ($machine) {
     $machine.Dispose()
@@ -86,4 +116,5 @@ try {
     if ($server.ValueCount -or $server.SubKeyCount) { throw 'LocalServer32 is no longer empty.' }
     $server.SetValue('', $command, 'String')
 } finally { $server.Dispose() }
-"Registered $command"
+"Registered COM server $command"
+Show-BratanTerminalStatus

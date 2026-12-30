@@ -13,7 +13,10 @@ buka Windows PowerShell 5.1 di folder itu dan jalankan skrip secara manual.
 
 Skrip selalu mencari `bratan.exe` di folder skrip, termasuk ketika dipanggil
 dari direktori lain. Gunakan `-WhatIf` untuk melihat pratinjau sebelum
-mendaftar atau `-Status` untuk memeriksa registrasi saat ini.
+mendaftar atau `-Status` untuk memeriksa registrasi COM dan paket
+`Bratan.Terminal`. Jika paket tersedia, skrip juga memeriksa pilihan Windows.
+Jika muncul `Bratan.Terminal is missing`, ikuti langkah
+[pemasangan paket identitas](#membuat-dan-memasang-paket-identitas).
 
 Pengembangan fitur terminal default sedang dijeda. Skrip ini tidak memasang
 MSIX, mendaftarkan OpenConsole atau proxy global, maupun mengubah terminal
