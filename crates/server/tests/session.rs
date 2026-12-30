@@ -1736,6 +1736,154 @@ fn pane_with_history(path: &std::path::Path, pipe: &str, marker: &str) -> PaneId
     pane
 }
 
+fn assert_history_restored(c: &mut Client, pane: PaneId) {
+    assert_eq!(c.snap.panes[0].id, pane);
+    c.subscribe(&[pane]);
+    // The shell repeats its own command. Only a decoded snapshot adds this marker.
+    c.send(ClientMsg::Cmd {
+        pane,
+        cmd: PaneCmd::Search(bratan_proto::pane::SearchCmd::Set("restored".into())),
+    });
+    assert!(c.pump_until(pane, secs(10), |_, ev| matches!(
+        ev, PaneEvent::Frame(f) if f.search.as_ref().is_some_and(|s| s.total == 1)
+    )));
+}
+
+#[test]
+fn transient_layout_lock_recovers_and_prunes_only_stale_history() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let path = layout_path("transient-lock");
+    let pane = pane_with_history(&path, &unique(), "LOCKED-HISTORY");
+    let stale = snap_file(&path, 999);
+    std::fs::write(&stale, b"stale").unwrap();
+    let lock = std::fs::File::options()
+        .read(true)
+        .share_mode(0)
+        .open(&path)
+        .unwrap();
+    let pipe = unique();
+    let h = restart_server_at(&pipe, &path);
+    thread::sleep(Duration::from_millis(75));
+    drop(lock);
+    let mut c = Client::gui(&pipe);
+    c.attach_window(None);
+    assert_history_restored(&mut c, pane);
+    assert!(!stale.exists());
+    stop_and_join(&pipe, h);
+}
+
+#[test]
+fn locked_layout_survives_autosave_and_server_stop() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    for unlock_before_stop in [true, false] {
+        let path = layout_path("locked-layout");
+        let pane = pane_with_history(&path, &unique(), "LOCKED-HISTORY");
+        let history = snap_file(&path, pane);
+        let saved = std::fs::read(&path).unwrap();
+        let bytes = std::fs::read(&history).unwrap();
+        let lock = std::fs::File::options()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        let pipe = unique();
+        let h = restart_server_at(&pipe, &path);
+        let mut c = Client::gui(&pipe);
+        c.attach_window(None);
+        assert!(c.snap.panes.is_empty());
+        // A temporary pane can have the old pane's ID. It must neither load
+        // the saved terminal nor replace it when the server stops.
+        assert_eq!(c.new_tab("cmd.exe /d /k").1, pane);
+        if unlock_before_stop {
+            drop(lock);
+            thread::sleep(Duration::from_millis(1250));
+            c.list();
+            assert!(
+                std::fs::read(&path).unwrap() == saved,
+                "autosave replaced the layout"
+            );
+            stop_and_join(&pipe, h);
+        } else {
+            stop_and_join(&pipe, h);
+            drop(lock);
+        }
+        assert!(
+            std::fs::read(&path).unwrap() == saved,
+            "shutdown replaced the layout"
+        );
+        assert!(
+            std::fs::read(&history).unwrap() == bytes,
+            "saved history changed"
+        );
+        assert!(!path.with_added_extension("tmp").exists());
+
+        let pipe = unique();
+        let h = restart_server_at(&pipe, &path);
+        let mut c = Client::gui(&pipe);
+        c.attach_window(None);
+        assert_history_restored(&mut c, pane);
+        stop_and_join(&pipe, h);
+    }
+}
+
+#[test]
+fn failed_layout_quarantine_keeps_both_originals() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows::Win32::Storage::FileSystem::FILE_SHARE_READ;
+
+    let path = layout_path("quarantine-failed");
+    let history = snap_file(&path, 1);
+    std::fs::create_dir_all(history.parent().unwrap()).unwrap();
+    std::fs::write(&history, b"old history").unwrap();
+    std::fs::write(&path, b"broken layout").unwrap();
+    // Allow parsing but prevent the rename. Release before opening a new pane.
+    let lock = std::fs::File::options()
+        .read(true)
+        .share_mode(FILE_SHARE_READ.0)
+        .open(&path)
+        .unwrap();
+    let pipe = unique();
+    let h = restart_server_at(&pipe, &path);
+    let mut c = Client::gui(&pipe);
+    c.attach_window(None);
+    drop(lock);
+    c.new_tab("cmd.exe /d /k");
+    stop_and_join(&pipe, h);
+    assert!(std::fs::read(&path).unwrap() == b"broken layout");
+    assert_eq!(std::fs::read(history).unwrap(), b"old history");
+}
+
+#[test]
+fn bad_layout_keeps_its_history_away_from_reused_pane_ids() {
+    let path = layout_path("quarantine-history");
+    let history = snap_file(&path, 1);
+    let bad = path.with_added_extension("bad");
+    let archived = bad.with_added_extension("scrollback").join("1.snap");
+    std::fs::create_dir_all(history.parent().unwrap()).unwrap();
+    std::fs::write(&history, b"old history").unwrap();
+    std::fs::write(&path, b"broken layout").unwrap();
+    let pane = pane_with_history(&path, &unique(), "NEW-HISTORY");
+    assert_eq!(pane, 1);
+    assert_eq!(std::fs::read(&bad).unwrap(), b"broken layout");
+    assert_eq!(std::fs::read(&archived).unwrap(), b"old history");
+    let second_history = std::fs::read(&history).unwrap();
+    assert_ne!(second_history, b"old history");
+
+    // A second failure must not replace the previous recovery files.
+    std::fs::write(&path, b"broken again").unwrap();
+    let pipe = unique();
+    let h = restart_server_at(&pipe, &path);
+    stop_and_join(&pipe, h);
+    let second = bad.with_added_extension("1");
+    assert_eq!(std::fs::read(&second).unwrap(), b"broken again");
+    let snapshot = second.with_added_extension("scrollback").join("1.snap");
+    assert!(std::fs::read(snapshot).unwrap() == second_history);
+    assert_eq!(std::fs::read(bad).unwrap(), b"broken layout");
+    assert_eq!(std::fs::read(archived).unwrap(), b"old history");
+}
+
 #[test]
 fn restored_scrollback_keeps_more_than_ten_thousand_lines() {
     let path = layout_path("long-history");

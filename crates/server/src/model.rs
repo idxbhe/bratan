@@ -595,7 +595,7 @@ impl Model {
         serde_json::to_string_pretty(&saved).expect("model serializes")
     }
 
-    /// Load a saved layout. Every reference must resolve, or the file is rejected whole.
+    /// Load a saved layout. Repair stale selections, but reject broken tree references.
     pub fn from_json(s: &str) -> Result<Model, String> {
         let mut saved: Saved = serde_json::from_str(s).map_err(|e| e.to_string())?;
         if saved.version != FILE_VERSION {
@@ -604,12 +604,24 @@ impl Model {
                 saved.version
             ));
         }
-        for w in &saved.workspaces {
+        for w in &mut saved.workspaces {
             for t in &w.tabs {
                 if !saved.tabs.iter().any(|x| x.id == *t && x.workspace == w.id) {
                     return Err(format!("workspace {} names a missing tab {t}", w.id));
                 }
             }
+            let active = w
+                .active_tab
+                .filter(|id| w.tabs.contains(id))
+                .or_else(|| w.tabs.first().copied());
+            if active != w.active_tab {
+                tracing::warn!(
+                    workspace = w.id, saved = ?w.active_tab, restored = ?active,
+                    "repaired invalid active tab"
+                );
+                w.active_tab = active;
+            }
+            w.attached = false;
         }
         for t in &mut saved.tabs {
             let leaves = t.root.leaves();
@@ -629,7 +641,6 @@ impl Model {
         let in_tree = |id: PaneId| saved.tabs.iter().any(|t| t.root.contains(id));
         saved.panes.retain(|p| in_tree(p.id));
         saved.pane_options.retain(|id, _| in_tree(*id));
-        saved.workspaces.iter_mut().for_each(|w| w.attached = false);
         saved.panes.iter_mut().for_each(|p| p.exit = None);
         let max = |it: &mut dyn Iterator<Item = u64>| it.max().unwrap_or(0) + 1;
         let mut m = Model {

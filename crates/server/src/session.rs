@@ -2,6 +2,7 @@
 //! their workspace attached (spec §3.3, §3.4, §4.1). One main loop owns all state; clients and panes
 //! talk to it through a channel, so a slow or dead client can never stall it.
 use std::collections::{HashMap, HashSet};
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -38,16 +39,13 @@ const AGENT_PUSH_GAP: Duration = Duration::from_millis(100);
 const SNAPSHOT_BUDGET: Duration = Duration::from_secs(2);
 
 /// `scrollback/` next to the layout file.
-fn snapshot_dir(layout: &Path) -> Option<PathBuf> {
-    Some(layout.parent()?.join("scrollback"))
+fn snapshot_dir(layout: &Path) -> PathBuf {
+    layout.with_file_name("scrollback")
 }
 
 /// Delete saved histories of panes the layout no longer has.
 fn remove_stale_snapshots(layout: &Path, model: &Model) {
-    let Some(dir) = snapshot_dir(layout) else {
-        return;
-    };
-    let Ok(entries) = std::fs::read_dir(&dir) else {
+    let Ok(entries) = fs::read_dir(snapshot_dir(layout)) else {
         return;
     };
     let live: HashSet<String> = model
@@ -58,7 +56,7 @@ fn remove_stale_snapshots(layout: &Path, model: &Model) {
         .collect();
     for e in entries.flatten() {
         if !live.contains(&e.file_name().to_string_lossy().to_string()) {
-            let _ = std::fs::remove_file(e.path());
+            let _ = fs::remove_file(e.path());
         }
     }
 }
@@ -147,33 +145,70 @@ pub fn spawn_handoff_server(
     })
 }
 
-/// Load the saved layout. A missing file is a fresh start; a bad one is moved to `<file>.bad`.
-fn load_model(path: &Path) -> Model {
-    let bytes = match std::fs::read(path) {
-        Ok(b) => b,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Model::new(),
-        Err(e) => {
-            tracing::warn!("layout {}: {e}", path.display());
-            return Model::new();
+/// Keep the bad layout and its history together, away from IDs reused by a fresh model.
+fn quarantine_layout(path: &Path) -> io::Result<PathBuf> {
+    let history = snapshot_dir(path);
+    let base = path.with_added_extension("bad");
+    let mut bad = base.clone();
+    let mut n = 0;
+    while bad.try_exists()? || bad.with_added_extension("scrollback").try_exists()? {
+        n += 1;
+        bad = base.with_added_extension(n.to_string());
+    }
+    // Move history first so an interrupted quarantine never leaves a missing
+    // layout next to snapshots that look safe to delete on the next startup.
+    let archive = bad.with_added_extension("scrollback");
+    let has_history = history.try_exists()?;
+    if has_history {
+        fs::rename(&history, &archive)?;
+    }
+    if let Err(e) = fs::rename(path, &bad) {
+        if has_history && let Err(err) = fs::rename(&archive, &history) {
+            tracing::warn!(
+                "could not move history back from {}: {err}",
+                archive.display()
+            );
+        }
+        return Err(e);
+    }
+    Ok(bad)
+}
+
+fn layout_locked(error: &io::Error) -> bool {
+    use windows::Win32::Foundation::{ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
+
+    let code = error.raw_os_error().map(|n| n as u32);
+    code == Some(ERROR_SHARING_VIOLATION.0) || code == Some(ERROR_LOCK_VIOLATION.0)
+}
+
+/// Only return a writable model once the previous layout is accounted for.
+fn load_model(path: &Path) -> io::Result<Model> {
+    // Give a transient Windows lock 250 ms. If a previously locked file
+    // disappears during retries, don't assume this is a first launch.
+    let mut retries = 0;
+    let bytes = loop {
+        match fs::read(path) {
+            Ok(bytes) => break bytes,
+            Err(e) if retries == 0 && e.kind() == io::ErrorKind::NotFound => {
+                return Ok(Model::new());
+            }
+            Err(e) if retries < 5 && layout_locked(&e) => {
+                retries += 1;
+                thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => return Err(e),
         }
     };
     let parsed = String::from_utf8(bytes)
         .map_err(|e| e.to_string())
         .and_then(|s| Model::from_json(&s));
     match parsed {
-        Ok(m) => m,
+        Ok(m) => Ok(m),
         Err(e) => {
-            let bad = PathBuf::from(format!("{}.bad", path.display()));
-            tracing::warn!(
-                "layout {} is unusable ({e}); moved to {}",
-                path.display(),
-                bad.display()
-            );
-            let _ = std::fs::remove_file(&bad);
-            if let Err(e) = std::fs::rename(path, &bad) {
-                tracing::warn!("could not quarantine the layout file: {e}");
-            }
-            Model::new()
+            tracing::warn!("layout {} is unusable: {e}", path.display());
+            let bad = quarantine_layout(path)?;
+            tracing::warn!("quarantined layout at {}", bad.display());
+            Ok(Model::new())
         }
     }
 }
@@ -234,10 +269,23 @@ fn serve(
                 }
             })?
     };
-    let model = layout.as_deref().map_or_else(Model::new, load_model);
-    if let Some(l) = &layout {
-        remove_stale_snapshots(l, &model);
-    }
+    let (model, layout) = match layout {
+        None => (Model::new(), None),
+        Some(path) => match load_model(&path) {
+            Ok(model) => {
+                remove_stale_snapshots(&path, &model);
+                (model, Some(path))
+            }
+            Err(e) => {
+                // No path also disables pane restore, autosave and both shutdown saves.
+                tracing::warn!(
+                    "could not recover {}: {e}; session persistence disabled until restart",
+                    path.display()
+                );
+                (Model::new(), None)
+            }
+        },
+    };
     let mut server = Server::new(tx, pipe.clone(), model, layout);
     if let Some((pty, title, spawn)) = handoff {
         // Model::new already provides a workspace. Leaving it empty would
@@ -999,7 +1047,7 @@ impl Server {
 
     /// Where `pane`'s history is saved across a server stop (none without a layout file).
     fn snapshot_path(&self, pane: PaneId) -> Option<PathBuf> {
-        snapshot_dir(self.layout.as_deref()?).map(|d| d.join(format!("{pane}.snap")))
+        Some(snapshot_dir(self.layout.as_deref()?).join(format!("{pane}.snap")))
     }
 
     /// Ask every pane to save its history next to the layout, waiting at most `SNAPSHOT_BUDGET` in all.

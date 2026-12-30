@@ -597,6 +597,31 @@ fn restore_never_hands_createprocess_a_directory_it_cannot_enter() {
 }
 
 #[test]
+fn restore_repairs_active_tabs_without_discarding_panes() {
+    let mut m = Model::new();
+    let (first, pane) = new_tab0(&mut m);
+    let empty = m.new_empty_workspace();
+    let other = m.new_empty_workspace();
+    let (foreign, _) = new_tab(&mut m, other);
+    let (selected, _) = new_tab(&mut m, other);
+    let mut saved: serde_json::Value = serde_json::from_str(&m.to_json()).unwrap();
+    saved["workspaces"][1]["active_tab"] = first.into();
+    for invalid in [Some(99), Some(foreign), None] {
+        saved["workspaces"][0]["active_tab"] = serde_json::json!(invalid);
+        let restored = Model::from_json(&saved.to_string()).unwrap();
+        let snap = restored.snapshot();
+        assert_eq!(snap.workspace(ws0(&m)).unwrap().active_tab, Some(first));
+        assert_eq!(snap.workspace(empty).unwrap().active_tab, None);
+        assert_eq!(snap.workspace(other).unwrap().active_tab, Some(selected));
+        assert_eq!(snap.tab(first).unwrap().focused, pane);
+        assert_eq!(restored.pane_ids(), m.pane_ids());
+        assert_eq!(restored.restore_effects().len(), 3);
+        let again = Model::from_json(&restored.to_json()).unwrap();
+        assert_eq!(again.snapshot(), snap);
+    }
+}
+
+#[test]
 fn from_json_rejects_garbage_and_unknown_version() {
     assert!(Model::from_json("").is_err());
     assert!(Model::from_json("{").is_err());

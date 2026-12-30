@@ -1,15 +1,17 @@
 # Bratan 0.6.10 — rencana perbaikan audit lanjutan
 
-Mulai dari **fase 1** untuk mencegah hilangnya sesi. Semua pekerjaan [audit sebelumnya](docs/audit-bratan-0.6.10.md) sudah selesai. Hasil verifikasinya tersimpan di `TODO.md` pada commit `b1d4668`.
+**Fase 1 selesai.** Berikutnya fase 2 untuk workspace dan impor profil. Semua pekerjaan [audit sebelumnya](docs/audit-bratan-0.6.10.md) sudah selesai. Hasil verifikasinya tersimpan di `TODO.md` pada commit `b1d4668`.
 
 Pada `28a7d64`, 12 skenario [audit lanjutan](docs/audit-bratan-0.6.10-lanjutan.md) mengonfirmasi **10 temuan**. Nomor 2 dan 4 masing-masing memiliki dua skenario. Nomor 11 masih perlu uji desktop. Kegagalan pembersihan tes Settings dan empat usulan optimisasi dihitung terpisah.
 
 ## Fase 1 — Lindungi layout dan riwayat saat pemulihan
 
-- [ ] **[1. Layout gagal dibaca](docs/audit-bratan-0.6.10-lanjutan.md#1-gagal-membaca-layout-dapat-menghapus-sesi-yang-valid)** — Di `session::load_model`, bedakan berkas yang belum ada, layout valid, galat I/O dan data rusak. Coba baca ulang saat terkunci. Karantina layout rusak bersama riwayatnya. Jika pembacaan atau karantina gagal, blokir pembersihan snapshot serta penulisan layout dan riwayat di lokasi asal, termasuk saat simpan otomatis dan saat server berhenti.
-  - Uji kunci Windows `share_mode(0)` yang dilepas sebelum dan sesudah server berhenti. Saat dibuka kembali, panel 1 dan isi `1.snap` harus pulih. Uji juga karantina yang gagal dan pembersihan snapshot usang setelah layout berhasil dimuat.
-- [ ] **[9. Tab aktif tidak valid](docs/audit-bratan-0.6.10-lanjutan.md#9-layout-dengan-tab-aktif-yang-tidak-ada-lolos-validasi)** — Di `Model::from_json`, periksa keanggotaan `active_tab` dalam workspace. Catat peringatan dan pilih tab pertama jika referensi hilang atau milik workspace lain. Gunakan `None` untuk workspace kosong.
-  - Dengan daftar `[1]` dan tab aktif 99, uji bahwa tab 1 beserta panelnya pulih dan bertahan setelah simpan ulang. Sesuaikan asersi uji lokal yang saat ini mengharapkan seluruh layout ditolak.
+- [x] **[1. Layout gagal dibaca](docs/audit-bratan-0.6.10-lanjutan.md#1-gagal-membaca-layout-dapat-menghapus-sesi-yang-valid)** — Server mencoba membaca ulang hingga lima kali dengan jeda 50 ms saat berkas terkunci. Jika pembacaan atau karantina gagal, sesi sementara berjalan tanpa memuat, membersihkan atau menyimpan data di lokasi lama sampai server dimulai ulang. Layout rusak dan riwayatnya disimpan sebagai `layout.json.bad` dan `layout.json.bad.scrollback/` dengan nomor tambahan bila sudah ada cadangan.
+- [x] **[9. Tab aktif tidak valid](docs/audit-bratan-0.6.10-lanjutan.md#9-layout-dengan-tab-aktif-yang-tidak-ada-lolos-validasi)** — `Model::from_json` mencatat peringatan dan memilih tab pertama dalam workspace bila tab aktif hilang atau milik workspace lain. Workspace kosong kembali ke `None`. Referensi struktur panel yang rusak tetap ditolak.
+
+**Verifikasi fase 1.** Lima tes regresi dan dua skenario audit lokal lulus. Uji kunci Windows mencakup pelepasan saat percobaan ulang, sebelum server berhenti dan setelah server berhenti. Panel 1 dan riwayatnya pulih. Uji karantina mencakup kegagalan pemindahan dan cadangan berulang. Tab aktif yang salah (99) kembali ke tab 1 dan hasilnya bertahan setelah simpan ulang.
+
+Di `bratan-server`, 181 tes fungsional lulus, lima tes WSL diabaikan dan Clippy lulus untuk semua target. Dua kali pengujian lengkap gagal pada latensi pipe dengan p99 35,4031 dan 3,0064 ms. Uji pencarian terpisah juga sempat gagal dengan waktu tunggu maksimum 5,2242 ms. Ketiga tes latensi kemudian lulus bersama dengan ambang asli dan p99 pipe 2,2102 ms.
 
 ## Fase 2 — Pertahankan pilihan workspace dan profil pengguna
 
