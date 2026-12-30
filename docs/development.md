@@ -1,8 +1,8 @@
 # Developing Bratan on Windows
 
 Bratan uses Ghostty's terminal core, Win32, Direct3D 11 and DirectWrite.
-See [packaging and publishing](packaging.md) to build a Windows release on
-GitHub or test the installer locally.
+See [packaging and publishing](packaging.md) to build a local Windows release,
+test the installer or publish on GitHub.
 
 ## Building
 
@@ -15,7 +15,8 @@ vendored `libghostty-vt` build. Install that version and check it with
 cargo build                # target\debug\bratan.exe, bratan-cli.exe and br.exe
 cargo test --workspace --no-fail-fast -- --test-threads=1
 scripts\dist.ps1 -Profile debug              # portable ZIP only
-scripts\build-installer.ps1 -Profile debug   # ZIP and Setup, requires Inno Setup 7
+.\dist.bat debug                            # debug ZIP and Setup in dist\debug
+.\dist.bat                                  # release ZIP and Setup in dist
 ```
 
 See [Packaging and release checks](packaging.md) for output paths and

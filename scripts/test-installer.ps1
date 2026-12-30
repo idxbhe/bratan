@@ -4,14 +4,15 @@ param([string]$PreviousSetup)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $version = (Select-String -LiteralPath "$root\Cargo.toml" -Pattern '^version = "(\d+\.\d+\.\d+)"$').Matches[0].Groups[1].Value
-$setup = "$root\dist\Bratan-Setup-$version-x64.exe"
-$zip = "$root\dist\debug\bratan-$version-x64.zip"
+$out = "$root\dist\debug"
+$setup = "$out\Bratan-Setup-$version-x64.exe"
+$zip = "$out\bratan-$version-x64.zip"
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Bratan_is1'
 $state = 'HKCU:\Software\Bratan\Installer'
 if ((Test-Path -LiteralPath $state) -or (Test-Path -LiteralPath $key) -or (Test-Path -LiteralPath ($key -replace '_is1$'))) {
     throw 'Use an account without an existing Bratan installation.'
 }
-if (Test-Path -LiteralPath "$root\dist\Bratan.Terminal.msix") { throw 'Run this test without a signed sidecar.' }
+if (Test-Path -LiteralPath "$out\Bratan.Terminal.msix") { throw 'Run this test without a signed sidecar.' }
 $id = [guid]::NewGuid()
 $base = "$root\.temp\setup-$id"
 $dir = "$base\Installed Bratan"

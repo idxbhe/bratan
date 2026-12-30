@@ -1,14 +1,24 @@
 # Packaging Bratan for Windows x64
 
-Use the [Release workflow](#publishing) to build on GitHub. The local tools
-below are only needed to develop and test the packaging scripts.
-
-## Local checks
+## Local release
 
 Use the Rust and Windows SDK prerequisites in the [build guide](development.md#building).
 Run `scripts\check-zig.ps1 -Want` for the exact Zig version. The installer also
 requires Inno Setup 7. The default compiler is `C:\Program Files\Inno Setup 7\ISCC.exe`.
-Pass `-Iscc` to use a different installation of version 7.
+For a different location, set the `ISCC` environment variable to the full path
+of `ISCC.exe` or pass `-Iscc` when running `scripts\build-installer.ps1` directly.
+
+Run `.\dist.bat` from the repository root to build the release binaries once
+and package both formats. The version comes from `Cargo.toml`. The command
+leaves these files in `dist\` without publishing or creating a Git tag.
+
+- `Bratan-Setup-<version>-x64.exe` installs Bratan for the current user.
+- `bratan-<version>-x64.zip` is portable. Extract the entire archive to run it.
+- `SHA256SUMS.txt` lists the SHA-256 checksums of both files.
+
+See [Publishing](#publishing) for the GitHub release workflow.
+
+## Local checks
 
 Run these commands one at a time from the repository root. Use a test account
 with no Bratan installation. The smoke test temporarily registers a real
@@ -17,15 +27,14 @@ profile and server pipe to a unique fixture under `.temp` and removes the
 installation on exit. The fixture retains the Setup logs.
 
 ```powershell
-scripts\build-installer.ps1 -Profile debug
+.\dist.bat debug
 powershell.exe -NoProfile -File scripts\test-terminal-registration.ps1
 powershell.exe -NoProfile -File scripts\test-installer.ps1
 ```
 
-The debug ZIP and its extracted staging directory go in `dist\debug`.
-Setup always goes in `dist\Bratan-Setup-<version>-x64.exe`. A debug installer
-has the same filename as a release installer. Keep it out of published assets.
-Use `-NoBuild` to package binaries already in `target\<profile>`.
+Debug packages, checksums and staged files go in `dist\debug`.
+Use `scripts\build-installer.ps1 -Profile debug -NoBuild` to package
+binaries already in `target\debug`.
 `scripts\dist.ps1 -Profile debug` builds just the portable ZIP without ISCC.
 
 The smoke test launches Bratan through its shortcut, asks the CLI to list
