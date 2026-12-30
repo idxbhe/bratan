@@ -1,6 +1,6 @@
 # Bratan 0.6.10 — Perbaikan input terminal
 
-**11 temuan berhasil direproduksi.** Seluruh temuan fungsional pada fase 1–5 sudah diperbaiki. Latensi dan verifikasi akhir dicatat pada fase 6. Riwayat pekerjaan sebelumnya tersedia lewat `git show 6cdd678:TODO.md`.
+**Keenam fase selesai.** Kesebelas temuan fungsional berhasil direproduksi dan diperbaiki. Keempat tes kinerja lulus. Pengguna juga mengonfirmasi bahwa ketiga uji manual pada fase 6 lulus. Riwayat pekerjaan sebelumnya tersedia lewat `git show 6cdd678:TODO.md`.
 
 ## Hasil validasi ulang
 
@@ -81,7 +81,10 @@ cargo test --offline --locked --workspace --test session -- --test-threads=1 --e
 
 - [x] **Cari sumber keterlambatan.** Pada sampel 13,1754 ms, waktu tunggu di panel hanya 0,0303 ms. Ukur antrean klien, pengiriman pipe, pemrosesan server dan penerimaan balasan pada sampel yang sama. Bandingkan kondisi diam dan output padat. Catat semua percobaan serta beban mesin sebelum menyimpulkan penyebab.
 - [x] **Verifikasi otomatis.** Jalankan `.\scripts\test.ps1 Functional` lalu `.\scripts\test.ps1 Performance` berurutan di target debug standar. Pertahankan ambang asli. Catat hasil, tes yang diabaikan dan kegagalan yang masih berulang. Jalankan `git diff --check`.
-- [ ] **Verifikasi manual.** Dengan IME aktif, pindah fokus 2 → 1 → 2 sebelum snapshot berikutnya dan pastikan setiap teks yang dikomit masuk satu kali ke panel tujuan. Lepas tombol mouse di luar jendela dan pastikan gerakan berikutnya tidak mengubah seleksi. Pada TUI dengan pelacakan mouse, lakukan Ctrl+drag kanan lintas panel dan periksa bahwa panel awal menerima tekan, gerak dan lepas dengan Ctrl.
+- [x] **Verifikasi manual.** Pengguna mengonfirmasi ketiga skenario berikut lulus dengan IME dan mouse fisik.
+  - **Fokus IME.** Saat fokus berpindah 2 → 1 → 2 sebelum snapshot berikutnya, setiap teks yang dikomit masuk tepat sekali ke panel tujuan.
+  - **Seleksi.** Setelah tombol mouse dilepas di luar jendela, gerakan berikutnya tidak mengubah seleksi.
+  - **Drag lintas panel.** Pada TUI dengan pelacakan mouse aktif, Ctrl+drag kanan mengirim peristiwa tekan, gerak dan lepas ke panel awal. Ctrl tetap aktif pada ketiganya.
 
 ### Hasil fase 6 setelah `0f62d41`
 
@@ -110,7 +113,7 @@ Rincian berikut dalam mikrodetik dan dibulatkan ke bawah. Setiap baris mengikuti
 
 **Kesimpulan sementara.** Keterlambatan terbesar berpindah antara penerusan event dan penerimaan klien, termasuk saat diam. Pada percobaan awal padat 1, waktu panel sendiri mencapai 21,0605 ms pada sampel maksimum. Tidak ada satu penyebab yang konsisten. Untuk memisahkan waktu tunggu thread dan biaya pemrosesan, ukur waktu pengambilan event oleh thread penerus, pemrosesan `Ev::Pane` oleh loop server dan pengambilan balasan oleh klien.
 
-**Verifikasi akhir otomatis.** `.\scripts\test.ps1 Functional` meluluskan 861 tes dan melewati empat tes kinerja. Tujuh tes diabaikan, dua untuk delegasi COM dan lima untuk WSL. `.\scripts\test.ps1 Performance` meluluskan tiga dari empat tes. Tanpa pencarian, P99 panel 0,3433 ms dan maksimum 0,5140 ms. Dengan pencarian, hasilnya 0,3991 ms dan 3,9434 ms. `remote_input_round_trip_is_fast` gagal pada P99 6,3096 ms (waktu panel 0,0360 ms), maksimum 6,5993 ms (waktu panel 0,0720 ms). Clippy pada target terkait, rustfmt pada berkas yang diubah dan `git diff --check` lulus. Uji jendela tersembunyi memakai pesan sintetis, termasuk teks IME setelah perpindahan panel. Verifikasi manual dengan IME dan mouse fisik serta aplikasi TUI masih terbuka.
+**Verifikasi otomatis awal.** `.\scripts\test.ps1 Functional` meluluskan 861 tes dan melewati empat tes kinerja. Tujuh tes diabaikan, dua untuk delegasi COM dan lima untuk WSL. `.\scripts\test.ps1 Performance` meluluskan tiga dari empat tes. Tanpa pencarian, P99 panel 0,3433 ms dan maksimum 0,5140 ms. Dengan pencarian, hasilnya 0,3991 ms dan 3,9434 ms. `remote_input_round_trip_is_fast` gagal pada P99 6,3096 ms (waktu panel 0,0360 ms), maksimum 6,5993 ms (waktu panel 0,0720 ms). Clippy pada target terkait, rustfmt pada berkas yang diubah dan `git diff --check` lulus. Uji jendela tersembunyi memakai pesan sintetis, termasuk teks IME setelah perpindahan panel. Saat itu, verifikasi manual dengan IME dan mouse fisik serta aplikasi TUI belum dilakukan.
 
 ### Hasil fase 6 setelah `5166a9d`
 
