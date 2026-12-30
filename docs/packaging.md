@@ -1,11 +1,14 @@
 # Packaging Bratan for Windows x64
 
+Use the [Release workflow](#publishing) to build on GitHub. The local tools
+below are only needed to develop and test the packaging scripts.
+
+## Local checks
+
 Use the Rust and Windows SDK prerequisites in the [build guide](../README.md#building).
 Run `scripts\check-zig.ps1 -Want` for the exact Zig version. The installer also
 requires Inno Setup 7. The default compiler is `C:\Program Files\Inno Setup 7\ISCC.exe`.
 Pass `-Iscc` to use a different installation of version 7.
-
-## Local checks
 
 Run these commands one at a time from the repository root. Use a test account
 with no Bratan installation. The smoke test temporarily registers a real
@@ -59,11 +62,29 @@ that optional package.
 
 ## Publishing
 
-The tag workflow checks `v<version>` against `Cargo.toml`, runs the workspace
-tests and verifies the pinned Inno Setup download by SHA-256. It runs
-`scripts\build-installer.ps1 -Profile release` and publishes both
-`dist\bratan-<version>-x64.zip` and `dist\Bratan-Setup-<version>-x64.exe`.
-The script prints both SHA-256 hashes. The ZIP and Setup read the same
-`packaging\payload.psd1` staging tree. Update that manifest when adding runtime
-files. Review [artwork credits](../assets/profile-icons/README.md) and
+1. For a new release, set `[workspace.package].version` in `Cargo.toml` to
+   an unused `X.Y.Z`. Update the Bratan workspace versions in `Cargo.lock`
+   and push both files with the source changes.
+2. Open **Actions → Release → Run workflow** on GitHub and select the branch.
+3. To download a build for review, leave **Publish a GitHub Release** unchecked.
+   To publish, check it. Click **Run workflow**.
+
+The [workflow](../.github/workflows/release.yml) checks out the selected commit
+on a GitHub-hosted Windows runner, tests the workspace and builds the release
+binaries using the lockfile. It verifies the Inno Setup download by SHA-256
+and packages the binaries from that run. The workflow's **Artifacts** section
+contains `bratan-<version>-windows-x64` with these files.
+
+- `bratan-<version>-x64.zip`
+- `Bratan-Setup-<version>-x64.exe`
+- `SHA256SUMS.txt`
+
+When publishing, a separate job verifies both checksums and creates
+`v<version>` at the built commit if the tag is missing. It refuses to move
+an existing tag or overwrite a release. Pushing a `vX.Y.Z` tag also starts
+the build and publishes automatically if the version matches `Cargo.toml`.
+
+The ZIP and Setup share the `packaging\payload.psd1` staging tree. Update
+that manifest when adding runtime files. Review the
+[artwork credits](../assets/profile-icons/README.md) and
 `packaging\THIRD-PARTY-NOTICES.txt` before publishing.

@@ -1,47 +1,114 @@
-name: release
-# A v<workspace version> tag publishes the portable ZIP and the per-user installer.
+name: Release
 on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a GitHub Release and tag the selected commit using the Cargo.toml version
+        type: boolean
+        default: false
   push:
     tags: ['v*']
+
 permissions:
-  contents: write
+  contents: read
+
 jobs:
-  release:
+  build:
+    name: Build Windows x64
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
-      # No token in .git/config: build scripts download code and must not see a write token.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Check tag matches Cargo.toml version
+      - name: Check the release version
+        id: version
         run: |
-          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
-          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "tag $env:GITHUB_REF_NAME does not match Cargo.toml version $version" }
-      - id: zig
-        run: '"version=$(./scripts/check-zig.ps1 -Want)" >> $env:GITHUB_OUTPUT'
-      - uses: mlugg/setup-zig@v2
-        with:
-          version: ${{ steps.zig.outputs.version }}
-      - run: ./scripts/check-zig.ps1
-      - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --workspace --no-fail-fast -- --test-threads=1
+          $versions = @(Select-String -LiteralPath Cargo.toml -Pattern '^version = "(\d+\.\d+\.\d+)"$')
+          if ($versions.Count -ne 1) { throw 'Expected one version = "X.Y.Z" in Cargo.toml' }
+          $version = $versions[0].Matches[0].Groups[1].Value
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$version") {
+            throw "Tag $env:GITHUB_REF_NAME does not match Cargo.toml version $version"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - uses: ./.github/actions/setup-windows
+      - name: Test the workspace
+        run: cargo test --locked --workspace --no-fail-fast -- --test-threads=1
+      - name: Compile release binaries
+        run: cargo build --locked --release -p bratan-client -p bratan-cli
       - name: Install Inno Setup 7
         run: |
-          $file = Join-Path $env:RUNNER_TEMP 'innosetup-7.1.1-x64.exe'
+          $file = Join-Path $env:TEMP 'innosetup-7.1.1-x64.exe'
           Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe' -OutFile $file
           if ((Get-FileHash $file).Hash -ne '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0') {
             throw 'Inno Setup 7 download checksum mismatch'
           }
-          $proc = Start-Process $file -WindowStyle Hidden -Wait -PassThru -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ALLUSERS /DIR="C:\Program Files\Inno Setup 7"'
+          $options = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ALLUSERS /DIR="{0}\Inno"' -f $env:TEMP
+          $proc = Start-Process $file -WindowStyle Hidden -Wait -PassThru -ArgumentList $options
           if ($proc.ExitCode) { throw "Inno Setup installation failed ($($proc.ExitCode))" }
-      - name: Build ZIP and installer
-        id: dist
+      - name: Package the ZIP and installer from this build
+        run: ./scripts/build-installer.ps1 -Profile release -NoBuild -Iscc "$env:TEMP\Inno\ISCC.exe"
+      - name: Check both assets and write SHA-256 checksums
+        shell: bash
+        working-directory: dist
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          $out = ./scripts/build-installer.ps1 -Profile release
-          $out
-          "zip=$($out | Where-Object { $_ -like '*.zip' })" >> $env:GITHUB_OUTPUT
-          "setup=$($out | Where-Object { $_ -like '*.exe' })" >> $env:GITHUB_OUTPUT
-      - name: Publish release
+          zip="bratan-$VERSION-x64.zip"
+          setup="Bratan-Setup-$VERSION-x64.exe"
+          test -s "$zip"
+          test -s "$setup"
+          sha256sum "$zip" "$setup" > SHA256SUMS.txt
+      - name: Upload release files
+        id: upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: bratan-${{ steps.version.outputs.version }}-windows-x64
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            dist/bratan-${{ steps.version.outputs.version }}-x64.zip
+            dist/Bratan-Setup-${{ steps.version.outputs.version }}-x64.exe
+            dist/SHA256SUMS.txt
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    if: github.event_name == 'push' || inputs.publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: release-v${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          merge-multiple: true
+          path: dist
+      - name: Verify the Windows build
+        working-directory: dist
+        run: sha256sum --check --strict SHA256SUMS.txt
+      - name: Publish the exact commit that was built
+        working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:GITHUB_REF_NAME "${{ steps.dist.outputs.zip }}" "${{ steps.dist.outputs.setup }}" --title "Bratan $env:GITHUB_REF_NAME" --generate-notes --verify-tag
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          tag="v$VERSION"
+          repo="repos/$GITHUB_REPOSITORY"
+          if [[ "$GITHUB_REF_TYPE" == branch ]]; then
+            refs=$(gh api "$repo/git/matching-refs/tags/$tag" --jq '.[].ref')
+            if ! grep -Fxq "refs/tags/$tag" <<< "$refs"; then
+              gh api --method POST "$repo/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" --silent
+            fi
+          fi
+          actual=$(gh api "$repo/commits/refs/tags/$tag" --jq .sha)
+          if [[ "$actual" != "$GITHUB_SHA" ]]; then
+            echo "::error::$tag points to another commit. Bump the version in Cargo.toml and Cargo.lock."
+            exit 1
+          fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Bratan $tag" --generate-notes \
+            "bratan-$VERSION-x64.zip" "Bratan-Setup-$VERSION-x64.exe" SHA256SUMS.txt

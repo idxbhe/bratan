@@ -310,6 +310,13 @@ and the [Windows default terminal integration notes](docs/windows-default-termin
 
 ## Building
 
+For a Windows x64 release, open **Actions → Release → Run workflow** on GitHub.
+Leave the publish checkbox clear to download the ZIP and installer from the run.
+Select it to [publish a GitHub Release](docs/packaging.md#publishing) from the
+selected commit. GitHub runs the tests, compiles Bratan and packages both files.
+
+### Local development
+
 Bratan needs Rust stable with the MSVC toolchain, the x64 Windows SDK including MIDL, and Zig 0.17.x (which builds
 the vendored `libghostty-vt`; `scripts\check-zig.ps1` checks the version).
 
@@ -320,8 +327,8 @@ scripts\dist.ps1 -Profile debug              # portable ZIP only
 scripts\build-installer.ps1 -Profile debug   # ZIP and Setup, requires Inno Setup 7
 ```
 
-See [Packaging and release checks](docs/packaging.md) for output paths,
-the installation smoke test and the tag workflow.
+See [Packaging and release checks](docs/packaging.md) for output paths and
+the installation smoke test.
 
 ### Choosing a test suite
 
@@ -340,8 +347,8 @@ the build.
 | `.\scripts\test.ps1 Performance` | UI frame hold, input under load with and without search, and remote round trip |
 | `.\scripts\test.ps1 Full` | All default workspace tests, including latency checks |
 
-Use **Full** before release. CI and tag builds still run the workspace
-directly. Run **Performance** on an idle machine with `CI` unset to apply
+CI and the Release workflow run the full workspace tests automatically.
+Run **Performance** on an idle machine with `CI` unset to apply
 local thresholds. The four timing tests also check frame delivery and input
 handling, so include them when changing those paths. Five WSL tests and two
 Windows COM handoff tests require separate environments and remain ignored

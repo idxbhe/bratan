@@ -1,0 +1,28 @@
+name: Set up the Windows build
+description: Configure Cargo and install Rust and the Zig version required by Ghostty.
+runs:
+  using: composite
+  steps:
+    - name: Configure the build environment
+      shell: pwsh
+      run: |
+        $tmp = [IO.Directory]::CreateDirectory("$env:GITHUB_WORKSPACE\.temp").FullName
+        foreach ($key in 'TEMP', 'TMP', 'TMPDIR') {
+          "$key=$tmp" >> $env:GITHUB_ENV
+        }
+        $jobs = [Math]::Max(1, [int][Math]::Floor([Environment]::ProcessorCount / 2))
+        "CARGO_BUILD_JOBS=$jobs" >> $env:GITHUB_ENV
+        "CARGO_PROFILE_DEV_DEBUG=0" >> $env:GITHUB_ENV
+        "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld" >> $env:GITHUB_ENV
+    - name: Read Ghostty's Zig version
+      id: zig
+      shell: pwsh
+      run: '"version=$(./scripts/check-zig.ps1 -Want)" >> $env:GITHUB_OUTPUT'
+    - uses: mlugg/setup-zig@v2
+      with:
+        version: ${{ steps.zig.outputs.version }}
+    - shell: pwsh
+      run: ./scripts/check-zig.ps1
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        components: clippy
