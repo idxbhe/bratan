@@ -1,4 +1,6 @@
 //! The M1 app: one window, one pane. Window messages are always handled before frame work (spec §6.3).
+mod sidebar;
+
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -49,7 +51,7 @@ use crate::paste::PasteButton;
 use crate::profile_icons::{IconQuad, ProfileIcons};
 use crate::settings::{Edit, SettingsHit, SettingsView, Sources};
 use crate::titlebar::{self, Caption, NcGeom};
-use crate::view::{ExitOut, Geometry, Look, Out, SpawnCtx, TabDrop, Ui, WindowView};
+use crate::view::{ExitOut, Geometry, Look, Out, SpawnCtx, Ui, WindowView};
 
 use crate::atlas::GlyphAtlas;
 use crate::font::{CellMetrics, FontStack};
@@ -323,6 +325,7 @@ pub(crate) struct App {
     plus_icon: Option<Icon>,
     close_icon: Option<Icon>,
     bell_icon: Option<Icon>,
+    sidebar_icons: sidebar::Icons,
     chevrons: Chevrons,
     pub(crate) link: ServerLink,
     pub(crate) view: WindowView,
@@ -3128,248 +3131,42 @@ impl App {
                 }
             }
         }
-        // Sidebar: docked, or floating over the panes while the pointer rests on the left edge.
-        let sidebar_start = p.q.len();
+        // Flush tab textures before drawing the floating panel so it covers the entire bar.
         let floating = self.view.floating_sidebar();
-        // The floating sidebar slides in from the left edge; the docked one never moves (panes would resize).
         let slid = self.motion.slide(
             SlideSlot::Sidebar,
             floating,
             floating.map(|f| Rect { x: f.x - f.w, ..f }),
             now,
         );
-        if let Some(s) = self.view.sidebar_rect() {
-            p.rect(s, col.bar_bg, 1.0);
-            if self.view.floating_sidebar().is_some() {
-                p.rect(
-                    Rect {
-                        x: s.x + s.w - 1,
-                        y: s.y,
-                        w: 1,
-                        h: s.h,
-                    },
-                    col.divider,
-                    1.0,
-                );
+        if self.view.sidebar_visible() || floating.is_some() {
+            if floating.is_some() {
+                flush_icons(&mut batches, p.q, &mut icon_quads, 0.0, 1.0);
             }
-            p.text(
-                &self.gpu,
-                &mut self.atlas,
-                self.fonts.get(0),
-                s.x + pad_x,
-                6,
-                "WORKSPACES",
-                col.bar_fg_dim,
-                1.0,
-            );
-            let (rects, new_row) = self.view.workspace_rects();
-            let rows = self.view.sidebar_rows();
-            let chip = m.h as i32 / 2;
-            let drop = self.view.tab_drop().filter(|&(_, ok)| ok).map(|(d, _)| d);
-            for ((_, r), row) in rects.iter().zip(&rows) {
-                if row.current {
-                    p.rect(*r, col.tab_active_bg, 1.0);
-                } else if let Some(c) = wash(&Hit::Workspace(row.id)) {
-                    p.rect(*r, c, 1.0);
-                }
-                if drop == Some(TabDrop::Workspace(row.id)) {
-                    p.rect(*r, accent, 0.3);
-                }
-                let c = (
-                    (row.color >> 16) as u8,
-                    (row.color >> 8) as u8,
-                    row.color as u8,
-                );
-                p.rect(
-                    Rect {
-                        x: r.x + pad_x,
-                        y: r.y + (r.h - chip) / 2,
-                        w: chip,
-                        h: chip,
-                    },
-                    c,
-                    1.0,
-                );
-                let tx = r.x + pad_x + chip + pad_x;
-                let cells = ((r.w - (tx - r.x) - pad_x) / m.w as i32).max(0) as usize;
-                let tc = if row.current {
-                    col.bar_fg
-                } else {
-                    chrome::mix(col.bar_fg_dim, col.bar_fg, lit(&Hit::Workspace(row.id)))
-                };
-                let name = truncate_cells(&row.name, cells);
-                p.text(
-                    &self.gpu,
-                    &mut self.atlas,
-                    self.fonts.get(0),
-                    tx,
-                    r.y + (r.h - m.h as i32) / 2,
-                    &name,
-                    tc,
-                    if row.elsewhere { 0.6 } else { 1.0 },
-                );
-                if row.attention {
-                    let v = self.motion.dot(Dot::Workspace(row.id), now);
-                    attention_dot(
-                        &mut p,
-                        Rect {
-                            x: r.x + r.w - pad_x - chip,
-                            y: r.y + (r.h - chip) / 2,
-                            w: chip,
-                            h: chip,
-                        },
-                        accent,
-                        v,
-                    );
+            let start = p.q.len();
+            sidebar::Sidebar {
+                p: &mut p,
+                images: &mut icon_quads,
+                gpu: &self.gpu,
+                atlas: &mut self.atlas,
+                font: self.fonts.get(0),
+                profiles: c.tab_profile_icons.then_some(&mut self.profile_icons),
+                icons: &self.sidebar_icons,
+                plus: &self.plus_icon,
+                bell: &self.bell_icon,
+                colors: col,
+                accent: cue,
+                foreground: self.foreground,
+            }
+            .draw(&self.view, &mut self.motion, now, lit, wash);
+            if let (Some(f), Some(v)) = (floating, slid) {
+                let dx = (v.x - f.x) as f32;
+                crate::paint::shift(&mut p.q[start..], dx, 0.0, 1.0);
+                for (_, quad) in &mut icon_quads {
+                    quad.pos[0] += dx;
                 }
             }
-            let bar = rects
-                .iter()
-                .zip(&rows)
-                .find(|(_, row)| row.current)
-                .map(|((_, r), _)| Rect {
-                    x: r.x,
-                    y: r.y,
-                    w: 2,
-                    h: r.h,
-                });
-            if let Some(b) = self.motion.slide(SlideSlot::WsBar, bar, None, now) {
-                p.rect(b, cue, 1.0);
-            }
-            // Each workspace's tabs, indented under it; the tab this window shows is highlighted.
-            let shown = self.view.active_tab().map(|t| t.id);
-            for (t, r) in self.view.sidebar_tab_rects() {
-                let snap = self.view.snapshot();
-                let agent = self.view.tab_agent(t).map(|a| (a.icon, a.attention));
-                let current = Some(t) == shown;
-                if current {
-                    p.rect(r, col.tab_active_bg, 1.0);
-                } else if let Some(c) = wash(&Hit::SidebarTab(t)) {
-                    p.rect(r, c, 1.0);
-                }
-                if drop == Some(TabDrop::Before(t)) {
-                    p.rect(
-                        Rect {
-                            x: r.x,
-                            y: r.y - 1,
-                            w: r.w,
-                            h: 2,
-                        },
-                        accent,
-                        1.0,
-                    );
-                }
-                let title = snap.tab_title(t);
-                let label = agent.map_or(title.clone(), |(icon, _)| format!("{icon} {title}"));
-                let cells = ((r.w - 2 * pad_x - chip - pad_x) / m.w as i32).max(0) as usize;
-                let tc = if current {
-                    col.bar_fg
-                } else {
-                    chrome::mix(col.bar_fg_dim, col.bar_fg, lit(&Hit::SidebarTab(t)))
-                };
-                p.text(
-                    &self.gpu,
-                    &mut self.atlas,
-                    self.fonts.get(0),
-                    r.x + pad_x,
-                    r.y + (r.h - m.h as i32) / 2,
-                    &truncate_cells(&label, cells),
-                    tc,
-                    1.0,
-                );
-                if agent.is_some_and(|(_, attention)| attention) {
-                    let v = self.motion.dot(Dot::Tab(t), now);
-                    attention_dot(
-                        &mut p,
-                        Rect {
-                            x: r.x + r.w - pad_x - chip,
-                            y: r.y + (r.h - chip) / 2,
-                            w: chip,
-                            h: chip,
-                        },
-                        accent,
-                        v,
-                    );
-                }
-            }
-            let new_wash = wash(&Hit::NewWorkspace);
-            if let Some(c) = new_wash {
-                p.rect(new_row, c, 1.0);
-            }
-            let nc = icon_color(lit(&Hit::NewWorkspace), false);
-            p.text(
-                &self.gpu,
-                &mut self.atlas,
-                self.fonts.get(0),
-                new_row.x + pad_x,
-                new_row.y + (new_row.h - m.h as i32) / 2,
-                "+ New workspace",
-                nc,
-                1.0,
-            );
-            // Agents: waiting first (oldest first), then working, then idle (spec §4.2).
-            let rows = self.view.agent_rows();
-            let agents = self.view.agent_rects_for(&rows);
-            if !agents.is_empty() {
-                let hy = agents[0].1.y - new_row.h + (new_row.h - m.h as i32) / 2;
-                p.text(
-                    &self.gpu,
-                    &mut self.atlas,
-                    self.fonts.get(0),
-                    s.x + pad_x,
-                    hy,
-                    "AGENTS",
-                    col.bar_fg_dim,
-                    1.0,
-                );
-            }
-            let snap = self.view.snapshot();
-            for ((_, r), row) in agents.iter().zip(&rows) {
-                let a = &row.agent;
-                let (state, color) = match a.state {
-                    AgentState::Asking => ("needs input", col.bar_fg),
-                    AgentState::Done => ("done", col.bar_fg),
-                    AgentState::Working => ("working", col.bar_fg_dim),
-                    AgentState::Idle => ("idle", col.bar_fg_dim),
-                };
-                if let Some(c) = wash(&Hit::Agent(row.pane)) {
-                    p.rect(*r, c, 1.0);
-                }
-                let ws = snap
-                    .workspace(row.workspace)
-                    .map_or("", |w| w.name.as_str());
-                let cells = ((r.w - 2 * pad_x - chip - pad_x) / m.w as i32).max(0) as usize;
-                let text =
-                    truncate_cells(&format!("{} {} · {state} · {ws}", a.icon, a.name), cells);
-                p.text(
-                    &self.gpu,
-                    &mut self.atlas,
-                    self.fonts.get(0),
-                    r.x + pad_x,
-                    r.y + (r.h - m.h as i32) / 2,
-                    &text,
-                    color,
-                    1.0,
-                );
-                if a.attention {
-                    let v = self.motion.dot(Dot::Agent(row.pane), now);
-                    attention_dot(
-                        &mut p,
-                        Rect {
-                            x: r.x + r.w - pad_x - chip,
-                            y: r.y + (r.h - chip) / 2,
-                            w: chip,
-                            h: chip,
-                        },
-                        accent,
-                        v,
-                    );
-                }
-            }
-        }
-        if let (Some(f), Some(v)) = (floating, slid) {
-            let n = p.q.len();
-            crate::paint::shift(&mut p.q[sidebar_start..n], (v.x - f.x) as f32, 0.0, 1.0);
+            flush_icons(&mut batches, p.q, &mut icon_quads, 0.0, 1.0);
         }
         // Find bar: top right of the pane it searches, with the match count. It fades in, rising 8 px.
         let find_start = p.q.len();
@@ -4487,24 +4284,6 @@ impl App {
     }
 }
 
-/// An attention chip; while `pulse` (0..=1) plays, a soft halo grows around it.
-fn attention_dot(p: &mut Painter, r: Rect, accent: (u8, u8, u8), pulse: f32) {
-    if pulse > 0.0 {
-        let g = (r.w as f32 * 0.6 * pulse).round() as i32;
-        p.rect(
-            Rect {
-                x: r.x - g,
-                y: r.y - g,
-                w: r.w + 2 * g,
-                h: r.h + 2 * g,
-            },
-            accent,
-            0.35 * pulse,
-        );
-    }
-    p.rect(r, accent, 1.0);
-}
-
 /// `s` cut to `cells` terminal cells, ending in `…` when cut.
 fn truncate_cells(s: &str, cells: usize) -> String {
     use unicode_width::UnicodeWidthStr;
@@ -4994,6 +4773,7 @@ pub(crate) fn run_with_handoff(quick: bool, handoff: Option<crate::handoff::Sess
     let close_icon = embedded_icon_texture(&gpu, include_bytes!("../../../assets/icons/x.png"));
     let bell_icon =
         embedded_icon_texture(&gpu, include_bytes!(concat!(env!("OUT_DIR"), "/bell.png")));
+    let sidebar_icons = sidebar::Icons::new(&gpu);
     let chevrons = Chevrons::new(&gpu);
     let animations = config
         .animations
@@ -5014,6 +4794,7 @@ pub(crate) fn run_with_handoff(quick: bool, handoff: Option<crate::handoff::Sess
         plus_icon,
         close_icon,
         bell_icon,
+        sidebar_icons,
         chevrons,
         link,
         view,

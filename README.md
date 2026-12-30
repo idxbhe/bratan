@@ -134,8 +134,12 @@ The default is `tab-width = 200`. Values are limited to 80–400 pixels. Tabs sh
 to 120 pixels, or to your configured maximum if it is smaller. When more tabs
 are open than fit, use the mouse wheel over the tab bar to scroll horizontally.
 Opening or selecting a tab brings it into view.
-**Tab profile icons** shows the focused split’s profile on each tab. Set
-`tab-profile-icons = false` to hide these icons.
+**Tab profile icons** shows the focused pane’s profile in both the tab bar
+and the workspace sidebar. Set `tab-profile-icons = false` to hide these icons.
+
+In the sidebar, each folder shows a workspace and its tab count. The colored
+marker follows the active tab. A dot replaces the count when an agent needs
+attention. Click an entry under **Agents** to jump to its pane.
 
 Right-click a terminal tab to rename, duplicate, split or close it, even when another
 tab is active. **Duplicate Tab** opens a fresh session using the focused pane’s

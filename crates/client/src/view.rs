@@ -1302,11 +1302,15 @@ impl WindowView {
     /// Position a previously collected agent list without rebuilding or sorting it.
     pub fn agent_rects_for(&self, rows: &[AgentRow]) -> Vec<(PaneId, Rect)> {
         let (_, new_ws) = self.workspace_rects();
-        if self.sidebar_rect().is_none() {
+        self.agent_rects_below(new_ws, rows)
+    }
+
+    pub(crate) fn agent_rects_below(&self, new_ws: Rect, rows: &[AgentRow]) -> Vec<(PaneId, Rect)> {
+        if new_ws.h == 0 {
             return Vec::new();
         }
         let row_h = new_ws.h;
-        let y0 = new_ws.y + 2 * row_h + 6;
+        let y0 = new_ws.y + 2 * row_h + 3 * self.geom.chrome.tab_gap / 2;
         rows.iter()
             .enumerate()
             .map(|(i, r)| {
@@ -1394,15 +1398,16 @@ impl WindowView {
     }
 
     /// The sidebar tree: a workspace row, then a row per tab of it; then "new workspace".
-    fn sidebar_layout(&self) -> SidebarLayout {
+    pub(crate) fn sidebar_layout(&self) -> SidebarLayout {
         let Some(s) = self.sidebar_rect() else {
             return (Vec::new(), Vec::new(), Rect::default());
         };
-        let (cell_w, cell_h) = (self.geom.cell.0 as i32, self.geom.cell.1 as i32);
-        let row_h = cell_h + 8;
-        let indent = 2 * cell_w;
-        let (mut y, mut ws, mut tabs) = (6 + cell_h + 6, Vec::new(), Vec::new());
+        let chrome = self.geom.chrome;
+        let row_h = chrome.bar_h.max(self.geom.cell.1 as i32 + chrome.pad);
+        let indent = (3 * chrome.pad).min(s.w);
+        let (mut y, mut ws, mut tabs) = (s.y + row_h, Vec::new(), Vec::new());
         for w in &self.snap.workspaces {
+            y += chrome.tab_gap;
             ws.push((
                 w.id,
                 Rect {
@@ -1431,7 +1436,7 @@ impl WindowView {
             tabs,
             Rect {
                 x: s.x,
-                y,
+                y: y + chrome.tab_gap,
                 w: s.w,
                 h: row_h,
             },
@@ -2415,7 +2420,12 @@ impl WindowView {
         let mut regions = self.regions();
         regions.sidebar = self.sidebar_rect();
         let (tabs, settings_tab, new_tab) = self.tab_slots();
-        let (workspaces, new_workspace) = self.workspace_rects();
+        let (workspaces, sidebar_tabs, new_workspace) = self.sidebar_layout();
+        let agents = if regions.sidebar.is_some() {
+            self.agent_rects_below(new_workspace, &self.agent_rows())
+        } else {
+            Vec::new()
+        };
         let panes = self.visible();
         let dividers = self.dividers();
         let c = HitCtx {
@@ -2424,8 +2434,8 @@ impl WindowView {
             new_tab,
             workspaces: &workspaces,
             new_workspace,
-            agents: &self.agent_rects(),
-            sidebar_tabs: &self.sidebar_tab_rects(),
+            agents: &agents,
+            sidebar_tabs: &sidebar_tabs,
             panes: &panes,
             dividers: &dividers,
             settings_tab,
@@ -2681,11 +2691,10 @@ impl WindowView {
     }
 
     fn sidebar_target(&self, tab: TabId, x: i32, y: i32) -> Option<TabDrop> {
-        let (rows, _, _) = self.sidebar_layout();
+        let (rows, tabs, _) = self.sidebar_layout();
         if let Some((w, _)) = rows.iter().find(|(_, r)| r.contains(x, y)) {
             return Some(TabDrop::Workspace(*w));
         }
-        let tabs = self.sidebar_tab_rects();
         tabs.iter()
             .find(|(t, r)| *t != tab && r.contains(x, y))
             .map(|(t, _)| TabDrop::Before(*t))

@@ -2450,6 +2450,45 @@ fn tab_badge_picks_the_most_urgent_agent() {
 // ---- Sidebar: each workspace's tabs as a tree under it ----
 
 #[test]
+fn sidebar_layout_and_hits_agree_when_docked_or_floating_at_high_dpi() {
+    for docked in [true, false] {
+        let mut v = view();
+        let mut g = v.geometry();
+        g.chrome = bratan_client::chrome::sizes(192);
+        g.bar_h = g.chrome.bar_h;
+        g.cell = (18, 36);
+        g.client = (1440, 900);
+        v.set_geometry(g);
+        v.set_sidebar(docked, 24);
+        v.on_snapshot(
+            agents_snap([None, None, None, agent(AgentState::Working, false, 1)]),
+            &ctx(),
+        );
+        if !docked {
+            v.pointer_moved(1, 100, Instant::now());
+        }
+        let panel = v.sidebar_rect().unwrap();
+        let (ws, add) = v.workspace_rects();
+        let tabs = v.sidebar_tab_rects();
+        let (pane, agent_row) = v.agent_rects()[0];
+        assert_eq!(ws[0].1.y, g.bar_h + g.chrome.tab_gap);
+        assert_eq!(tabs[0].1.x, panel.x + 3 * g.chrome.pad);
+        assert_eq!(v.hit(40, g.bar_h / 2), Hit::Sidebar);
+        for (r, hit) in [
+            (ws[0].1, Hit::Workspace(1)),
+            (tabs[0].1, Hit::SidebarTab(10)),
+            (tabs[2].1, Hit::SidebarTab(20)),
+            (add, Hit::NewWorkspace),
+            (agent_row, Hit::Agent(pane)),
+        ] {
+            assert_eq!(r.x + r.w, panel.x + panel.w);
+            assert_eq!(r.h, g.bar_h);
+            assert_eq!(v.hit(r.x + r.w / 2, r.y + r.h / 2), hit);
+        }
+    }
+}
+
+#[test]
 fn sidebar_lists_each_workspace_tabs_under_it() {
     let mut v = with_sidebar();
     v.on_snapshot(agents_snap([None, None, None, None]), &ctx());

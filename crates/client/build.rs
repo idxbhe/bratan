@@ -6,6 +6,9 @@ fn main() {
         "chevron-down",
         "chevron-up",
         "bell",
+        "layers",
+        "folder",
+        "bot",
     ] {
         render_icon(name);
     }
