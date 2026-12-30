@@ -567,7 +567,11 @@ impl App {
             {
                 continue;
             }
-            if let ClientMsg::Model(bratan_proto::model::ModelCmd::SelectTab(tab)) = &m {
+            if let ClientMsg::Model(bratan_proto::model::ModelCmd::FocusPane(pane)) = m {
+                self.view
+                    .send_focus(pane, &self.spawn_ctx, |msg| self.link.send(msg));
+                self.dirty = true;
+            } else if let ClientMsg::Model(bratan_proto::model::ModelCmd::SelectTab(tab)) = &m {
                 let tab = *tab;
                 if self.link.send(m)
                     && self
@@ -1487,11 +1491,25 @@ impl App {
             self.view.release();
             self.dirty = true;
         }
-        if msg == WM_LBUTTONDOWN
-            && let Some(out) = self.view.palette_click(&hit, &self.spawn_ctx)
+        let button = match msg {
+            WM_LBUTTONDOWN | WM_LBUTTONUP => Some(MouseButton::Left),
+            WM_RBUTTONDOWN | WM_RBUTTONUP => Some(MouseButton::Right),
+            _ => None,
+        };
+        if let Some(button) = button
+            && let Some(out) = self.view.palette_button(
+                &hit,
+                button,
+                matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN),
+                &self.spawn_ctx,
+            )
         {
             self.dirty = true;
             return self.run_out(out);
+        }
+        // WM_MOUSEMOVE reports MK_LBUTTON and MK_RBUTTON in the low two bits.
+        if msg == WM_MOUSEMOVE && self.view.palette_drag(wparam.0 & 1 != 0, wparam.0 & 2 != 0) {
+            return;
         }
         // A press while the new-tab menu is open: a row acts; anywhere else, its button included, closes
         // it (and the press goes no further).
@@ -1727,7 +1745,9 @@ impl App {
     fn context_menu(&mut self, pane: PaneId, x: i32, y: i32) {
         let msgs = self.view.pane_click(pane);
         self.send_all(msgs);
-        self.view.focus_local(pane);
+        if self.view.focused() != Some(pane) {
+            return;
+        }
         let has_selection = self
             .grids
             .get(&pane)

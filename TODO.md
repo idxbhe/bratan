@@ -1,6 +1,6 @@
 # Bratan 0.6.10 — Perbaikan input terminal
 
-**11 temuan berhasil direproduksi.** Semua perbaikan masih terbuka. Dahulukan salah tujuan input dan aksi ganda pada fase 1–2. Selidiki latensi secara terpisah pada fase 6. Riwayat pekerjaan sebelumnya tersedia lewat `git show 6cdd678:TODO.md`.
+**11 temuan berhasil direproduksi.** Fase 1 selesai. Sembilan temuan fungsional masih terbuka pada fase 2–5. Selidiki latensi secara terpisah pada fase 6. Riwayat pekerjaan sebelumnya tersedia lewat `git show 6cdd678:TODO.md`.
 
 ## Hasil validasi ulang
 
@@ -12,10 +12,12 @@ Nomor temuan mengikuti laporan audit. Untuk setiap butir, tambahkan tes regresi 
 
 [App::send_all dan App::mouse](crates/client/src/app.rs) · [WindowView](crates/client/src/view.rs) · [Tes view](crates/client/tests/view.rs)
 
-- [ ] **#1 Fokus saat berpindah panel.** Dengan fokus awal di panel 2, klik panel 1 atau tekan `Alt+Left`. Sebelum snapshot baru, klien mengirim `FocusPane(1)` tetapi tombol dan teks IME masih ke panel 2. Setelah permintaan fokus berhasil dikirim, perbarui tujuan lokal untuk panel yang valid. Tangani snapshot lama, kegagalan kirim dan panel yang ditutup.
+- [x] **#1 Fokus saat berpindah panel.** Dengan fokus awal di panel 2, klik panel 1 atau tekan `Alt+Left`. Sebelum snapshot baru, klien mengirim `FocusPane(1)` tetapi tombol dan teks IME masih ke panel 2. Setelah permintaan fokus berhasil dikirim, perbarui tujuan lokal untuk panel yang valid. Tangani snapshot lama, kegagalan kirim dan panel yang ditutup.
   - Uji perpindahan cepat 2 → 1 → 2, termasuk saat zoom. Tombol, teks IME dan paste baru harus menuju panel yang dipilih tepat sekali. Konfirmasi paste yang sudah terbuka tetap terikat ke panel asal.
-- [ ] **#4 Klik di luar Command Palette.** Klik kanan di atas panel 1 menghasilkan `Paste("demo")` saat palet terbuka. Klik kiri di titik yang sama tidak mengirim perintah. Tangani klik luar sebelum aksi panel dan konsumsi pasangan tekan–lepas.
+- [x] **#4 Klik di luar Command Palette.** Klik kanan di atas panel 1 menghasilkan `Paste("demo")` saat palet terbuka. Klik kiri di titik yang sama tidak mengirim perintah. Tangani klik luar sebelum aksi panel dan konsumsi pasangan tekan–lepas.
   - Uji klik kiri dan kanan pada baris, area kosong dan luar palet. Klik luar menutup palet tanpa paste, pembukaan menu panel, seleksi atau event mouse ke TUI. Klik kiri pada baris tetap menjalankan satu aksi.
+
+**Verifikasi fase 1.** Sebanyak 206 tes klien lulus, termasuk tiga tes regresi baru. Di jendela tersembunyi, klik panel 1 lalu Alt+Right ke panel 2 mengarahkan tombol, teks IME dan paste sintetis ke panel yang dipilih sebelum snapshot tiba. Klik kiri dan kanan di luar palet menutupnya tanpa perintah ke panel, baik saat pelacakan mouse aktif maupun mati. Uji zoom juga mencakup perpindahan cepat, snapshot terlambat dan pemulihan layout dengan revisi nol.
 
 ## Fase 2 — Jaga urutan tombol dan batasi pengulangan shortcut
 

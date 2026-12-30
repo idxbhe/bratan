@@ -698,6 +698,73 @@ fn unfocused_panes_get_dim_only_when_split() {
 }
 
 #[test]
+fn queued_focus_routes_keys_ime_and_paste_until_the_latest_snapshot() {
+    let c = ctx();
+    for zoom in [false, true] {
+        let snapshot = |rev, pane| {
+            let mut s = snap(10);
+            s.rev = rev;
+            s.tabs[0].focused = pane;
+            s.tabs[0].zoomed = zoom.then_some(pane);
+            s
+        };
+        let mut v = view();
+        v.on_snapshot(snapshot(1, 2), &c);
+        let mut sent = Vec::new();
+        for target in [1, 2] {
+            sent.clear();
+            v.send_focus(target, &c, |m| {
+                sent.push(m);
+                true
+            });
+            assert_eq!(sent[0], ClientMsg::Model(ModelCmd::FocusPane(target)));
+            assert_terminal_input(&mut v, target);
+            let paste = PaneCmd::Paste("test".into());
+            assert_eq!(v.input(paste.clone()), Some(cmd(target, paste)));
+            if zoom {
+                assert_eq!(v.visible(), vec![(target, v.regions().content)]);
+                assert_eq!(subscribes(&sent), vec![vec![target]]);
+            } else {
+                assert_eq!(sent.len(), 1);
+            }
+        }
+        // An unrelated update still shows 2. Then the first request is acknowledged.
+        for stale in [snapshot(2, 2), snapshot(3, 1)] {
+            assert!(subscribes(&v.on_snapshot(stale, &c)).is_empty());
+            assert_terminal_input(&mut v, 2);
+        }
+        v.on_snapshot(snapshot(4, 2), &c);
+        v.on_snapshot(snapshot(3, 1), &c);
+        assert_terminal_input(&mut v, 2);
+        v.on_snapshot(snapshot(5, 1), &c);
+        assert_terminal_input(&mut v, 1);
+    }
+}
+
+#[test]
+fn failed_or_obsolete_focus_does_not_redirect_input() {
+    let c = ctx();
+    let mut v = view();
+    v.on_snapshot(snap(10), &c);
+    v.send_focus(1, &c, |_| false);
+    assert_terminal_input(&mut v, 2);
+    v.send_focus(99, &c, |_| true);
+    assert_terminal_input(&mut v, 2);
+    v.send_focus(1, &c, |_| true);
+    assert_terminal_input(&mut v, 1);
+    let mut removed = snap(10);
+    removed.rev = 2;
+    removed.tabs[0].root = leaf(2);
+    removed.panes.retain(|p| p.id != 1);
+    v.on_snapshot(removed, &c);
+    assert_terminal_input(&mut v, 2);
+    v.on_reconnect();
+    v.set_workspace(1);
+    v.on_snapshot(snap(10), &c);
+    assert_terminal_input(&mut v, 2);
+}
+
+#[test]
 fn keys_route_to_focused_pane_only() {
     let mut v = view();
     v.on_snapshot(snap(10), &ctx());
@@ -2500,6 +2567,53 @@ fn click_on_palette_row_runs_it() {
         out.app,
         Some(Action::NewTab),
         "the clicked row, not the selected one: {out:?}"
+    );
+}
+
+#[test]
+fn palette_owns_both_halves_of_outside_clicks_and_only_left_activates_rows() {
+    use bratan_proto::MouseButton::{Left, Right};
+
+    let c = ctx();
+    let mut v = view();
+    v.on_snapshot(snap(10), &c);
+    let outside = Hit::Pane(1);
+    for button in [Left, Right] {
+        v.open_palette(Mode::Palette, &c);
+        for hit in [Hit::Palette, outside.clone()] {
+            assert_eq!(
+                v.palette_button(&hit, button, true, &c),
+                Some(Out::default())
+            );
+            assert_eq!(v.palette().is_some(), hit == Hit::Palette);
+            assert_eq!(
+                v.palette_button(&outside, button, false, &c),
+                Some(Out::default())
+            );
+        }
+        assert!(v.palette_button(&outside, button, true, &c).is_none());
+        assert!(v.palette_button(&outside, button, false, &c).is_none());
+    }
+    v.open_palette(Mode::Palette, &c);
+    type_all(&mut v, "new tab");
+    let row = Hit::PaletteRow(v.palette_layout().unwrap().rows[0].0);
+    assert_eq!(
+        v.palette_button(&row, Right, true, &c),
+        Some(Out::default())
+    );
+    assert!(v.palette().is_some());
+    assert_eq!(
+        v.palette_button(&row, Right, false, &c),
+        Some(Out::default())
+    );
+    assert_eq!(
+        v.palette_button(&row, Left, true, &c).unwrap().app,
+        Some(Action::NewTab)
+    );
+    assert!(v.palette().is_none());
+    assert_eq!(
+        v.palette_button(&outside, Left, false, &c),
+        Some(Out::default())
     );
 }
 

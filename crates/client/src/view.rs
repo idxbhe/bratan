@@ -1,7 +1,7 @@
 //! The window's model of what it shows (spec §4): a mirror of the server's snapshot, the pixel
 //! rectangle of every visible pane, which panes it has subscribed to, and what each action means in
 //! protocol messages. Pure state, no window or GPU, so it is tested directly.
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -12,7 +12,7 @@ use bratan_proto::model::{
 };
 use bratan_proto::pane::{PaneCmd, SearchCmd, SpawnOpts};
 use bratan_proto::wire::{ClientMsg, PaneId};
-use bratan_proto::{KeyAction, KeyCode, KeyEvent};
+use bratan_proto::{KeyAction, KeyCode, KeyEvent, MouseButton};
 use bratan_server::profile::{Profile, process_cwd, resolve, spawn_command};
 
 use crate::chrome::{self, Chrome, Hit, HitCtx, Regions};
@@ -293,6 +293,9 @@ pub struct WindowView {
     geom: Geometry,
     snap: ModelSnapshot,
     workspace: Option<WorkspaceId>,
+    /// Each successful FocusPane produces one ordered snapshot. Keep the latest
+    /// local target visible while earlier requests for this tab are in flight.
+    pending_focus: VecDeque<PaneId>,
     pub panes: HashMap<PaneId, PaneView>,
     subscribed: Vec<PaneId>,
     terminal_visible: bool,
@@ -315,6 +318,8 @@ pub struct WindowView {
     hover: Hover,
     configured_done: bool,
     palette: Option<Palette>,
+    /// Left and right presses consumed by the palette, even if the press closed it.
+    palette_buttons: [bool; 2],
     pub(crate) paste_dialog: Option<PasteDialog>,
     /// The settings page, kept open as its own tab; `settings_active` says whether that tab is the one
     /// being shown (false while another tab is selected).
@@ -348,6 +353,7 @@ impl WindowView {
             geom,
             snap: ModelSnapshot::default(),
             workspace: None,
+            pending_focus: VecDeque::new(),
             panes: HashMap::new(),
             subscribed: Vec::new(),
             terminal_visible: true,
@@ -365,6 +371,7 @@ impl WindowView {
             hover: Hover::default(),
             configured_done: false,
             palette: None,
+            palette_buttons: [false; 2],
             paste_dialog: None,
             settings: None,
             settings_active: false,
@@ -880,6 +887,34 @@ impl WindowView {
             })
             .collect();
         Some(PaletteLayout { panel, rows })
+    }
+
+    /// The release can land on a mouse-tracking pane after the palette disappears.
+    pub fn palette_button(
+        &mut self,
+        hit: &Hit,
+        button: MouseButton,
+        down: bool,
+        ctx: &SpawnCtx,
+    ) -> Option<Out> {
+        let held = match button {
+            MouseButton::Left => &mut self.palette_buttons[0],
+            MouseButton::Right => &mut self.palette_buttons[1],
+            _ => return None,
+        };
+        if !down {
+            return std::mem::take(held).then(Out::default);
+        }
+        // A new press supersedes a release lost outside the window.
+        *held = self.palette.is_some();
+        if button == MouseButton::Right && matches!(hit, Hit::PaletteRow(_)) {
+            return self.palette.as_ref().map(|_| Out::default());
+        }
+        self.palette_click(hit, ctx)
+    }
+
+    pub(crate) fn palette_drag(&self, left: bool, right: bool) -> bool {
+        (left && self.palette_buttons[0]) || (right && self.palette_buttons[1])
     }
 
     /// A press while the palette may be open: a row runs, the panel keeps it open, anywhere else
@@ -1434,6 +1469,7 @@ impl WindowView {
             return Vec::new();
         }
         self.workspace = None;
+        self.pending_focus.clear();
         // Settings can still be drawn before the next workspace snapshot.
         self.first_tab = 0;
         self.last_tab_layout = None;
@@ -1462,6 +1498,7 @@ impl WindowView {
 
     /// The server gave this window a workspace; nothing is subscribed on its side yet.
     pub fn set_workspace(&mut self, ws: WorkspaceId) {
+        self.pending_focus.clear();
         self.paste_dialog = None;
         self.find = None;
         self.colored.clear();
@@ -1480,6 +1517,8 @@ impl WindowView {
 
     /// A new connection: the server knows nothing about this window.
     pub fn on_reconnect(&mut self) {
+        self.snap = ModelSnapshot::default();
+        self.pending_focus.clear();
         self.terminal_visible = true;
         self.paste_dialog = None;
         self.find = None;
@@ -1547,7 +1586,10 @@ impl WindowView {
         else {
             return Vec::new();
         };
-        workspace.active_tab = Some(tab);
+        if workspace.active_tab != Some(tab) {
+            self.pending_focus.clear();
+            workspace.active_tab = Some(tab);
+        }
         self.relayout()
     }
 
@@ -1768,7 +1810,30 @@ impl WindowView {
     }
 
     pub fn on_snapshot(&mut self, snap: ModelSnapshot, ctx: &SpawnCtx) -> Vec<ClientMsg> {
+        // A model restored from disk starts again at revision zero.
+        if snap.rev == 0 && self.snap.rev != 0 {
+            self.pending_focus.clear();
+        } else if snap.rev < self.snap.rev {
+            return Vec::new();
+        }
         self.snap = snap;
+        if !self.pending_focus.is_empty() {
+            let active = self
+                .workspace
+                .and_then(|w| self.snap.workspace(w)?.active_tab);
+            if let Some(tab) = self.snap.tabs.iter_mut().find(|t| Some(t.id) == active) {
+                self.pending_focus.retain(|p| tab.root.contains(*p));
+                if self.pending_focus.front() == Some(&tab.focused) {
+                    self.pending_focus.pop_front();
+                }
+                if let Some(&target) = self.pending_focus.back() {
+                    tab.focused = target;
+                    tab.zoomed = tab.zoomed.map(|_| target);
+                }
+            } else {
+                self.pending_focus.clear();
+            }
+        }
         if let Some(dialog) = &self.paste_dialog
             && !self.paste_target_live(dialog.pane)
         {
@@ -2350,15 +2415,40 @@ impl WindowView {
         chrome::hit(&c, x, y)
     }
 
-    /// A press inside `pane`: focus it if it is not already.
-    /// Focus `pane` in this view now, ahead of the server's snapshot (the FocusPane is already sent),
-    /// so an action run straight away (the right-click menu) targets it.
-    pub fn focus_local(&mut self, pane: PaneId) {
-        if let Some(t) = self.snap.tabs.iter_mut().find(|t| t.root.contains(pane)) {
-            t.focused = pane;
+    /// Only advance the local input target after the request enters the outbound queue.
+    pub fn send_focus(
+        &mut self,
+        pane: PaneId,
+        ctx: &SpawnCtx,
+        mut send: impl FnMut(ClientMsg) -> bool,
+    ) {
+        if self.snap.pane(pane).is_none() || !send(ClientMsg::Model(ModelCmd::FocusPane(pane))) {
+            return;
+        }
+        // A different workspace or uncached tab still needs its server snapshot.
+        let Some(tab) = self.active_tab().filter(|t| t.root.contains(pane)) else {
+            return;
+        };
+        let zoomed = tab.zoomed.is_some();
+        self.focus_local(pane);
+        self.pending_focus.push_back(pane);
+        if zoomed {
+            let resizes = self.relayout();
+            for msg in self.sync_subscription(ctx, resizes) {
+                send(msg);
+            }
         }
     }
 
+    /// Mirror the server's focus and zoom together.
+    pub fn focus_local(&mut self, pane: PaneId) {
+        if let Some(t) = self.snap.tabs.iter_mut().find(|t| t.root.contains(pane)) {
+            t.focused = pane;
+            t.zoomed = t.zoomed.map(|_| pane);
+        }
+    }
+
+    /// A press inside `pane`: focus it if it is not already.
     pub fn pane_click(&self, pane: PaneId) -> Vec<ClientMsg> {
         if self.focused() == Some(pane) {
             Vec::new()
