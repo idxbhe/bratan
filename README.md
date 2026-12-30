@@ -74,6 +74,11 @@ Remove the installed copy from **Windows Settings → Apps**. Settings and saved
 sessions in `%APPDATA%\bratan` and `%LOCALAPPDATA%\bratan` survive removal.
 For a ZIP script installation, `.\uninstall.ps1` also works.
 
+Setup and the portable ZIP include `make-default-term.ps1` beside `bratan.exe`
+for manual per-user COM registration. Setup leaves the script for you to run.
+The script alone does not add Bratan to the Windows terminal picker or change
+your default terminal.
+
 No MSIX is required. Setup offers optional registration when it finds a compatible,
 trusted `Bratan.Terminal.msix` beside it. Registration starts unchecked. Choose
 the default separately in Windows and switch away from Bratan before removing it.

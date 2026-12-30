@@ -76,8 +76,16 @@ function Test-Preserved {
         (Get-FileHash -LiteralPath $env:BRATAN_LAYOUT_PATH).Hash -ne $session) { throw 'Profile changed' }
     if ((Read-Selection) -ne $selection) { throw 'Terminal choice changed' }
 }
+function Test-TerminalScript([string]$Folder) {
+    $source = Get-FileHash -LiteralPath "$PSScriptRoot\make-default-term.ps1"
+    $copy = Get-FileHash -LiteralPath "$Folder\make-default-term.ps1"
+    if ($copy.Hash -ne $source.Hash -or !(Test-Path -LiteralPath "$Folder\bratan.exe" -PathType Leaf)) {
+        throw "Expected make-default-term.ps1 alongside bratan.exe in $Folder"
+    }
+}
 function Test-Removed {
     if ((Test-Path -LiteralPath $state) -or (Test-Path -LiteralPath $key) -or (Test-Path -LiteralPath $link) -or
+        (Test-Path -LiteralPath "$dir\make-default-term.ps1") -or
         (Test-Path -LiteralPath "$dir\bratan.exe") -or (Read-PathValue) -cne $original) { throw 'Incomplete uninstall' }
     Test-Preserved
 }
@@ -85,6 +93,7 @@ function Test-Removed {
 "Fixture $base"
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::ExtractToDirectory($zip, $portable)
+Test-TerminalScript $portable
 $destination = "/DIR=`"$dir`""
 try {
     Invoke-Setup $(if ($PreviousSetup) { $PreviousSetup } else { $setup }) 'install' "$destination /TASKS=path"
@@ -102,6 +111,7 @@ try {
     New-ItemProperty -LiteralPath $state -Name TerminalLocation -Value $dir | Out-Null
     try {
         Invoke-Setup $setup 'upgrade'
+        Test-TerminalScript $dir
         if (Test-Path -LiteralPath "$dir\wr.exe") { throw 'Upgrade left the old CLI alias installed' }
         if ((Get-ItemProperty -LiteralPath $state).TerminalLocation -ne $dir) { throw 'Upgrade lost terminal owner' }
         Set-ItemProperty -LiteralPath $state -Name TerminalLocation -Value "$base\Elsewhere"
@@ -125,6 +135,7 @@ try {
     Test-Removed
     if (!(Test-Path -LiteralPath "$dir\user-file.txt")) { throw 'Uninstalled unrelated files' }
     Invoke-Setup $setup 'reinstall' "$destination /TASKS=`"`""
+    Test-TerminalScript $dir
     Test-Preserved
     if ((Read-PathValue) -cne $original) { throw 'PATH opt-out ignored' }
     Invoke-Setup "$dir\unins000.exe" 'remove-again'

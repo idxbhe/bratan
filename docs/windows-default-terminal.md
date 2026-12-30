@@ -2,9 +2,10 @@
 
 ## Registrasi COM per pengguna
 
-Salin [make-default-term.ps1](../scripts/make-default-term.ps1) ke folder
-yang berisi `bratan.exe`. Buka Windows PowerShell 5.1 di folder itu dan
-jalankan skrip tanpa argumen untuk mendaftarkan server COM Bratan.
+Installer dan ZIP portabel menyertakan [make-default-term.ps1](../scripts/make-default-term.ps1)
+di samping `bratan.exe`. Lokasi bawaan installer adalah
+`%LOCALAPPDATA%\Programs\Bratan`. Untuk mendaftarkan server COM Bratan,
+buka Windows PowerShell 5.1 di folder itu dan jalankan skrip secara manual.
 
 ```powershell
 .\make-default-term.ps1
@@ -30,8 +31,9 @@ saat peluncuran. Pendaftaran ulang dengan perintah yang sama tidak mengubah
 apa pun. Skrip menolak menimpa perintah lain atau menutupi registrasi tingkat
 mesin.
 
-Installer tidak mengelola entri ini. Untuk menghapusnya, jalankan salinan
-skrip di folder instalasi semula. Perintah ini tetap berfungsi setelah
+Installer tidak mengelola entri ini. Jika Anda mendaftar secara manual,
+jalankan perintah berikut di folder instalasi sebelum menghapus Bratan
+agar skrip masih tersedia. Perintah ini tetap berfungsi setelah
 `bratan.exe` dipindahkan. Jika perintah yang terdaftar berbeda atau ada
 nilai atau subkunci tambahan, skrip berhenti.
 
