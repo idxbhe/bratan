@@ -1,103 +1,73 @@
-# Bratan 0.6.10 — rencana perbaikan audit lanjutan
+# Bratan 0.6.10 — Perbaikan input terminal
 
-**Fase 1–6 selesai.** Verifikasi akhir di bagian bawah. Semua pekerjaan [audit sebelumnya](docs/audit-bratan-0.6.10.md) sudah selesai. Hasil verifikasinya tersimpan di `TODO.md` pada commit `b1d4668`.
+**11 temuan berhasil direproduksi.** Semua perbaikan masih terbuka. Dahulukan salah tujuan input dan aksi ganda pada fase 1–2. Selidiki latensi secara terpisah pada fase 6. Riwayat pekerjaan sebelumnya tersedia lewat `git show 6cdd678:TODO.md`.
 
-Pada `28a7d64`, 12 skenario [audit lanjutan](docs/audit-bratan-0.6.10-lanjutan.md) mengonfirmasi **10 temuan**. Nomor 2 dan 4 masing-masing memiliki dua skenario. Nomor 11 kemudian terkonfirmasi lewat uji jendela pada fase 3. Kegagalan pembersihan tes Settings dan empat usulan optimisasi dihitung terpisah.
+## Hasil validasi ulang
 
-## Fase 1 — Lindungi layout dan riwayat saat pemulihan
+Pada 30 Desember 2026, **244 tes fungsional terkait lulus** di folder kerja berbasis `6cdd678`, termasuk perubahan lokal yang sudah ada. Uji tambahan memakai jendela tersembunyi, pesan sintetis, clipboard uji dan rekaman perintah keluar dari klien. Perilaku encoder diuji dengan libghostty dan scrollback diuji pada ConPTY bawaan. Pengujian ini belum mencakup interaksi manual dengan semua perangkat atau IME.
 
-- [x] **[1. Layout gagal dibaca](docs/audit-bratan-0.6.10-lanjutan.md#1-gagal-membaca-layout-dapat-menghapus-sesi-yang-valid)** — Server mencoba membaca ulang hingga lima kali dengan jeda 50 ms saat berkas terkunci. Jika pembacaan atau karantina gagal, sesi sementara berjalan tanpa memuat, membersihkan atau menyimpan data di lokasi lama sampai server dimulai ulang. Layout rusak dan riwayatnya disimpan sebagai `layout.json.bad` dan `layout.json.bad.scrollback/` dengan nomor tambahan bila sudah ada cadangan.
-- [x] **[9. Tab aktif tidak valid](docs/audit-bratan-0.6.10-lanjutan.md#9-layout-dengan-tab-aktif-yang-tidak-ada-lolos-validasi)** — `Model::from_json` mencatat peringatan dan memilih tab pertama dalam workspace bila tab aktif hilang atau milik workspace lain. Workspace kosong kembali ke `None`. Referensi struktur panel yang rusak tetap ditolak.
+Nomor temuan mengikuti laporan audit. Untuk setiap butir, tambahkan tes regresi yang gagal pada kondisi awal, lakukan perbaikan, lalu centang setelah hasil yang diharapkan terbukti. Gunakan waktu sintetis untuk menguji batas waktu shortcut.
 
-**Verifikasi fase 1.** Lima tes regresi dan dua skenario audit lokal lulus. Uji kunci Windows mencakup pelepasan saat percobaan ulang, sebelum server berhenti dan setelah server berhenti. Panel 1 dan riwayatnya pulih. Uji karantina mencakup kegagalan pemindahan dan cadangan berulang. Tab aktif yang salah (99) kembali ke tab 1 dan hasilnya bertahan setelah simpan ulang.
+## Fase 1 — Pastikan input mencapai panel yang dimaksud
 
-Di `bratan-server`, 181 tes fungsional lulus, lima tes WSL diabaikan dan Clippy lulus untuk semua target. Dua kali pengujian lengkap gagal pada latensi pipe dengan p99 35,4031 dan 3,0064 ms. Uji pencarian terpisah juga sempat gagal dengan waktu tunggu maksimum 5,2242 ms. Ketiga tes latensi kemudian lulus bersama dengan ambang asli dan p99 pipe 2,2102 ms.
+[App::send_all dan App::mouse](crates/client/src/app.rs) · [WindowView](crates/client/src/view.rs) · [Tes view](crates/client/tests/view.rs)
 
-## Fase 2 — Pertahankan pilihan workspace dan profil pengguna
+- [ ] **#1 Fokus saat berpindah panel.** Dengan fokus awal di panel 2, klik panel 1 atau tekan `Alt+Left`. Sebelum snapshot baru, klien mengirim `FocusPane(1)` tetapi tombol dan teks IME masih ke panel 2. Setelah permintaan fokus berhasil dikirim, perbarui tujuan lokal untuk panel yang valid. Tangani snapshot lama, kegagalan kirim dan panel yang ditutup.
+  - Uji perpindahan cepat 2 → 1 → 2, termasuk saat zoom. Tombol, teks IME dan paste baru harus menuju panel yang dipilih tepat sekali. Konfirmasi paste yang sudah terbuka tetap terikat ke panel asal.
+- [ ] **#4 Klik di luar Command Palette.** Klik kanan di atas panel 1 menghasilkan `Paste("demo")` saat palet terbuka. Klik kiri di titik yang sama tidak mengirim perintah. Tangani klik luar sebelum aksi panel dan konsumsi pasangan tekan–lepas.
+  - Uji klik kiri dan kanan pada baris, area kosong dan luar palet. Klik luar menutup palet tanpa paste, pembukaan menu panel, seleksi atau event mouse ke TUI. Klik kiri pada baris tetap menjalankan satu aksi.
 
-- [x] **[2. Pembuatan workspace](docs/audit-bratan-0.6.10-lanjutan.md#2-membuat-workspace-dapat-merebut-workspace-jendela-lain)** — Ganti `awaiting_new_ws` dengan balasan server yang mengaitkan ID workspace baru dengan permintaan pembuat. Pilih workspace untuk aksi pengguna, termasuk lewat palet. Pembuatan otomatis dari konfigurasi harus mempertahankan pilihan jendela.
-  - Uji kedua urutan kedatangan snapshot lewat dua klien pipe. Bila B mendapat 2 dan A membuat 3, A harus membuka 3 dan B tetap di 2 tanpa `WorkspaceTaken`. Uji juga permintaan gagal dan koneksi ulang.
-- [x] **[3. Impor profil Windows Terminal](docs/audit-bratan-0.6.10-lanjutan.md#3-impor-windows-terminal-mengalahkan-profil-dari-include-relatif)** — Teruskan jalur konfigurasi sebenarnya dari `wt::import` ke `plan_import` dalam transaksi `edit::write`. Laporkan kegagalan include wajib dan batalkan impor sebelum menulis perubahan.
-  - Jalankan impor dari direktori lain. Pastikan hanya `Extra` yang ditambahkan, `Work` tetap menjadi profil default dengan perintah `mine.exe` dan isi include tetap sama. Impor kedua harus menambahkan nol profil.
+## Fase 2 — Jaga urutan tombol dan batasi pengulangan shortcut
 
-**Verifikasi fase 2.** Pada `1aae949`, `NewWorkspace.attach` membedakan aksi pengguna dari inisialisasi otomatis. Server mengirim `WindowAttached` ke pembuat sebelum snapshot. Protokol naik ke 11. Dua klien pipe lulus dalam kedua urutan. Saat B memperoleh 2 lebih dahulu, A memperoleh 3 dan B tetap di 2. Permintaan gagal, koneksi ulang, palet dan konfigurasi otomatis juga diuji. Pada `ef92b83`, impor dengan include relatif hanya menambah `Extra`, mempertahankan `Work:mine.exe` sebagai default dan menambah nol profil pada pengulangan. Include wajib yang hilang membatalkan penulisan config dan tema.
+[App::on_key, KeybindMatcher dan App::idle](crates/client/src/app.rs) · [Tes shortcut](crates/client/tests/app.rs) · [Tes keyboard](crates/client/tests/input.rs)
 
-## Fase 3 — Perbaiki konfigurasi dan tes Settings
+- [ ] **#2 Shortcut tertunda saat fokus berubah.** Dengan `ctrl+a>c=new_tab`, tekan dan lepas `Ctrl+A` di panel 2, pindah ke tab panel 3, lalu tunggu 1,1 detik. Panel 2 menerima pelepasan A dan panel 3 menerima penekanannya. Ikat urutan tertunda ke konteks asal dan batalkan saat target berubah atau hilang. Uji juga perpindahan workspace, kehilangan fokus, pembukaan dialog dan koneksi ulang.
+- [ ] **#6 Urutan tekan dan lepas.** Pada panel yang sama, timeout dan tombol lanjutan yang tidak cocok menghasilkan `Release` sebelum `Press`. Saat shortcut cocok, kedua pelepasan tetap lolos. Simpan urutan event selama menunggu dan catat tombol yang dipakai aksi lokal hingga dilepas.
+  - Saat cocok, jalankan aksi sekali tanpa mengirim tombol yang dikonsumsi. Saat gagal atau kedaluwarsa di target yang sama, teruskan semua event berurutan tepat sekali. Uji modifier yang sudah diteruskan, Kitty dengan pelaporan event dan Win32 mode 9001.
+- [ ] **#3 Aksi ganda saat tombol ditahan.** `Press → Repeat → Release` pada `Ctrl+Shift+V/T/W` masing-masing menghasilkan dua permintaan paste, tab baru atau `CloseTabIfIdle`. Jalankan aksi ini hanya pada penekanan pertama. Uji penekanan kedua setelah dilepas, perubahan modifier saat ditahan dan pintasan kustom. Pertahankan pengulangan untuk mengetik, navigasi, scroll dan zoom.
 
-- [x] **[Pembersihan tes Settings](docs/audit-bratan-0.6.10-lanjutan.md#verifikasi)** — Di `crates/client/tests/settings.rs`, bersihkan `config.bratan.lock` milik tes setelah semua penulis selesai. Pertahankan kunci aplikasi di `edit::lock_writer`. Ulangi tes `paste_warning_mouse_and_keyboard_edits_survive_reopening_the_config` dua kali. Kedua nilai harus terbaca benar dan direktori uji terhapus tanpa galat 145.
-- [x] **[10. Encoding include](docs/audit-bratan-0.6.10-lanjutan.md#10-file-utf-16-yang-bekerja-sebagai-config-utama-gagal-sebagai-include)** — Untuk konsistensi, gunakan `decode` yang sama untuk konfigurasi utama dan include. Abaikan hanya `NotFound` untuk include opsional. Laporkan sumber galat lain. Uji UTF-8 dan UTF-16 LE/BE dengan BOM, urutan override serta impor fase 2. Nilai `font-size = 19` harus sama melalui kedua jalur.
-- [x] **[8. Prioritas warna](docs/audit-bratan-0.6.10-lanjutan.md#8-mengatur-ulang-satu-warna-dapat-menonaktifkan-warna-eksplisit-lainnya)** — Lacak tema, foreground, background dan palet secara terpisah di parser. Hitung `colors_set` dari pengaturan yang masih aktif. Dengan kedua urutan `foreground = #112233` dan `background =` kosong, warna eksplisit tetap menang atas skema Windows Terminal. Uji dengan tema, tanpa tema dan setelah semua warna direset.
-- [x] **[11. Verifikasi hot reload pada instalasi baru](docs/audit-bratan-0.6.10-lanjutan.md#11-pemantauan-config-dapat-terlewat-pada-instalasi-baru)** — Gunakan profil tanpa konfigurasi lama dengan `APPDATA` dan `LOCALAPPDATA` berbeda. Mulai tanpa direktori konfigurasi, impor melalui palet, lalu edit berkas dari luar. Periksa apakah profil baru dan perubahan berikutnya langsung berlaku tanpa memulai ulang aplikasi.
-  - Jika gagal, buat direktori sebelum `reload::start` mendaftarkan pemantau dan muat ulang konfigurasi setelah impor berhasil. Jika lulus, catat hasil dan tutup temuan tanpa perubahan kode.
+## Fase 3 — Pertahankan scrollback dan jumlah ketikan
 
-**Verifikasi fase 3.** Pada `ef92b83`, tes Settings lulus dua kali dan direktori uji terhapus. UTF-8, UTF-8 dengan BOM, UTF-16 LE/BE, urutan override, diagnostik include opsional dan prioritas warna lulus. Pada `a13ac30`, uji jendela dengan APPDATA dan LOCALAPPDATA terpisah memakai palet, server privat serta profil Windows Terminal sintetis. Sebelum perbaikan, profil baru dan perubahan eksternal tidak terbaca. Setelah perbaikan, impor langsung berlaku dan perubahan eksternal menambah profil kedua serta mengubah ukuran font ke 19. Tes permanen memeriksa watcher sejak penulisan pertama.
+[InputMode dan to_ghostty_key](crates/server/src/keymap.rs) · [Penanganan input panel](crates/server/src/pane.rs) · [Tes pane](crates/server/tests/pane.rs) · [Tes VT](crates/server/tests/m0_vt.rs)
 
-Total fase 2–3, 501 tes berbeda lulus (6 wire, 88 model dan sesi, 134 config, 268 integrasi klien, 5 unit klien). Dua tes COM diabaikan. Clippy workspace semua target lulus. Windows menolak penggantian `target/debug/bratan.exe` yang sedang digunakan (galat 5). Biner tes klien terbaru dijalankan satu per satu dari keluaran Cargo di target standar. Hasil rangkaian akhir ada di bagian verifikasi akhir.
+- [ ] **#5 Scrollback kembali ke bawah.** Klien mengirim `Scroll(PageUp)` lalu `PageUp/Release`. Pada ConPTY bawaan posisi berubah 128 → 104 → 128 setelah gambar ulang. Tanpa pelepasan posisi tetap 104. Setelah fase 2, pisahkan penulisan event ke PTY dari keputusan menggulir ke bawah.
+  - Uji `Shift+PageUp` berulang, `Shift+PageDown`, pelepasan modifier dan gambar ulang. Pertahankan posisi setelah pelepasan, teruskan pelepasan yang dibutuhkan aplikasi dan pastikan pengetikan biasa kembali ke baris terbaru.
+- [ ] **#10 Pengulangan pada VT dan Kitty.** Klien mempertahankan `repeat_count = 4` dari `WM_KEYDOWN`. Encoder VT menghasilkan satu `a` dan Kitty dengan pelaporan lengkap menghasilkan satu event. Terapkan jumlah pengulangan di jalur encoder yang memerlukannya tanpa menggandakan hitungan Win32.
+  - Uji hitungan 1 dan 4 untuk karakter dan panah. Empat ketikan menghasilkan empat karakter atau event setara, diikuti satu pelepasan. Mode 9001 tetap membawa hitungan 4 sekali. Periksa kembali AltGr, dead key, IME dan Shift+Enter.
 
-## Fase 4 — Jaga fokus input dan ukuran panel
+## Fase 4 — Akhiri drag dan salin seleksi dengan benar
 
-- [x] **[4. Find tersembunyi](docs/audit-bratan-0.6.10-lanjutan.md#4-find-masih-mengambil-input-setelah-panelnya-hilang-dari-tampilan)** — Tutup Find saat target keluar dari tampilan. Kirim `SearchCmd::Close` jika panel masih bisa dijangkau. Bersihkan status lokal saat koneksi berganti. Uji pindah tab atau workspace, tutup panel, zoom dan koneksi ulang. Tombol serta input IME harus masuk ke panel aktif tanpa mengubah kueri lama.
-- [x] **[5. Ukuran minimum split bertingkat](docs/audit-bratan-0.6.10-lanjutan.md#5-split-bertingkat-bisa-menyisakan-panel-selebar-nol-piksel)** — Hitung minimum setiap cabang di `PaneNode` dari bawah ke atas. Jumlahkan kedua minimum dan celah pada sumbu split, ambil maksimum pada sumbu lain. Gunakan batas yang sama untuk panel dan pemisah.
-  - Uji `((1, 2), 3)` pada lebar 120 px, rasio luar 0,1 dan celah 1 px. Tiap panel harus mendapat minimal 20 px. Uji sumbu vertikal, kombinasi sumbu, posisi pemisah dan ruang yang terlalu kecil tanpa ukuran negatif.
+[App::mouse dan App::on_msg](crates/client/src/app.rs) · [Selection](crates/client/src/selection.rs) · [Drag panel](crates/client/src/view.rs)
 
-**Verifikasi fase 4.** Find ditutup saat pindah tab lokal maupun setelah snapshot. Klik Settings, perpindahan workspace, zoom, penghapusan panel, koneksi ulang, tombol dan teks IME diuji. Uji dua klien pipe memastikan pemilik baru tidak mewarisi sorotan lama. Lebar tiga panel pada contoh 120 px menjadi 20, 20 dan 78 px. Uji sumbu vertikal, sumbu campuran, batas drag dan ruang sempit lulus.
+- [ ] **#8 Seleksi tersangkut.** Setelah `WM_MOUSELEAVE` tanpa pelepasan yang diterima jendela, gerakan tanpa tombol masih mengirim `SetSelection`. Perilaku sama muncul setelah fokus hilang dan kembali. Tangkap mouse selama drag, periksa status tombol dan bersihkan `mouse_down` serta titik awal seleksi saat batal. Uji pelepasan di luar jendela dan penutupan panel asal. Gerakan berikutnya tidak boleh mengubah seleksi atau clipboard.
+- [ ] **#9 Pembatas panel tersangkut.** Setelah `WM_CAPTURECHANGED`, gerakan tanpa tombol masih mengirim `SetRatio`. Akhiri drag pembatas saat capture atau fokus hilang. Uji bahwa rasio tetap, drag berikutnya berfungsi dan pembatalan drag tab tetap mengembalikan urutannya.
+- [ ] **#11 Copy on select.** Klik ganda dan tiga kali menghasilkan `SelectWord` dan `SelectLine` tanpa `CopySelection`. Drag biasa menyalin dengan benar. Saat opsi aktif, salin sekali setelah seleksi kata, baris, karakter atau persegi panjang berhasil. Uji opsi mati, klik tunggal, seleksi kosong dan drag batal agar teks lama tidak ikut tersalin.
 
-## Fase 5 — Selaraskan status agen dengan tampilan dan proses shell
+## Fase 5 — Teruskan mouse ke aplikasi terminal
 
-- [x] **[6. Hasil agen di balik Settings](docs/audit-bratan-0.6.10-lanjutan.md#6-hasil-agen-dapat-dianggap-sudah-terlihat-di-balik-settings)** — Pisahkan langganan frame dari status terlihat di `WindowView` dan `Server::visible`. Saat Settings aktif di jendela depan, `TurnEnd` harus memicu `attention`, `unread` dan satu `Notify` tanpa mengubah ukuran terminal. Akui hasil saat panel terlihat kembali. Pertahankan `Ask` sampai dijawab.
-- [x] **[7. Agen setelah restart shell](docs/audit-bratan-0.6.10-lanjutan.md#7-agen-yang-hanya-dikenali-dari-hook-tetap-bekerja-setelah-shell-dimulai-ulang)** — Bersihkan status agen proses lama di server dan model saat shell keluar. Atur ulang pelacakan `agent_proc` saat restart berhasil. Uji agen yang hanya dikenali lewat hook, agen hasil pemindaian dan restart gagal lalu berhasil. Setelah `exit 37`, shell baru harus bebas dari status `Working` lama dan dapat mendeteksi agen baru bernama sama.
+[Pengiriman mouse klien](crates/client/src/app.rs) · [MouseEvent](crates/proto/src/input.rs) · [Encoder panel](crates/server/src/pane.rs)
 
-**Verifikasi fase 5.** Protokol 12 menambahkan TerminalVisible. Settings mempertahankan langganan dan ukuran panel, termasuk setelah koneksi ulang. Uji pipe mencatat satu Notify untuk TurnEnd, mempertahankan Ask sampai ada input dan memastikan status lama hilang saat exit 37. Restart gagal lalu berhasil serta deteksi ulang agen bernama sama lulus. Total untuk fase 4–5, 24 tes protokol, 124 tes view dan empat tes sesi terarah lulus.
+- [ ] **#7 Drag dan modifier pada TUI.** Saat Ctrl atau Alt ditahan, klien mengirim `Mods(0)`. Saat drag, gerakan kehilangan identitas tombol. Pada mode 1002 + SGR, ukuran pesan tekan/gerak/lepas adalah 9/0/9 byte. Dengan status tombol lengkap hasilnya 9/10/9 byte.
+  - Pertahankan panel dan tombol asal sampai pelepasan, teruskan modifier pada klik dan roda, lalu sinkronkan `set_any_button_pressed` dengan status drag. Gunakan penanganan pembatalan fase 4.
+  - Uji mode 1000, 1002 dan 1003. Periksa isi laporan SGR saat bergerak dengan dan tanpa tombol, termasuk lintas panel. Pertahankan Shift untuk seleksi lokal, Ctrl+klik tautan dan scroll normal ketika pelacakan mati.
 
-## Fase 6 — Ukur dan kurangi alokasi
+## Fase 6 — Selidiki latensi dan verifikasi akhir
 
-Gunakan [pengukuran audit](docs/audit-bratan-0.6.10-lanjutan.md#optimisasi-berisiko-rendah) sebagai pembanding. Dua percobaan pertama mengurangi alokasi di kode uji. Untuk dua usulan terakhir, ukur dampak di fungsi pemanggil sebelum menerapkan perubahan.
+[Uji beban panel](crates/server/tests/pane.rs) · [Uji perjalanan klien–server](crates/server/tests/session.rs) · [Skrip tes](scripts/test.ps1)
 
-- [x] **Penelusuran panel** — Kumpulkan ID di satu `Vec` dalam `PaneNode::leaves`. Cocokkan urutan pada pohon seimbang, miring dan campuran sumbu dengan 8, 32 dan 64 daun.
-- [x] **Sidebar agen** — Gunakan satu hasil `agent_rows()` untuk posisi dan gambar di `App::render`. Uji prioritas, urutan, persegi panjang dan sasaran klik setelah perubahan status pada 1, 8 dan 32 agen.
-- [x] **Penutupan panel** — Pinjam snapshot di `WindowView::mark_closing`. Ukur input Find, `ClosePane` dan `CloseTab`. Pastikan himpunan panel yang ditutup tetap sama dan tidak ada salinan penuh snapshot.
-- [x] **Nilai awal konfigurasi** — Buat `Config::default()` di `keys::apply` hanya ketika dibutuhkan atau pakai bersama per pemuatan. Ukur 0, 1, 10 dan 100 entri serta konfigurasi nyata. Pertahankan hasil reset, keybind dan urutan include.
+Pada uji ulang, P99 input saat output padat adalah 0,347 ms dan dengan pencarian 0,276 ms. Keduanya lulus. `remote_input_round_trip_is_fast` gagal pada ketiga percobaan berikut. Batas lokal P99 < 3 ms dan maksimum < 10 ms.
 
-**Verifikasi fase 6.** Tes permanen untuk urutan daun, perubahan prioritas dan sasaran klik agen, himpunan panel yang ditutup, reset dan urutan include lulus dalam 18 tes model protokol, 126 tes view dan 46 tes parser. Logika penutupan pindah dari App ke WindowView::mark_closing agar bisa diuji langsung dengan snapshot pinjaman.
+| Percobaan | P99 (ms) | Maksimum (ms) | Batas terlewati |
+| --- | ---: | ---: | --- |
+| 1 | 7,8833 | 9,7870 | P99 |
+| 2 | 3,7440 | 8,3198 | P99 |
+| 3 | 2,3052 | 13,1754 | Maksimum |
 
-Jumlah panggilan alloc, alloc_zeroed dan realloc per operasi dalam profil debug, dengan satu thread tes. Kedua pengukuran memakai input yang sama. Untuk mark_closing, pesan sudah tersedia dan himpunan awal kosong. CloseTab menutup satu panel. Pengukuran ini tidak mengukur byte atau latensi.
+Ulangi tes berikut tiga kali secara berurutan dengan pengaturan debug di [AGENTS.md](AGENTS.md).
 
-| Operasi | Ukuran | Sebelum | Sesudah |
-| --- | --- | --- | --- |
-| leaves, pohon miring | 8 / 32 / 64 daun | 10 / 36 / 69 | 2 / 4 / 5 |
-| Baris agen dan persegi panjang | 1 / 8 / 32 agen | 11 / 56 / 208 | 7 / 30 / 107 |
-| mark_closing, Find | 1 / 8 / 32 agen | 12 / 54 / 198 | 0 / 0 / 0 |
-| mark_closing, ClosePane | 1 / 8 / 32 agen | 13 / 55 / 199 | 1 / 1 / 1 |
-| mark_closing, CloseTab | 1 / 8 / 32 agen | 14 / 56 / 200 | 2 / 2 / 2 |
-| parse_str, font-size = 14 | 0 / 1 / 10 / 100 entri | 166 / 332 / 1.819 / 16.672 | 166 / 170 / 199 / 472 |
-| parse_str, contoh README beserta tema | 7 entri | 4.748 | 212 |
-| parse_str, konfigurasi uji UI fase 4 | 18 entri | 3.157 | 241 |
+```powershell
+cargo test --offline --locked --workspace --test session -- --test-threads=1 --exact --nocapture remote_input_round_trip_is_fast
+```
 
-## Verifikasi akhir
-
-Pada 30 Desember 2026, dua proses pengguna masih memakai `target/debug/bratan.exe` saat pemeriksaan pertama. Windows menolak penggantian berkas dengan galat 5. Setelah berkas bebas, Cargo berhasil menggantinya. Skrip asli `.\scripts\test.ps1 Functional` dan `.\scripts\test.ps1 Performance` dijalankan berurutan di target debug standar dengan dua job build, satu thread tes dan `CI` tidak disetel.
-
-- **Fungsional** — 843 lulus, 0 gagal, 7 diabaikan (5 WSL dan 2 COM). Sebanyak 414 tes lulus di luar klien, 5 tes unit dan 424 tes integrasi lulus di klien. Hasil skrip asli sama dengan verifikasi sebelumnya yang memakai target example sementara untuk 28 modul integrasi klien.
-- **Perbaikan fixture** — Pada pengujian pertama, live_notifications_do_not_rewrite_the_layout mengirim Ask setelah shell keluar. Server kini mengabaikan hook terlambat. Uji mempertahankan bel pada panel lama dan mengirim Ask ke shell aktif pada split kedua. Pada pengulangan seluruh tes di luar klien, isi layout dan waktu modifikasinya tetap sama. Tes hook dan Shift+Enter juga lulus.
-- **Performa** — Keempat tes lulus bersama pada dua percobaan terakhir dari 11 kali menjalankan skrip asli. Sembilan percobaan pertama melewati sedikitnya satu batas waktu. Latensi masih bervariasi. Pada verifikasi terpisah saat berkas masih terkunci, keempat tes juga lulus dengan p99 input 501,1 µs, pencarian 347,5 µs dan pipe 1,6395 ms serta median UI 669 µs untuk 27 frame.
-- **Pemeriksaan statis** — cargo clippy --offline --locked --workspace --all-targets -- -D warnings dan git diff --check lulus.
-
-### Pengulangan skrip Performance
-
-Semua waktu dalam milidetik. Batas lokal untuk median UI adalah di bawah 1 ms. Untuk input biasa maupun dengan pencarian, p99 harus di bawah 2 ms dan maksimum di bawah 5 ms. Untuk pipe, p99 harus di bawah 3 ms dan maksimum di bawah 10 ms.
-
-| Percobaan | Median UI | P99 input | P99 pencarian | P99 pipe | Maks. pipe | Tes yang gagal |
-| --- | ---: | ---: | ---: | ---: | ---: | --- |
-| 1 | 2,284 | 0,3326 | 4,0806 | 5,5496 | 18,0006 | UI, pencarian, pipe |
-| 2 | 8,845 | 0,2618 | 0,4583 | 3,9531 | 4,5093 | UI, pipe |
-| 3 | 0,496 | 0,2812 | 0,2997 | 13,2248 | 22,4567 | pipe |
-| 4 | 2,747 | 0,0717 | 0,1522 | 2,0771 | 2,1888 | UI |
-| 5 | 2,094 | 0,4031 | 0,3435 | 45,0529 | 65,6967 | UI, pipe |
-| 6 | 1,569 | 0,3251 | 0,3147 | 4,0810 | 5,2583 | UI, pipe |
-| 7 | 1,182 | 0,4711 | 0,4370 | 31,6798 | 34,2346 | UI, input, pipe |
-| 8 | 0,468 | 0,3444 | 0,0994 | 6,9225 | 7,9938 | pipe |
-| 9 | 2,807 | 1,6113 | 6,4768 | 18,5623 | 24,0571 | UI, pencarian, pipe |
-| 10 | 0,463 | 0,3880 | 0,2410 | 0,6928 | 1,0544 | Tidak ada |
-| 11 | 0,459 | 0,5789 | 0,3558 | 0,8185 | 1,0142 | Tidak ada |
-
-Maksimum input melewati batas pada percobaan 7 (6,5361 ms). Maksimum pencarian melewati batas pada percobaan 1 (7,4798 ms) dan 9 (6,8764 ms). Proses kompilasi Rust lain aktif selama beberapa percobaan. Pada percobaan 7, dari 34,2346 ms perjalanan terlama lewat pipe, hanya 0,0841 ms dihabiskan di dalam panel. Pengukuran terpisah dengan membaca `Stopwatch` berulang kali selama lima detik di luar Bratan mencatat lima jeda di atas 3 ms, dengan maksimum 6,1783 ms. Data ini belum cukup untuk memastikan penyebab variasi latensi.
+- [ ] **Cari sumber keterlambatan.** Pada sampel 13,1754 ms, waktu tunggu di panel hanya 0,0303 ms. Ukur antrean klien, pengiriman pipe, pemrosesan server dan penerimaan balasan pada sampel yang sama. Bandingkan kondisi diam dan output padat. Catat semua percobaan serta beban mesin sebelum menyimpulkan penyebab.
+- [ ] **Verifikasi akhir.** Jalankan `.\scripts\test.ps1 Functional` lalu `.\scripts\test.ps1 Performance` berurutan di target debug standar. Pertahankan ambang asli. Catat hasil, tes yang diabaikan dan kegagalan yang masih berulang. Uji manual perpindahan fokus saat mengetik dengan IME, pelepasan mouse di luar jendela dan drag pada TUI. Jalankan `git diff --check`.
