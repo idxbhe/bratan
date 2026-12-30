@@ -227,7 +227,7 @@ impl ServerLink {
         let writer = thread::Builder::new()
             .name("bratan-pipe-write".into())
             .spawn(move || {
-                for m in out_rx {
+                for m in bratan_server::session::SessionReceiver::new(&out_rx) {
                     if write_frame(&mut w, &m).is_err() {
                         return;
                     }

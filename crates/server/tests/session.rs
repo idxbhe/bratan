@@ -113,7 +113,9 @@ impl Client {
     }
     /// Next message; snapshots are remembered on the way past.
     fn next(&mut self, t: Duration) -> Option<ServerMsg> {
-        let m = self.rx.recv_timeout(t).ok()?;
+        let m = bratan_server::session::SessionReceiver::new(&self.rx)
+            .recv(Some(Instant::now() + t))
+            .ok()?;
         match &m {
             ServerMsg::Snapshot(s) => self.snap = s.clone(),
             ServerMsg::WindowAttached { workspace } => self.ws = *workspace,

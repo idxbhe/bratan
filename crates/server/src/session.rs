@@ -23,6 +23,9 @@ use crate::model::{Effect, Model};
 use crate::pane::{PaneHandle, PaneOptions};
 use crate::pty::Pty;
 
+mod receiver;
+pub use receiver::SessionReceiver;
+
 type ClientId = u64;
 
 /// Messages queued per client before it counts as dead (it is detached, never waited on).
@@ -259,7 +262,7 @@ fn serve(
                         return;
                     }
                     thread::spawn(move || {
-                        for m in out_rx {
+                        for m in SessionReceiver::new(&out_rx) {
                             if write_frame(&mut w, &m).is_err() {
                                 break;
                             }
@@ -400,6 +403,7 @@ impl Server {
     }
 
     fn run(&mut self, rx: &Receiver<Ev>) {
+        let mut events = SessionReceiver::new(rx);
         loop {
             // A busy pane can keep the queue nonempty even after a deadline.
             // Service timers before accepting another event in that case.
@@ -410,16 +414,11 @@ impl Server {
             if self.save_due.is_some_and(|t| t <= now) {
                 self.save();
             }
-            let ev = match self.save_due.into_iter().chain(self.push_due).min() {
-                Some(due) => match rx.recv_deadline(due) {
-                    Ok(ev) => ev,
-                    Err(RecvTimeoutError::Timeout) => continue,
-                    Err(RecvTimeoutError::Disconnected) => break,
-                },
-                None => match rx.recv() {
-                    Ok(ev) => ev,
-                    Err(_) => break,
-                },
+            let deadline = self.save_due.into_iter().chain(self.push_due).min();
+            let ev = match events.recv(deadline) {
+                Ok(ev) => ev,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => break,
             };
             match ev {
                 Ev::Connected(id, tx) => self.connected(id, tx),
@@ -1065,7 +1064,7 @@ impl Server {
                 let events = handle.events.clone();
                 let tx = self.tx.clone();
                 thread::spawn(move || {
-                    for ev in events {
+                    for ev in SessionReceiver::new(&events) {
                         if tx.send(Ev::Pane(pane, ev)).is_err() {
                             return;
                         }

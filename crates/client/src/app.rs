@@ -4582,7 +4582,7 @@ fn start_forwarder(
     let _ = std::thread::Builder::new()
         .name("bratan-wake".into())
         .spawn(move || {
-            while let Ok(m) = msgs.recv() {
+            for m in bratan_server::session::SessionReceiver::new(&msgs) {
                 if tx.send(m).is_err() {
                     return;
                 }
