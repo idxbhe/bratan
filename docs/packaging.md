@@ -5,7 +5,7 @@ below are only needed to develop and test the packaging scripts.
 
 ## Local checks
 
-Use the Rust and Windows SDK prerequisites in the [build guide](../README.md#building).
+Use the Rust and Windows SDK prerequisites in the [build guide](development.md#building).
 Run `scripts\check-zig.ps1 -Want` for the exact Zig version. The installer also
 requires Inno Setup 7. The default compiler is `C:\Program Files\Inno Setup 7\ISCC.exe`.
 Pass `-Iscc` to use a different installation of version 7.
