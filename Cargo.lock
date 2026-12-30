@@ -82,14 +82,14 @@ dependencies = [
 
 [[package]]
 name = "bratan-agent"
-version = "0.6.10"
+version = "0.6.11"
 dependencies = [
  "regex",
 ]
 
 [[package]]
 name = "bratan-cli"
-version = "0.6.10"
+version = "0.6.11"
 dependencies = [
  "bratan-config",
  "bratan-ipc",
@@ -102,7 +102,7 @@ dependencies = [
 
 [[package]]
 name = "bratan-client"
-version = "0.6.10"
+version = "0.6.11"
 dependencies = [
  "bratan-config",
  "bratan-ipc",
@@ -124,7 +124,7 @@ dependencies = [
 
 [[package]]
 name = "bratan-config"
-version = "0.6.10"
+version = "0.6.11"
 dependencies = [
  "bratan-proto",
  "serde_json",
@@ -132,7 +132,7 @@ dependencies = [
 
 [[package]]
 name = "bratan-ipc"
-version = "0.6.10"
+version = "0.6.11"
 dependencies = [
  "bratan-proto",
  "windows",
@@ -140,7 +140,7 @@ dependencies = [
 
 [[package]]
 name = "bratan-proto"
-version = "0.6.10"
+version = "0.6.11"
 dependencies = [
  "postcard",
  "serde",
@@ -149,7 +149,7 @@ dependencies = [
 
 [[package]]
 name = "bratan-server"
-version = "0.6.10"
+version = "0.6.11"
 dependencies = [
  "bratan-agent",
  "bratan-ipc",
