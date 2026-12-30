@@ -1844,6 +1844,9 @@ fn live_notifications_do_not_rewrite_the_layout() {
     assert!(c.wait_snapshot(secs(5), |s| {
         s.pane(pane).is_some_and(|p| p.exit.is_some() && p.unread)
     }));
+    // Keep the exited pane's unread bell, but deliver the agent hook to a
+    // running shell. Both changes must leave the saved split layout untouched.
+    let live = c.split(pane, "cmd.exe /d /q /k");
     let after_debounce = |c: &mut Client| {
         thread::sleep(Duration::from_millis(1500));
         c.list(); // wait for any in-progress rename
@@ -1854,8 +1857,8 @@ fn live_notifications_do_not_rewrite_the_layout() {
     c.send(ClientMsg::Foreground(true));
     c.send(ClientMsg::TabSeen(tab));
     assert!(c.wait_snapshot(secs(5), |s| !s.pane(pane).unwrap().unread));
-    hook(&pipe, pane, ask("waiting"));
-    assert!(c.wait_snapshot(secs(5), |s| agent_state(s, pane)
+    hook(&pipe, live, ask("waiting"));
+    assert!(c.wait_snapshot(secs(5), |s| agent_state(s, live)
         == Some((AgentState::Asking, true))));
     let after = after_debounce(&mut c);
     assert_eq!(std::fs::read(&path).unwrap(), bytes);

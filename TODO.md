@@ -2,7 +2,7 @@
 
 **Fase 1–6 selesai.** Verifikasi akhir di bagian bawah. Semua pekerjaan [audit sebelumnya](docs/audit-bratan-0.6.10.md) sudah selesai. Hasil verifikasinya tersimpan di `TODO.md` pada commit `b1d4668`.
 
-Pada `28a7d64`, 12 skenario [audit lanjutan](docs/audit-bratan-0.6.10-lanjutan.md) mengonfirmasi **10 temuan**. Nomor 2 dan 4 masing-masing memiliki dua skenario. Nomor 11 masih perlu uji desktop. Kegagalan pembersihan tes Settings dan empat usulan optimisasi dihitung terpisah.
+Pada `28a7d64`, 12 skenario [audit lanjutan](docs/audit-bratan-0.6.10-lanjutan.md) mengonfirmasi **10 temuan**. Nomor 2 dan 4 masing-masing memiliki dua skenario. Nomor 11 kemudian terkonfirmasi lewat uji jendela pada fase 3. Kegagalan pembersihan tes Settings dan empat usulan optimisasi dihitung terpisah.
 
 ## Fase 1 — Lindungi layout dan riwayat saat pemulihan
 
@@ -32,7 +32,7 @@ Di `bratan-server`, 181 tes fungsional lulus, lima tes WSL diabaikan dan Clippy 
 
 **Verifikasi fase 3.** Pada `ef92b83`, tes Settings lulus dua kali dan direktori uji terhapus. UTF-8, UTF-8 dengan BOM, UTF-16 LE/BE, urutan override, diagnostik include opsional dan prioritas warna lulus. Pada `a13ac30`, uji jendela dengan APPDATA dan LOCALAPPDATA terpisah memakai palet, server privat serta profil Windows Terminal sintetis. Sebelum perbaikan, profil baru dan perubahan eksternal tidak terbaca. Setelah perbaikan, impor langsung berlaku dan perubahan eksternal menambah profil kedua serta mengubah ukuran font ke 19. Tes permanen memeriksa watcher sejak penulisan pertama.
 
-Total fase 2–3, 501 tes berbeda lulus (6 wire, 88 model dan sesi, 134 config, 268 integrasi klien, 5 unit klien). Dua tes COM diabaikan. Clippy workspace semua target lulus. Windows menolak penggantian `target/debug/bratan.exe` yang sedang digunakan (galat 5). Biner tes klien terbaru dijalankan satu per satu dari keluaran Cargo di target standar. Rangkaian akhir Functional dan Performance tetap dijadwalkan setelah fase 6.
+Total fase 2–3, 501 tes berbeda lulus (6 wire, 88 model dan sesi, 134 config, 268 integrasi klien, 5 unit klien). Dua tes COM diabaikan. Clippy workspace semua target lulus. Windows menolak penggantian `target/debug/bratan.exe` yang sedang digunakan (galat 5). Biner tes klien terbaru dijalankan satu per satu dari keluaran Cargo di target standar. Hasil rangkaian akhir ada di bagian verifikasi akhir.
 
 ## Fase 4 — Jaga fokus input dan ukuran panel
 
@@ -55,7 +55,7 @@ Gunakan [pengukuran audit](docs/audit-bratan-0.6.10-lanjutan.md#optimisasi-beris
 
 - [x] **Penelusuran panel** — Kumpulkan ID di satu `Vec` dalam `PaneNode::leaves`. Cocokkan urutan pada pohon seimbang, miring dan campuran sumbu dengan 8, 32 dan 64 daun.
 - [x] **Sidebar agen** — Gunakan satu hasil `agent_rows()` untuk posisi dan gambar di `App::render`. Uji prioritas, urutan, persegi panjang dan sasaran klik setelah perubahan status pada 1, 8 dan 32 agen.
-- [x] **Penutupan panel** — Pinjam snapshot di `App::mark_closing`. Ukur input Find, `ClosePane` dan `CloseTab`. Pastikan himpunan panel yang ditutup tetap sama dan tidak ada salinan penuh snapshot.
+- [x] **Penutupan panel** — Pinjam snapshot di `WindowView::mark_closing`. Ukur input Find, `ClosePane` dan `CloseTab`. Pastikan himpunan panel yang ditutup tetap sama dan tidak ada salinan penuh snapshot.
 - [x] **Nilai awal konfigurasi** — Buat `Config::default()` di `keys::apply` hanya ketika dibutuhkan atau pakai bersama per pemuatan. Ukur 0, 1, 10 dan 100 entri serta konfigurasi nyata. Pertahankan hasil reset, keybind dan urutan include.
 
 **Verifikasi fase 6.** Tes permanen untuk urutan daun, perubahan prioritas dan sasaran klik agen, himpunan panel yang ditutup, reset dan urutan include lulus dalam 18 tes model protokol, 126 tes view dan 46 tes parser. Logika penutupan pindah dari App ke WindowView::mark_closing agar bisa diuji langsung dengan snapshot pinjaman.
@@ -73,8 +73,13 @@ Jumlah panggilan alloc, alloc_zeroed dan realloc per operasi dalam profil debug,
 | parse_str, contoh README beserta tema | 7 entri | 4.748 | 212 |
 | parse_str, konfigurasi uji UI fase 4 | 18 entri | 3.157 | 241 |
 
-## Verifikasi tiap fase
+## Verifikasi akhir
 
-Tambahkan tes regresi permanen untuk setiap perbaikan. Centang butir setelah pengujian lulus. Gunakan [rangkaian tes proyek](README.md#choosing-a-test-suite) secara berurutan di `target/` standar dengan profil debug. Jika format pesan berubah, uji pertukaran pesan dan sesuaikan `PROTO_VERSION` bila perubahan tidak kompatibel.
+Pada 30 Desember 2026, skrip .\scripts\test.ps1 Functional dan .\scripts\test.ps1 Performance dijalankan berurutan. Keduanya berhenti sebelum tes karena dua proses pengguna masih memakai target/debug/bratan.exe. Windows mengembalikan “Access is denied. (os error 5)”. Kedua proses tetap berjalan.
 
-Sebelum menutup pekerjaan, jalankan `.\scripts\test.ps1 Functional`, lalu `.\scripts\test.ps1 Performance`. Bandingkan jumlah alokasi sebelum dan sesudah optimisasi dengan beban yang sama. Catat terpisah kegagalan hook, Shift+Enter atau latensi UI yang muncul sesekali. Audit belum membuktikan regresi pada ketiganya.
+Tes dijalankan berurutan di target debug yang sama dengan dua job build, satu thread tes dan ambang waktu asli.
+
+- **Fungsional** — 843 lulus, 7 diabaikan (5 WSL dan 2 COM). Sebanyak 414 tes lulus di luar klien, 5 tes unit dan 424 tes integrasi lulus di klien. Target example sementara memuat 28 modul integrasi klien asli. CARGO_BIN_EXE_bratan menunjuk bratan.exe hasil link terbaru di target/debug/build/bratan-client/*/out. Berkas example sudah dilepas.
+- **Perbaikan fixture** — Pada pengujian pertama, live_notifications_do_not_rewrite_the_layout mengirim Ask setelah shell keluar. Server kini mengabaikan hook terlambat. Uji mempertahankan bel pada panel lama dan mengirim Ask ke shell aktif pada split kedua. Pada pengulangan seluruh tes di luar klien, isi layout dan waktu modifikasinya tetap sama. Tes hook dan Shift+Enter juga lulus.
+- **Performa** — Keempat tes lulus. P99 tunggu input saat output padat 501,1 µs, dengan pencarian 347,5 µs dan perjalanan pulang-pergi lewat pipe 1,6395 ms. Median tunggu UI 669 µs untuk 27 frame. Angka ini berasal dari pengujian lokal debug.
+- **Pemeriksaan statis** — cargo clippy --offline --locked --workspace --all-targets -- -D warnings dan git diff --check lulus.
