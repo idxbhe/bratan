@@ -78,37 +78,75 @@ pub(crate) struct State {
     render_start: Option<Instant>,
 }
 
+/// Watch the parent so atomic renames and the first save both reach the window.
+fn watch_config(
+    path: &Path,
+    changed: impl Fn() + Send + 'static,
+) -> notify::Result<notify::RecommendedWatcher> {
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir).map_err(notify::Error::io)?;
+    let name = path.file_name().map(|n| n.to_owned());
+    let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+        if let Ok(ev) = res
+            && ev.paths.iter().any(|p| p.file_name() == name.as_deref())
+        {
+            changed();
+        }
+    })?;
+    watcher.watch(dir, RecursiveMode::NonRecursive)?;
+    Ok(watcher)
+}
+
+#[test]
+fn first_import_and_later_external_edits_reach_the_config_watcher() {
+    let root = std::env::temp_dir().join(format!("bratan-fresh-watch-{}", std::process::id()));
+    let config = root.join("roaming/bratan/config");
+    assert!(!config.parent().unwrap().exists());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let watcher = watch_config(&config, move || {
+        let _ = tx.send(());
+    })
+    .unwrap();
+    let wt = bratan_config::wt::WtSettings {
+        profiles: vec![bratan_config::wt::WtProfile {
+            name: "Imported".into(),
+            command: "cmd.exe".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    bratan_config::wt::import(&config, &root, &wt).unwrap();
+    rx.recv_timeout(Duration::from_secs(5))
+        .expect("first import");
+    let (cfg, _) = reload_file(&config, &root);
+    assert_eq!(cfg.profiles[0].0, "Imported");
+    while rx.recv_timeout(DEBOUNCE).is_ok() {}
+    std::fs::write(&config, "font-size = 19\n").unwrap();
+    rx.recv_timeout(Duration::from_secs(5))
+        .expect("external edit");
+    assert_eq!(reload_file(&config, &root).0.font_size, 19.0);
+    drop(watcher);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 pub(crate) fn start(app: &mut App, path: &Path, diags: Vec<Diagnostic>) {
     app.rs.path = path.to_path_buf();
     let changed = app.rs.changed_at.clone();
     let hwnd = app.win.hwnd().0 as usize;
-    let name = path.file_name().map(|n| n.to_os_string());
-    // shortcut: watches only the main config file, not `config-file` includes; add include paths when needed.
-    let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-        let Ok(ev) = res else { return };
-        if ev
-            .paths
-            .iter()
-            .any(|p| p.file_name().map(|n| n.to_os_string()) == name)
-        {
-            *changed
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Instant::now());
-            unsafe {
-                let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_APP, WPARAM(0), LPARAM(0));
-            }
+    let watcher = watch_config(path, move || {
+        *changed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Instant::now());
+        unsafe {
+            let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_APP, WPARAM(0), LPARAM(0));
         }
     });
     match watcher {
-        Ok(mut w) => {
-            if let Some(dir) = path.parent().filter(|d| d.is_dir())
-                && let Err(e) = w.watch(dir, RecursiveMode::NonRecursive)
-            {
-                tracing::warn!("config watch {}: {e}", dir.display());
-            }
-            app.rs._watcher = Some(w);
-        }
-        Err(e) => tracing::warn!("config watcher: {e}"),
+        Ok(w) => app.rs._watcher = Some(w),
+        Err(e) => tracing::warn!("config watch {}: {e}", path.display()),
     }
     toast(app, "config", format_diagnostics(&diags));
     app.rs.diags = diags;

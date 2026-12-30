@@ -1036,7 +1036,6 @@ impl App {
                 crate::reload::action(self, a)
             }
             Action::ImportWtProfiles => {
-                // The config watcher reloads the written file.
                 let text = match bratan_config::wt::load() {
                     None => "Couldn't import: Windows Terminal's settings.json was not found"
                         .to_string(),
@@ -1046,7 +1045,10 @@ impl App {
                         &themes_dir(),
                         &wt,
                     ) {
-                        Ok(r) => format!("Imported {} Windows Terminal profiles", r.imported()),
+                        Ok(r) => {
+                            crate::reload::reload(self);
+                            format!("Imported {} Windows Terminal profiles", r.imported())
+                        }
                         Err(e) => format!("Couldn't import: {e}"),
                     },
                 };
