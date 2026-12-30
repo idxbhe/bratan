@@ -80,7 +80,8 @@ cargo test --offline --locked --workspace --test session -- --test-threads=1 --e
 ```
 
 - [x] **Cari sumber keterlambatan.** Pada sampel 13,1754 ms, waktu tunggu di panel hanya 0,0303 ms. Ukur antrean klien, pengiriman pipe, pemrosesan server dan penerimaan balasan pada sampel yang sama. Bandingkan kondisi diam dan output padat. Catat semua percobaan serta beban mesin sebelum menyimpulkan penyebab.
-- [ ] **Verifikasi akhir.** Jalankan `.\scripts\test.ps1 Functional` lalu `.\scripts\test.ps1 Performance` berurutan di target debug standar. Pertahankan ambang asli. Catat hasil, tes yang diabaikan dan kegagalan yang masih berulang. Uji manual perpindahan fokus saat mengetik dengan IME, pelepasan mouse di luar jendela dan drag pada TUI. Jalankan `git diff --check`.
+- [x] **Verifikasi otomatis.** Jalankan `.\scripts\test.ps1 Functional` lalu `.\scripts\test.ps1 Performance` berurutan di target debug standar. Pertahankan ambang asli. Catat hasil, tes yang diabaikan dan kegagalan yang masih berulang. Jalankan `git diff --check`.
+- [ ] **Verifikasi manual.** Dengan IME aktif, pindah fokus 2 → 1 → 2 sebelum snapshot berikutnya dan pastikan setiap teks yang dikomit masuk satu kali ke panel tujuan. Lepas tombol mouse di luar jendela dan pastikan gerakan berikutnya tidak mengubah seleksi. Pada TUI dengan pelacakan mouse, lakukan Ctrl+drag kanan lintas panel dan periksa bahwa panel awal menerima tekan, gerak dan lepas dengan Ctrl.
 
 ### Hasil fase 6 setelah `0f62d41`
 
@@ -110,3 +111,27 @@ Rincian berikut dalam mikrodetik dan dibulatkan ke bawah. Setiap baris mengikuti
 **Kesimpulan sementara.** Keterlambatan terbesar berpindah antara penerusan event dan penerimaan klien, termasuk saat diam. Pada percobaan awal padat 1, waktu panel sendiri mencapai 21,0605 ms pada sampel maksimum. Tidak ada satu penyebab yang konsisten. Untuk memisahkan waktu tunggu thread dan biaya pemrosesan, ukur waktu pengambilan event oleh thread penerus, pemrosesan `Ev::Pane` oleh loop server dan pengambilan balasan oleh klien.
 
 **Verifikasi akhir otomatis.** `.\scripts\test.ps1 Functional` meluluskan 861 tes dan melewati empat tes kinerja. Tujuh tes diabaikan, dua untuk delegasi COM dan lima untuk WSL. `.\scripts\test.ps1 Performance` meluluskan tiga dari empat tes. Tanpa pencarian, P99 panel 0,3433 ms dan maksimum 0,5140 ms. Dengan pencarian, hasilnya 0,3991 ms dan 3,9434 ms. `remote_input_round_trip_is_fast` gagal pada P99 6,3096 ms (waktu panel 0,0360 ms), maksimum 6,5993 ms (waktu panel 0,0720 ms). Clippy pada target terkait, rustfmt pada berkas yang diubah dan `git diff --check` lulus. Uji jendela tersembunyi memakai pesan sintetis, termasuk teks IME setelah perpindahan panel. Verifikasi manual dengan IME dan mouse fisik serta aplikasi TUI masih terbuka.
+
+### Hasil fase 6 setelah `5166a9d`
+
+**Jalur balasan.** [Pengukuran tiap tahap dan seluruh percobaan](docs/input-latency.md) menunjukkan jeda panjang saat mengambil pesan yang sudah dikirim. Pada satu sampel diam 25,3506 ms, jeda dari penerus panel ke loop server mencapai 24,8410 ms. [SessionReceiver](crates/server/src/session/receiver.rs) kini memakai `Select` pada antrean yang sama di server, klien GUI dan klien tes. Enam percobaan pembanding baru lulus. Dua tes baru memeriksa tenggat, urutan pesan dan penutupan antrean.
+
+**Uji ulang tanpa penanda waktu.** Perintah Cargo di atas dijalankan tiga kali secara berurutan dengan output padat. Ketiganya lulus dengan ambang asli.
+
+| Percobaan | CPU | P99 (ms) | Maksimum (ms) |
+| --- | ---: | ---: | ---: |
+| 1 | 64,1% | 1,2984 | 1,9603 |
+| 2 | 66,7% | 1,0486 | 1,2206 |
+| 3 | 58,7% | 0,6438 | 0,6651 |
+
+**Verifikasi otomatis.** `.\scripts\test.ps1 Functional` meluluskan 863 tes. Tujuh tes diabaikan, dua untuk delegasi COM dan lima untuk WSL. Empat tes kinerja dijalankan terpisah sesudahnya lewat `.\scripts\test.ps1 Performance` dan semuanya lulus.
+
+| Tes | P99 (ms) | Maksimum (ms) |
+| --- | ---: | ---: |
+| Input saat output padat | 0,4130 | 0,6364 |
+| Input saat output padat dengan pencarian | 0,2667 | 0,5622 |
+| Perjalanan klien–server | 0,6677 | 0,7022 |
+
+Median waktu tunggu UI 485 µs pada 24 frame. Clippy untuk target terkait serta `git diff --check` lulus. Rustfmt lulus pada empat berkas Rust. Di `crates/server/src/session.rs`, tujuh perbedaan format sudah ada di `4ff2292` dan tidak berubah.
+
+**Uji aplikasi konsol.** Aplikasi sementara di ConPTY mengaktifkan mode 1002 dan 1006. Klien tes mengirim Ctrl+drag kanan dan teks `漢` lewat pipe. `ReadConsoleInputW` menerima tekan di (0, 1), gerak ke (1, 1) dan lepas di (1, 1), semuanya dengan Ctrl. Rekaman berikutnya memuat U+6F22. Keempat penulisan dikonfirmasi. Uji ini memakai perintah sintetis dan belum mencakup komposisi IME atau mouse fisik.
