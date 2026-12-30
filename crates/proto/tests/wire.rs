@@ -84,6 +84,8 @@ fn roundtrip_every_message() {
     rt(ClientMsg::AttachWindow { workspace: None });
     rt(ClientMsg::AttachWindow { workspace: Some(3) });
     rt(ClientMsg::DetachWindow);
+    rt(ClientMsg::TerminalVisible(false));
+    rt(ClientMsg::TerminalVisible(true));
     rt(ClientMsg::Subscribe {
         panes: vec![1, 2, 3],
     });

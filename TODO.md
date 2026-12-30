@@ -1,6 +1,6 @@
 # Bratan 0.6.10 — rencana perbaikan audit lanjutan
 
-**Fase 1–3 selesai.** Berikutnya fase 4 untuk Find dan ukuran minimum split. Semua pekerjaan [audit sebelumnya](docs/audit-bratan-0.6.10.md) sudah selesai. Hasil verifikasinya tersimpan di `TODO.md` pada commit `b1d4668`.
+**Fase 1–5 selesai.** Berikutnya fase 6 untuk pengukuran alokasi. Semua pekerjaan [audit sebelumnya](docs/audit-bratan-0.6.10.md) sudah selesai. Hasil verifikasinya tersimpan di `TODO.md` pada commit `b1d4668`.
 
 Pada `28a7d64`, 12 skenario [audit lanjutan](docs/audit-bratan-0.6.10-lanjutan.md) mengonfirmasi **10 temuan**. Nomor 2 dan 4 masing-masing memiliki dua skenario. Nomor 11 masih perlu uji desktop. Kegagalan pembersihan tes Settings dan empat usulan optimisasi dihitung terpisah.
 
@@ -36,14 +36,18 @@ Total fase 2–3, 501 tes berbeda lulus (6 wire, 88 model dan sesi, 134 config, 
 
 ## Fase 4 — Jaga fokus input dan ukuran panel
 
-- [ ] **[4. Find tersembunyi](docs/audit-bratan-0.6.10-lanjutan.md#4-find-masih-mengambil-input-setelah-panelnya-hilang-dari-tampilan)** — Tutup Find saat target keluar dari tampilan. Kirim `SearchCmd::Close` jika panel masih bisa dijangkau. Bersihkan status lokal saat koneksi berganti. Uji pindah tab atau workspace, tutup panel, zoom dan koneksi ulang. Tombol serta input IME harus masuk ke panel aktif tanpa mengubah kueri lama.
-- [ ] **[5. Ukuran minimum split bertingkat](docs/audit-bratan-0.6.10-lanjutan.md#5-split-bertingkat-bisa-menyisakan-panel-selebar-nol-piksel)** — Hitung minimum setiap cabang di `PaneNode` dari bawah ke atas. Jumlahkan kedua minimum dan celah pada sumbu split, ambil maksimum pada sumbu lain. Gunakan batas yang sama untuk panel dan pemisah.
+- [x] **[4. Find tersembunyi](docs/audit-bratan-0.6.10-lanjutan.md#4-find-masih-mengambil-input-setelah-panelnya-hilang-dari-tampilan)** — Tutup Find saat target keluar dari tampilan. Kirim `SearchCmd::Close` jika panel masih bisa dijangkau. Bersihkan status lokal saat koneksi berganti. Uji pindah tab atau workspace, tutup panel, zoom dan koneksi ulang. Tombol serta input IME harus masuk ke panel aktif tanpa mengubah kueri lama.
+- [x] **[5. Ukuran minimum split bertingkat](docs/audit-bratan-0.6.10-lanjutan.md#5-split-bertingkat-bisa-menyisakan-panel-selebar-nol-piksel)** — Hitung minimum setiap cabang di `PaneNode` dari bawah ke atas. Jumlahkan kedua minimum dan celah pada sumbu split, ambil maksimum pada sumbu lain. Gunakan batas yang sama untuk panel dan pemisah.
   - Uji `((1, 2), 3)` pada lebar 120 px, rasio luar 0,1 dan celah 1 px. Tiap panel harus mendapat minimal 20 px. Uji sumbu vertikal, kombinasi sumbu, posisi pemisah dan ruang yang terlalu kecil tanpa ukuran negatif.
+
+**Verifikasi fase 4.** Find ditutup saat pindah tab lokal maupun setelah snapshot. Klik Settings, perpindahan workspace, zoom, penghapusan panel, koneksi ulang, tombol dan teks IME diuji. Uji dua klien pipe memastikan pemilik baru tidak mewarisi sorotan lama. Lebar tiga panel pada contoh 120 px menjadi 20, 20 dan 78 px. Uji sumbu vertikal, sumbu campuran, batas drag dan ruang sempit lulus.
 
 ## Fase 5 — Selaraskan status agen dengan tampilan dan proses shell
 
-- [ ] **[6. Hasil agen di balik Settings](docs/audit-bratan-0.6.10-lanjutan.md#6-hasil-agen-dapat-dianggap-sudah-terlihat-di-balik-settings)** — Pisahkan langganan frame dari status terlihat di `WindowView` dan `Server::visible`. Saat Settings aktif di jendela depan, `TurnEnd` harus memicu `attention`, `unread` dan satu `Notify` tanpa mengubah ukuran terminal. Akui hasil saat panel terlihat kembali. Pertahankan `Ask` sampai dijawab.
-- [ ] **[7. Agen setelah restart shell](docs/audit-bratan-0.6.10-lanjutan.md#7-agen-yang-hanya-dikenali-dari-hook-tetap-bekerja-setelah-shell-dimulai-ulang)** — Bersihkan status agen proses lama di server dan model saat shell keluar. Atur ulang pelacakan `agent_proc` saat restart berhasil. Uji agen yang hanya dikenali lewat hook, agen hasil pemindaian dan restart gagal lalu berhasil. Setelah `exit 37`, shell baru harus bebas dari status `Working` lama dan dapat mendeteksi agen baru bernama sama.
+- [x] **[6. Hasil agen di balik Settings](docs/audit-bratan-0.6.10-lanjutan.md#6-hasil-agen-dapat-dianggap-sudah-terlihat-di-balik-settings)** — Pisahkan langganan frame dari status terlihat di `WindowView` dan `Server::visible`. Saat Settings aktif di jendela depan, `TurnEnd` harus memicu `attention`, `unread` dan satu `Notify` tanpa mengubah ukuran terminal. Akui hasil saat panel terlihat kembali. Pertahankan `Ask` sampai dijawab.
+- [x] **[7. Agen setelah restart shell](docs/audit-bratan-0.6.10-lanjutan.md#7-agen-yang-hanya-dikenali-dari-hook-tetap-bekerja-setelah-shell-dimulai-ulang)** — Bersihkan status agen proses lama di server dan model saat shell keluar. Atur ulang pelacakan `agent_proc` saat restart berhasil. Uji agen yang hanya dikenali lewat hook, agen hasil pemindaian dan restart gagal lalu berhasil. Setelah `exit 37`, shell baru harus bebas dari status `Working` lama dan dapat mendeteksi agen baru bernama sama.
+
+**Verifikasi fase 5.** Protokol 12 menambahkan TerminalVisible. Settings mempertahankan langganan dan ukuran panel, termasuk setelah koneksi ulang. Uji pipe mencatat satu Notify untuk TurnEnd, mempertahankan Ask sampai ada input dan memastikan status lama hilang saat exit 37. Restart gagal lalu berhasil serta deteksi ulang agen bernama sama lulus. Total untuk fase 4–5, 24 tes protokol, 124 tes view dan empat tes sesi terarah lulus.
 
 ## Fase 6 — Ukur dan kurangi alokasi
 

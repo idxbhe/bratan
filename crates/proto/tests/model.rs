@@ -107,6 +107,87 @@ fn layout_never_below_min() {
 }
 
 #[test]
+fn nested_layout_honors_subtree_minimums_on_both_axes() {
+    let mut horizontal = split(
+        Axis::Horizontal,
+        split(Axis::Horizontal, leaf(1), leaf(2)),
+        leaf(3),
+    );
+    assert!(horizontal.set_ratio(&[], 0.1));
+    let rects = horizontal.layout(area(120, 40), 1, (20, 20));
+    assert_eq!(
+        rects.iter().map(|(_, r)| r.w).collect::<Vec<_>>(),
+        vec![20, 20, 78]
+    );
+    assert!(rects.iter().all(|(_, r)| r.w >= 20 && r.h >= 20));
+
+    let mut vertical = split(
+        Axis::Vertical,
+        split(Axis::Vertical, leaf(1), leaf(2)),
+        leaf(3),
+    );
+    assert!(vertical.set_ratio(&[], 0.1));
+    let rects = vertical.layout(area(40, 120), 1, (20, 20));
+    assert_eq!(
+        rects.iter().map(|(_, r)| r.h).collect::<Vec<_>>(),
+        vec![20, 20, 78]
+    );
+    assert!(rects.iter().all(|(_, r)| r.w >= 20 && r.h >= 20));
+
+    let tiny = horizontal.layout(area(10, 10), 1, (20, 20));
+    assert!(tiny.iter().all(|(_, r)| r.w >= 0 && r.h >= 0));
+    assert!(tiny.iter().all(|(_, r)| r.x + r.w <= 10 && r.y + r.h <= 10));
+}
+
+#[test]
+fn mixed_splits_reserve_the_larger_cross_axis_minimum_and_align_dividers() {
+    let mut tree = split(
+        Axis::Horizontal,
+        leaf(1),
+        split(
+            Axis::Vertical,
+            split(Axis::Horizontal, leaf(2), leaf(3)),
+            leaf(4),
+        ),
+    );
+    tree.set_ratio(&[], 0.9);
+    let min = (20, 15);
+    let full = area(120, 31);
+    let rects = tree.layout(full, 1, min);
+    let lines = tree.dividers(full, 1, min);
+    assert_eq!(
+        rects.iter().map(|(_, r)| r.w).collect::<Vec<_>>(),
+        [78, 20, 20, 41]
+    );
+    assert_eq!(lines[0].line.x, 78);
+    assert_eq!(
+        lines[1].line,
+        Rect {
+            x: 79,
+            y: 15,
+            w: 41,
+            h: 1
+        }
+    );
+    assert_eq!(lines[2].line.x, 99);
+    assert_eq!(
+        tree.divider_ratio(&lines[0], 120, 0, min),
+        Some(78.0 / 119.0)
+    );
+    assert_eq!(tree.divider_ratio(&lines[1], 0, -100, min), Some(0.5));
+    assert_eq!(tree.divider_ratio(&lines[2], 120, 0, min), Some(0.5));
+    for size in [0, 1, 2, 10, 30] {
+        let small = area(size, size);
+        let panes = tree.layout(small, 1, min);
+        let divs = tree.dividers(small, 1, min);
+        for r in panes.iter().map(|p| p.1).chain(divs.iter().map(|d| d.line)) {
+            assert!(r.w >= 0 && r.h >= 0 && r.x >= 0 && r.y >= 0);
+            assert!(r.x + r.w <= size && r.y + r.h <= size);
+        }
+    }
+}
+
+#[test]
 fn layout_zero_area_is_empty() {
     let t = split(Axis::Horizontal, leaf(1), leaf(2));
     let rects = t.layout(area(0, 0), 1, (16, 16));

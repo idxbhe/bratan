@@ -505,9 +505,16 @@ impl Model {
         })
     }
 
+    pub(crate) fn exited(&self, pane: PaneId) -> bool {
+        self.panes.iter().any(|p| p.id == pane && p.exit.is_some())
+    }
+
     pub fn note_exit(&mut self, pane: PaneId, code: u32) -> bool {
         self.edit_meta(pane, Change::Layout, |p| {
-            (p.exit != Some(code)).then(|| p.exit = Some(code))
+            (p.exit != Some(code) || p.agent.is_some()).then(|| {
+                p.exit = Some(code);
+                p.agent = None;
+            })
         })
     }
 

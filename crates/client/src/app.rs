@@ -585,6 +585,13 @@ impl App {
                 self.link.send(m);
             }
         }
+        self.sync_visibility();
+    }
+
+    fn sync_visibility(&mut self) {
+        if let Some(msg) = self.view.visibility_change() {
+            self.link.send(msg);
+        }
     }
 
     fn send_pane(&self, pane: PaneId, cmd: PaneCmd) {
@@ -867,7 +874,8 @@ impl App {
     fn toggle_settings(&mut self) {
         // The gear brings the settings tab to the front, as clicking any tab does.
         if self.view.settings_open() {
-            self.view.show_settings();
+            let msgs = self.view.show_settings();
+            self.send_all(msgs);
             self.dirty = true;
             return;
         }
@@ -890,13 +898,15 @@ impl App {
         };
         let rows = crate::reload::row_states(crate::reload::path(self), &self.rs.diags);
         self.matcher.reset();
-        self.view.open_settings(SettingsView::new(sources, rows));
+        let msgs = self.view.open_settings(SettingsView::new(sources, rows));
+        self.send_all(msgs);
         self.dirty = true;
     }
 
     fn close_settings(&mut self) {
         self.revert_preview();
         self.view.close_settings();
+        self.sync_visibility();
         self.dirty = true;
     }
 
@@ -1625,7 +1635,8 @@ impl App {
                 }
                 Hit::TabClose(t) => return self.close_tab(t),
                 Hit::SettingsTab => {
-                    self.view.grab_settings(x);
+                    let msgs = self.view.grab_settings(x);
+                    self.send_all(msgs);
                     unsafe {
                         SetCapture(self.win.hwnd());
                     }
@@ -1948,11 +1959,9 @@ impl App {
                             // The menu has no text field; typed text must not reach the shell behind it.
                         } else if let Some(s) = self.view.settings_mut() {
                             s.text(&t);
-                        } else if let Some(out) = self.view.find_text(&t) {
-                            self.run_out(out);
-                            self.dirty = true;
                         } else {
-                            self.send_focused(PaneCmd::Text(t));
+                            let out = self.view.ime_text(t);
+                            self.run_out(out);
                         }
                         return Some(LRESULT(0));
                     }
@@ -2357,6 +2366,7 @@ impl App {
             windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() == hwnd
                 && !windows::Win32::UI::WindowsAndMessaging::IsIconic(hwnd).as_bool()
         };
+        self.sync_visibility();
         if fg != self.foreground {
             self.foreground = fg;
             self.link.send(ClientMsg::Foreground(fg));

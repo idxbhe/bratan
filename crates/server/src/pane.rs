@@ -447,10 +447,12 @@ impl Pane {
             } else {
                 timeout = IDLE.min(delay);
             }
-            self.scan_agents();
             if let Some(code) = exit {
                 self.exited = true;
+                self.agent_proc = None;
                 let _ = self.events.send(PaneEvent::Exited(code));
+            } else if !self.exited {
+                self.scan_agents();
             }
         }
     }
@@ -753,6 +755,8 @@ impl Pane {
                 self.input_mode = keymap::InputMode::default();
                 self.term.reset();
                 self.exited = false;
+                self.agent_proc = None;
+                self.next_scan = Instant::now();
                 self.force_full = true;
                 self.changed = true;
                 let _ = self.events.send(PaneEvent::Restarted);

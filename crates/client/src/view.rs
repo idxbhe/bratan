@@ -295,6 +295,7 @@ pub struct WindowView {
     workspace: Option<WorkspaceId>,
     pub panes: HashMap<PaneId, PaneView>,
     subscribed: Vec<PaneId>,
+    terminal_visible: bool,
     /// The size last sent for each pane: hidden panes keep it (spec §4.1).
     sent_size: HashMap<PaneId, (u16, u16, u32, u32)>,
     colored: HashSet<PaneId>,
@@ -349,6 +350,7 @@ impl WindowView {
             workspace: None,
             panes: HashMap::new(),
             subscribed: Vec::new(),
+            terminal_visible: true,
             sent_size: HashMap::new(),
             colored: HashSet::new(),
             requested_tab_for: None,
@@ -421,20 +423,22 @@ impl WindowView {
     }
 
     /// Open the settings tab, or bring it back to the front when it is already open.
-    pub fn open_settings(&mut self, s: SettingsView) {
+    pub fn open_settings(&mut self, s: SettingsView) -> Vec<ClientMsg> {
         self.menu = None;
         self.settings = Some(s);
-        self.show_settings();
+        self.show_settings()
     }
 
-    /// Select the settings tab again (it opens one when there is none).
-    pub fn show_settings(&mut self) {
-        if self.settings.is_some() {
-            self.settings_active = true;
-            self.hover = Hover::default();
-            self.sync_tab_scroll();
-            self.rehover();
+    /// Selecting Settings covers every terminal, including the Find bar.
+    pub fn show_settings(&mut self) -> Vec<ClientMsg> {
+        if self.settings.is_none() {
+            return Vec::new();
         }
+        self.settings_active = true;
+        self.hover = Hover::default();
+        self.sync_tab_scroll();
+        self.rehover();
+        self.close_find().into_iter().collect()
     }
 
     /// Another tab took the window; the settings tab stays open, waiting to be picked again.
@@ -597,6 +601,21 @@ impl WindowView {
 
     pub fn find(&self) -> Option<&Find> {
         self.find.as_ref()
+    }
+
+    /// Close Find and return the server command needed to remove its highlight.
+    fn close_find(&mut self) -> Option<ClientMsg> {
+        let pane = self.find.take()?.pane;
+        self.snap.pane(pane).map(|_| ClientMsg::Cmd {
+            pane,
+            cmd: PaneCmd::Search(SearchCmd::Close),
+        })
+    }
+
+    /// Committed text after menus, the palette and Settings have declined it.
+    pub fn ime_text(&mut self, text: String) -> Out {
+        self.find_text(&text)
+            .unwrap_or_else(|| Out::msgs(self.input(PaneCmd::Text(text)).into_iter().collect()))
     }
 
     /// IME or pasted text typed into the open find bar.
@@ -1412,6 +1431,7 @@ impl WindowView {
         self.first_tab = 0;
         self.last_tab_layout = None;
         self.paste_dialog = None;
+        self.find = None;
         self.requested_tab_for = None;
         self.subscribed.clear();
         self.panes.clear();
@@ -1436,6 +1456,7 @@ impl WindowView {
     /// The server gave this window a workspace; nothing is subscribed on its side yet.
     pub fn set_workspace(&mut self, ws: WorkspaceId) {
         self.paste_dialog = None;
+        self.find = None;
         self.colored.clear();
         // Another owner may have resized these panes since our last attachment.
         self.sent_size.clear();
@@ -1452,7 +1473,9 @@ impl WindowView {
 
     /// A new connection: the server knows nothing about this window.
     pub fn on_reconnect(&mut self) {
+        self.terminal_visible = true;
         self.paste_dialog = None;
+        self.find = None;
         self.workspace = None;
         self.first_tab = 0;
         self.last_tab_layout = None;
@@ -1607,6 +1630,20 @@ impl WindowView {
             .map_or_else(Vec::new, |t| self.pane_rects(t))
     }
 
+    /// When returning from Settings via a cached tab, wait for its subscription
+    /// before acknowledging results. The old tab may never have been shown.
+    pub fn visibility_change(&mut self) -> Option<ClientMsg> {
+        let visible = !self.settings_active
+            && self
+                .focused()
+                .is_none_or(|id| self.subscribed.contains(&id));
+        if visible == self.terminal_visible {
+            return None;
+        }
+        self.terminal_visible = visible;
+        Some(ClientMsg::TerminalVisible(visible))
+    }
+
     fn pane_rects(&self, tab: &Tab) -> Vec<(PaneId, Rect)> {
         let content = self.terminal_content();
         // An older server may still report the previous zoom after FocusPane.
@@ -1636,14 +1673,23 @@ impl WindowView {
     fn relayout(&mut self) -> Vec<ClientMsg> {
         self.sync_tab_scroll();
         self.rehover();
+        // Cached tabs change locally before the next snapshot. Both paths relayout,
+        // even when minimized and shell resizes have to wait.
+        let mut msgs = Vec::new();
+        if let Some(f) = &self.find
+            && !self.active_tab().is_some_and(|t| {
+                t.root.contains(f.pane) && (t.zoomed.is_none() || t.focused == f.pane)
+            })
+        {
+            msgs.extend(self.close_find());
+        }
         let content = self.terminal_content();
         if content.w <= 0 || content.h <= 0 {
-            return Vec::new(); // minimized: leave every shell at its size
+            return msgs; // minimized: leave every shell at its size
         }
         let rects = self.visible();
         self.panes
             .retain(|id, _| rects.iter().any(|(p, _)| p == id));
-        let mut msgs = Vec::new();
         for (id, rect) in rects {
             let look = self.look(id);
             let (cw, ch) = look.cell;
@@ -1694,6 +1740,11 @@ impl WindowView {
             }
         }
         msgs.extend(resizes);
+        // On reconnect a new server assumes the terminal is visible. Cover
+        // it before subscribing, or that first subscription will mark it seen.
+        if self.settings_active {
+            msgs.extend(self.visibility_change());
+        }
         if visible != self.subscribed {
             self.subscribed = visible.clone();
             msgs.push(ClientMsg::Subscribe { panes: visible });
@@ -1872,8 +1923,7 @@ impl WindowView {
         };
         let mut select = |index: usize| {
             if Some(index) == settings {
-                self.show_settings();
-                Out::default()
+                Out::msgs(self.show_settings())
             } else {
                 self.hide_settings();
                 let index = index - usize::from(settings.is_some_and(|slot| slot < index));
@@ -1991,7 +2041,9 @@ impl WindowView {
                 ..Out::default()
             },
             Action::Find => {
-                if let Some(pane) = self.focused() {
+                if !self.settings_active
+                    && let Some(pane) = self.focused()
+                {
                     self.find = Some(Find {
                         pane,
                         query: String::new(),
@@ -2342,9 +2394,9 @@ impl WindowView {
         }
     }
 
-    pub fn grab_settings(&mut self, x: i32) {
+    pub fn grab_settings(&mut self, x: i32) -> Vec<ClientMsg> {
         if let Some(slot) = self.settings_tab_rect() {
-            self.show_settings();
+            let msgs = self.show_settings();
             self.tab_drag = Some(TabDrag {
                 tab: None,
                 original_settings: self.settings_index,
@@ -2353,7 +2405,9 @@ impl WindowView {
                 left: None,
                 over: None,
             });
+            return msgs;
         }
+        Vec::new()
     }
 
     pub fn floating_tab(&self) -> Option<(Option<TabId>, i32)> {
@@ -2554,19 +2608,15 @@ impl WindowView {
         let Some(d) = &self.drag else {
             return Vec::new();
         };
-        let p = &d.divider;
-        let ratio = match p.axis {
-            Axis::Horizontal => (x - p.parent.x) as f32 / p.parent.w.max(1) as f32,
-            Axis::Vertical => (y - p.parent.y) as f32 / p.parent.h.max(1) as f32,
-        };
-        let (tab, path) = (d.tab, p.path.clone());
-        let Some(t) = self.snap.tabs.iter_mut().find(|t| t.id == tab) else {
+        let Some(t) = self.active_tab().filter(|t| t.id == d.tab) else {
             return Vec::new();
         };
-        if !t.root.set_ratio(&path, ratio) {
+        let Some(ratio) = t.root.divider_ratio(&d.divider, x, y, self.min_px(t)) else {
             return Vec::new();
-        }
-        let ratio = ratio.clamp(0.05, 0.95);
+        };
+        let (tab, path) = (d.tab, d.divider.path.clone());
+        let t = self.snap.tabs.iter_mut().find(|t| t.id == tab).unwrap();
+        t.root.set_ratio(&path, ratio);
         let mut msgs = vec![ClientMsg::Model(ModelCmd::SetRatio { tab, path, ratio })];
         msgs.extend(self.relayout());
         msgs

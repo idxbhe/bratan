@@ -10,7 +10,7 @@ use crate::pane::{PaneCmd, PaneEvent};
 pub type PaneId = u64;
 
 /// Bumped on any incompatible change to these types.
-pub const PROTO_VERSION: u32 = 11;
+pub const PROTO_VERSION: u32 = 12;
 
 /// Largest body a peer may announce; anything bigger drops the connection before allocating.
 pub const MAX_FRAME: u32 = 64 << 20;
@@ -50,6 +50,9 @@ pub enum ClientMsg {
     Subscribe {
         panes: Vec<PaneId>,
     },
+    /// Settings can cover the terminal while the window stays in front
+    /// and continues receiving frames at the same size.
+    TerminalVisible(bool),
     Cmd {
         pane: PaneId,
         cmd: PaneCmd,

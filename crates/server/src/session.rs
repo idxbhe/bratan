@@ -14,7 +14,7 @@ use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TrySendError, bounde
 use bratan_agent::{Agent, Ctx, Source, became_visible, step, typed};
 use bratan_ipc::PipeListener;
 use bratan_proto::model::{ModelCmd, TabId, WorkspaceId};
-use bratan_proto::pane::{AgentSignal, PaneCmd, PaneEvent, SpawnOpts};
+use bratan_proto::pane::{AgentSignal, PaneCmd, PaneEvent, SearchCmd, SpawnOpts};
 use bratan_proto::wire::{
     ClientKind, ClientMsg, PROTO_VERSION, PaneId, PaneInfo, ServerMsg, read_frame, write_frame,
 };
@@ -75,6 +75,10 @@ struct Client {
     workspace: Option<WorkspaceId>,
     /// Panes whose frames and images this window wants.
     subs: HashSet<PaneId>,
+    /// The window's Find highlight, cleared when giving up the workspace.
+    search: Option<PaneId>,
+    /// Settings covers all subscribed terminals without changing their grids.
+    terminal_visible: bool,
     /// Refused (bad Hello): told why, then ignored until it closes its end. The server never closes
     /// first, because closing a pipe discards a reply the client has not read yet.
     refused: bool,
@@ -85,6 +89,12 @@ struct Client {
     watch: bool,
     /// The quick terminal: it only ever shows a quick workspace (quick-terminal spec §4).
     quick: bool,
+}
+
+impl Client {
+    fn showing_terminals(&self) -> bool {
+        self.kind == Some(ClientKind::Gui) && self.foreground && self.terminal_visible
+    }
 }
 
 /// `BRATAN_LAYOUT_PATH`, else `%LOCALAPPDATA%\bratan\layout.json` (`bratan\admin\` when elevated).
@@ -372,6 +382,8 @@ impl Server {
                 kind: None,
                 workspace: None,
                 subs: HashSet::new(),
+                search: None,
+                terminal_visible: true,
                 refused: false,
                 focused_at: None,
                 foreground: false,
@@ -519,15 +531,29 @@ impl Server {
         self.send(last, ServerMsg::Snapshot(snap));
     }
 
+    // Once a workspace is taken, the previous GUI no longer has permission
+    // to send Search(Close). Finish its search while releasing the window.
+    fn release_window(&mut self, id: ClientId) -> Option<WorkspaceId> {
+        let c = self.clients.get_mut(&id)?;
+        if let Some(pane) = c.search.take()
+            && let Some(h) = self.panes.get(&pane)
+        {
+            let _ = h.send(PaneCmd::Search(SearchCmd::Close));
+        }
+        c.subs.clear();
+        c.workspace.take()
+    }
+
     fn drop_client(&mut self, id: ClientId, closed: bool) {
+        let workspace = self.release_window(id);
         let Some(c) = self.clients.remove(&id) else {
             return;
         };
-        if let Some(ws) = c.workspace {
+        if let Some(ws) = workspace {
             self.model.set_attached(ws, false);
             self.push_snapshot();
         }
-        if closed && c.kind == Some(ClientKind::Gui) && !c.quick && c.workspace.is_some() {
+        if closed && c.kind == Some(ClientKind::Gui) && !c.quick && workspace.is_some() {
             self.check_idle();
         }
     }
@@ -546,11 +572,7 @@ impl Server {
 
     /// Give `id` workspace `ws`, taking it from whichever window had it.
     fn take_workspace(&mut self, id: ClientId, ws: WorkspaceId) {
-        let old = self.clients.get_mut(&id).and_then(|c| {
-            c.subs.clear();
-            c.workspace.take()
-        });
-        if let Some(old) = old {
+        if let Some(old) = self.release_window(id) {
             self.model.set_attached(old, false);
         }
         let holders: Vec<ClientId> = self
@@ -560,10 +582,7 @@ impl Server {
             .map(|(&h, _)| h)
             .collect();
         for h in holders {
-            if let Some(c) = self.clients.get_mut(&h) {
-                c.workspace = None;
-                c.subs.clear();
-            }
+            self.release_window(h);
             self.send(h, ServerMsg::WorkspaceTaken { workspace: ws });
         }
         if let Some(c) = self.clients.get_mut(&id) {
@@ -608,7 +627,7 @@ impl Server {
             Some(w) => return self.send(id, ServerMsg::Error(format!("no workspace {w}"))),
             None => {
                 // Release first so a window asking again gets its own workspace back.
-                if let Some(old) = self.clients.get_mut(&id).and_then(|c| c.workspace.take()) {
+                if let Some(old) = self.release_window(id) {
                     self.model.set_attached(old, false);
                 }
                 match self.model.most_recent_detached() {
@@ -621,10 +640,7 @@ impl Server {
     }
 
     fn detach_window(&mut self, id: ClientId) {
-        let Some(ws) = self.clients.get_mut(&id).and_then(|c| {
-            c.subs.clear();
-            c.workspace.take()
-        }) else {
+        let Some(ws) = self.release_window(id) else {
             return;
         };
         self.model.set_attached(ws, false);
@@ -732,31 +748,35 @@ impl Server {
                 harness,
                 signal,
             } => {
-                if kind != Some(ClientKind::Gui) && self.panes.contains_key(&pane) {
+                if kind != Some(ClientKind::Gui)
+                    && self.panes.contains_key(&pane)
+                    && !self.model.exited(pane)
+                {
                     self.agent_signal(pane, harness.as_deref(), signal, Source::Hook);
                 }
             }
-            ClientMsg::Foreground(fg) => {
+            ClientMsg::Foreground(_) | ClientMsg::TerminalVisible(_) => {
                 let Some(c) = self.clients.get_mut(&id) else {
                     return;
                 };
-                c.focused_at = fg.then(Instant::now).or(c.focused_at);
-                c.foreground = fg;
-                // Bringing a window up is seeing what it draws.
-                let shown: Vec<PaneId> = if fg {
-                    c.subs.iter().copied().collect()
-                } else {
-                    Vec::new()
-                };
-                for p in shown {
-                    self.agent_edit(p, became_visible);
+                if let ClientMsg::Foreground(fg) = m {
+                    c.focused_at = fg.then(Instant::now).or(c.focused_at);
+                    c.foreground = fg;
+                } else if let ClientMsg::TerminalVisible(visible) = m {
+                    c.terminal_visible = visible;
+                }
+                if c.showing_terminals() {
+                    let shown: Vec<_> = c.subs.iter().copied().collect();
+                    for pane in shown {
+                        self.agent_edit(pane, became_visible);
+                    }
                 }
             }
             ClientMsg::AttachWindow { workspace } => self.attach_window(id, workspace),
             ClientMsg::TabSeen(tab) => {
                 if kind == Some(ClientKind::Gui)
                     && self.clients.get(&id).is_some_and(|c| {
-                        c.foreground && self.mine(c, self.model.workspace_of_tab(tab))
+                        c.showing_terminals() && self.mine(c, self.model.workspace_of_tab(tab))
                     })
                     && self.model.tab_seen(tab)
                 {
@@ -807,7 +827,7 @@ impl Server {
                 };
                 let added: Vec<PaneId> = wanted.difference(&c.subs).copied().collect();
                 c.subs = wanted;
-                let seen = c.foreground;
+                let seen = c.showing_terminals();
                 for p in added {
                     // Fresh view: forget the unacked frame of whoever looked before and resend everything.
                     if let Some(h) = self.panes.get(&p) {
@@ -826,6 +846,15 @@ impl Server {
             ClientMsg::Cmd { pane, cmd } => {
                 if !self.owns_pane(id, pane) {
                     return;
+                }
+                if let PaneCmd::Search(search) = &cmd
+                    && let Some(c) = self.clients.get_mut(&id)
+                    && c.kind == Some(ClientKind::Gui)
+                {
+                    c.search = match search {
+                        SearchCmd::Close => None,
+                        _ => Some(pane),
+                    };
                 }
                 let typing = match &cmd {
                     PaneCmd::Key(k) => k.action != bratan_proto::KeyAction::Release,
@@ -1096,7 +1125,7 @@ impl Server {
     fn visible(&self, pane: PaneId) -> bool {
         self.clients
             .values()
-            .any(|c| c.kind == Some(ClientKind::Gui) && c.foreground && c.subs.contains(&pane))
+            .any(|c| c.showing_terminals() && c.subs.contains(&pane))
     }
 
     /// Feed one agent event through the state engine. A hook event for a pane with no agent yet
@@ -1234,7 +1263,10 @@ impl Server {
         let changed = match &ev {
             PaneEvent::Bell => self.model.note_notification(pane),
             PaneEvent::Title(t) => self.model.note_title(pane, t.clone()),
-            PaneEvent::Exited(code) => self.model.note_exit(pane, *code),
+            PaneEvent::Exited(code) => {
+                self.agents.remove(&pane);
+                self.model.note_exit(pane, *code)
+            }
             PaneEvent::Cwd(c) => self.model.note_cwd(pane, c.clone()),
             _ => false,
         };

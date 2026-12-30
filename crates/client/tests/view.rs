@@ -749,6 +749,33 @@ fn clicking_and_dragging() {
 }
 
 #[test]
+fn dragging_a_nested_split_sends_the_ratio_drawn_on_screen() {
+    let mut v = view();
+    let mut g = geom();
+    g.client.0 = 120;
+    v.set_geometry(g);
+    let mut s = snap(10);
+    s.tabs[0].root = split(Axis::Horizontal, s.tabs[0].root.clone(), leaf(4));
+    s.panes.push(meta(4, None, "cmd", None));
+    v.on_snapshot(s, &ctx());
+    v.start_divider_drag(0);
+    let msgs = v.drag_divider(-20, 100);
+    assert_eq!(
+        msgs[0],
+        ClientMsg::Model(ModelCmd::SetRatio {
+            tab: 10,
+            path: vec![],
+            ratio: 41.0 / 119.0,
+        })
+    );
+    assert_eq!(v.dividers()[0].line.x, 41);
+    assert_eq!(
+        v.visible().iter().map(|(_, r)| r.w).collect::<Vec<_>>(),
+        [20, 20, 78]
+    );
+}
+
+#[test]
 fn clean_exit_closes_the_pane_failed_exit_stays() {
     use bratan_client::view::ExitOut;
     use bratan_config::CloseOnExit;
@@ -2114,6 +2141,113 @@ fn search_cmd(msgs: &[ClientMsg]) -> Vec<(PaneId, SearchCmd)> {
         .collect()
 }
 
+fn searching() -> WindowView {
+    let mut v = view();
+    v.on_snapshot(snap(10), &ctx());
+    v.action(Action::Find, &ctx());
+    v.find_text("abc").unwrap();
+    v
+}
+
+fn assert_terminal_input(v: &mut WindowView, pane: PaneId) {
+    assert!(v.find().is_none());
+    let key = key_text(KeyCode::KeyA, "a");
+    assert!(v.find_key(&key).is_none());
+    assert_eq!(
+        v.input(PaneCmd::Key(key.clone())),
+        Some(cmd(pane, PaneCmd::Key(key)))
+    );
+    assert_eq!(
+        v.ime_text("漢".into()).msgs,
+        vec![cmd(pane, PaneCmd::Text("漢".into()))]
+    );
+}
+
+#[test]
+fn switching_tabs_closes_find_once_with_or_without_a_cached_grid() {
+    for cached in [false, true] {
+        let mut v = searching();
+        assert_eq!(
+            v.tab_click(11),
+            vec![ClientMsg::Model(ModelCmd::SelectTab(11))]
+        );
+        let mut msgs = Vec::new();
+        if cached {
+            msgs.extend(v.select_local(11));
+            assert_terminal_input(&mut v, 3);
+        }
+        msgs.extend(v.on_snapshot(snap(11), &ctx()));
+        assert_eq!(search_cmd(&msgs), vec![(2, SearchCmd::Close)]);
+        assert_terminal_input(&mut v, 3);
+    }
+}
+
+#[test]
+fn hiding_a_split_closes_find_but_removing_it_needs_no_server_command() {
+    for removed in [false, true] {
+        let mut v = searching();
+        let mut s = snap(10);
+        s.tabs[0].focused = 1;
+        v.on_snapshot(s.clone(), &ctx());
+        assert_eq!(v.find().unwrap().query, "abc");
+        if removed {
+            s.tabs[0].root = leaf(1);
+            s.panes.remove(1);
+        } else {
+            s.tabs[0].zoomed = Some(1);
+        }
+        let msgs = v.on_snapshot(s, &ctx());
+        let expected = if removed {
+            vec![]
+        } else {
+            vec![(2, SearchCmd::Close)]
+        };
+        assert_eq!(search_cmd(&msgs), expected);
+        assert_terminal_input(&mut v, 1);
+    }
+}
+
+#[test]
+fn find_does_not_follow_a_workspace_or_a_new_connection() {
+    for transition in 0..3 {
+        let mut v = searching();
+        match transition {
+            0 => v.on_reconnect(),
+            1 => {
+                v.on_workspace_taken(1);
+            }
+            _ => v.set_workspace(2),
+        }
+        assert!(v.find().is_none());
+        v.set_workspace(1);
+        assert!(search_cmd(&v.on_snapshot(snap(11), &ctx())).is_empty());
+        assert_terminal_input(&mut v, 3);
+    }
+}
+
+#[test]
+fn settings_closes_find_on_open_reselection_and_click() {
+    use bratan_client::settings::{SettingsView, Sources};
+    let mut v = searching();
+    let msgs = v.open_settings(SettingsView::new(Sources::default(), vec![]));
+    assert_eq!(search_cmd(&msgs), vec![(2, SearchCmd::Close)]);
+    for click in [false, true] {
+        v.hide_settings();
+        v.action(Action::Find, &ctx());
+        assert_eq!(
+            search_cmd(&v.ime_text("漢".into()).msgs),
+            vec![(2, SearchCmd::Set("漢".into()))]
+        );
+        let msgs = if click {
+            v.grab_settings(0)
+        } else {
+            v.action(Action::PreviousTab, &ctx()).msgs
+        };
+        assert_eq!(search_cmd(&msgs), vec![(2, SearchCmd::Close)]);
+        assert!(v.find().is_none());
+    }
+}
+
 #[test]
 fn find_keys_drive_search_cmds() {
     let mut v = view();
@@ -3002,6 +3136,53 @@ fn settings_page_has_its_own_tab_and_fills_the_content() {
         l.panel,
         v.regions().content,
         "the page fills the content area, not a popup"
+    );
+}
+
+#[test]
+fn settings_visibility_survives_reconnect_and_cached_tab_changes() {
+    use bratan_client::settings::{SettingsView, Sources};
+    let mut v = view();
+    v.on_snapshot(snap(10), &ctx());
+    assert_eq!(v.visibility_change(), None);
+    let sizes = v.visible();
+    v.open_settings(SettingsView::new(Sources::default(), vec![]));
+    assert_eq!(
+        v.visibility_change(),
+        Some(ClientMsg::TerminalVisible(false))
+    );
+    assert_eq!(v.visibility_change(), None);
+    assert!(v.on_snapshot(snap(10), &ctx()).is_empty());
+    assert_eq!(v.visible(), sizes);
+    v.on_reconnect();
+    v.set_workspace(1);
+    let msgs = v.on_snapshot(snap(10), &ctx());
+    let hide = msgs
+        .iter()
+        .position(|m| m == &ClientMsg::TerminalVisible(false))
+        .unwrap();
+    let subscribe = msgs
+        .iter()
+        .position(|m| matches!(m, ClientMsg::Subscribe { .. }))
+        .unwrap();
+    assert!(hide < subscribe);
+    assert_eq!(v.visible(), sizes);
+    v.select_local(11);
+    assert_eq!(v.visibility_change(), None, "tab 10 is still subscribed");
+    assert_eq!(subscribes(&v.on_snapshot(snap(11), &ctx())), vec![vec![3]]);
+    assert_eq!(
+        v.visibility_change(),
+        Some(ClientMsg::TerminalVisible(true))
+    );
+    v.show_settings();
+    assert_eq!(
+        v.visibility_change(),
+        Some(ClientMsg::TerminalVisible(false))
+    );
+    v.close_settings();
+    assert_eq!(
+        v.visibility_change(),
+        Some(ClientMsg::TerminalVisible(true))
     );
 }
 

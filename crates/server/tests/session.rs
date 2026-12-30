@@ -861,6 +861,69 @@ fn missing_executable_remains_retryable_and_keeps_the_latest_size() {
 }
 
 #[test]
+fn workspace_takeover_clears_the_previous_windows_find_highlight() {
+    use bratan_proto::pane::SearchCmd;
+    let pipe = server();
+    let mut first = Client::gui(&pipe);
+    let ws = first.attach_window(None);
+    let (_, pane) = first.new_tab("cmd.exe /d /k echo find-me");
+    first.subscribe(&[pane]);
+    first.send(ClientMsg::Cmd {
+        pane,
+        cmd: PaneCmd::Search(SearchCmd::Set("find-me".into())),
+    });
+    assert!(first.pump_until(pane, secs(5), |_, ev| matches!(
+        ev, PaneEvent::Frame(f) if f.search.is_some()
+    )));
+    let mut second = Client::gui(&pipe);
+    second.attach_window(Some(ws));
+    second.subscribe(&[pane]);
+    assert!(second.pump_until(pane, secs(5), |_, ev| matches!(
+        ev, PaneEvent::Frame(f) if f.full && f.search.is_none()
+    )));
+}
+
+#[test]
+fn process_scan_redetects_the_same_agent_after_restart() {
+    let pipe = server();
+    let mut c = Client::gui(&pipe);
+    let workspace = c.attach_window(None);
+    let mut opts = spawn("cmd.exe /d /q /k");
+    opts.agent_detect
+        .push(("claude".into(), r"(?i)cmd\.exe".into()));
+    c.model(ModelCmd::NewTab {
+        workspace,
+        profile: "cmd".into(),
+        spawn: opts,
+    })
+    .unwrap();
+    let pane = c.snap.panes[0].id;
+    let scanned = |s: &ModelSnapshot| {
+        s.pane(pane).is_some_and(|p| {
+            p.exit.is_none()
+                && p.agent.as_ref().is_some_and(|a| {
+                    a.harness == "claude" && a.state == AgentState::Idle && !a.attention
+                })
+        })
+    };
+    assert!(c.wait_snapshot(secs(5), scanned));
+    hook(&pipe, pane, AgentSignal::Working);
+    assert!(c.wait_snapshot(secs(5), |s| agent_state(s, pane)
+        == Some((AgentState::Working, false))));
+    c.send(ClientMsg::Cmd {
+        pane,
+        cmd: PaneCmd::Text("exit 37\r".into()),
+    });
+    assert!(c.wait_snapshot(secs(5), |s| s.pane(pane).unwrap().exit == Some(37)));
+    assert_eq!(agent_state(&c.snap, pane), None);
+    c.send(ClientMsg::Cmd {
+        pane,
+        cmd: PaneCmd::Restart,
+    });
+    assert!(c.wait_snapshot(secs(5), scanned));
+}
+
+#[test]
 fn pty_restart_clears_exit_only_after_a_successful_launch() {
     let pipe = unique();
     let server = spawn_server_thread(&pipe).unwrap();
@@ -878,11 +941,23 @@ fn pty_restart_clears_exit_only_after_a_successful_launch() {
     .unwrap();
     let pane = c.snap.panes[0].id;
     let pid = c.list()[0].shell_pid;
+    hook(&pipe, pane, AgentSignal::Working);
+    assert!(c.wait_snapshot(secs(5), |s| agent_state(s, pane)
+        == Some((AgentState::Working, false))));
     c.send(ClientMsg::Cmd {
         pane,
         cmd: PaneCmd::Text("exit 37\r".into()),
     });
     assert!(c.wait_snapshot(secs(5), |s| s.pane(pane).unwrap().exit == Some(37)));
+    assert_eq!(agent_state(&c.snap, pane), None);
+    // A delayed hook from the dead shell must not recreate the agent.
+    let mut late = Client::connect(&pipe, ClientKind::Cli);
+    late.send(ClientMsg::AgentEvent {
+        pane,
+        harness: Some("claude".into()),
+        signal: AgentSignal::Working,
+    });
+    late.list();
     std::fs::remove_dir(&dir).unwrap();
     let restart = ClientMsg::Cmd {
         pane,
@@ -898,6 +973,7 @@ fn pty_restart_clears_exit_only_after_a_successful_launch() {
     )));
     assert_eq!(c.list()[0].exited, Some(37));
     assert_eq!(c.snap.pane(pane).unwrap().exit, Some(37));
+    assert_eq!(agent_state(&c.snap, pane), None);
     // Snapshot and List helpers don't acknowledge frames. Subscribe again for the new shell.
     c.subscribe(&[]);
     std::fs::create_dir(&dir).unwrap();
@@ -905,6 +981,7 @@ fn pty_restart_clears_exit_only_after_a_successful_launch() {
     c.send(restart);
     assert!(c.wait_snapshot(secs(5), |s| s.pane(pane).unwrap().exit.is_none()));
     let info = c.list().pop().unwrap();
+    assert_eq!(agent_state(&c.snap, pane), None);
     assert_ne!(info.shell_pid, pid);
     assert!(info.shell_pid != 0 && is_alive(info.shell_pid));
     c.subscribe(&[pane]);
@@ -1675,6 +1752,56 @@ fn viewing_clears_turn_end_attention() {
             == Some((AgentState::Idle, false))),
         "seen: cleared"
     );
+}
+
+#[test]
+fn settings_overlay_is_unseen_until_terminal_content_is_visible_again() {
+    let pipe = server();
+    let mut c = Client::gui(&pipe);
+    c.attach_window(None);
+    let (tab, pane) = c.new_tab("cmd.exe /d /k");
+    c.subscribe(&[pane]);
+    c.send(ClientMsg::Foreground(true));
+    c.send(ClientMsg::TerminalVisible(false));
+    c.list(); // The other connection may only send its hook after Settings is up.
+    hook(
+        &pipe,
+        pane,
+        AgentSignal::TurnEnd {
+            message: "done".into(),
+        },
+    );
+    assert!(c.wait_snapshot(secs(5), |s| {
+        agent_state(s, pane) == Some((AgentState::Done, true)) && s.pane(pane).unwrap().unread
+    }));
+    c.send(ClientMsg::Foreground(false));
+    c.send(ClientMsg::Foreground(true));
+    c.send(ClientMsg::TabSeen(tab));
+    assert_eq!(notifies(&mut c, Duration::from_millis(300)), vec![pane]);
+    assert_eq!(agent_state(&c.snap, pane), Some((AgentState::Done, true)));
+    assert!(c.snap.pane(pane).unwrap().unread);
+    c.send(ClientMsg::TerminalVisible(true));
+    c.send(ClientMsg::TabSeen(tab));
+    assert!(c.wait_snapshot(secs(5), |s| {
+        agent_state(s, pane) == Some((AgentState::Idle, false)) && !s.pane(pane).unwrap().unread
+    }));
+
+    c.send(ClientMsg::TerminalVisible(false));
+    c.list();
+    hook(&pipe, pane, ask("continue?"));
+    assert!(c.wait_snapshot(secs(5), |s| agent_state(s, pane)
+        == Some((AgentState::Asking, true))));
+    c.send(ClientMsg::TerminalVisible(true));
+    c.send(ClientMsg::TabSeen(tab));
+    c.list();
+    assert_eq!(agent_state(&c.snap, pane), Some((AgentState::Asking, true)));
+    assert!(!c.snap.pane(pane).unwrap().unread);
+    c.send(ClientMsg::Cmd {
+        pane,
+        cmd: PaneCmd::Text("y".into()),
+    });
+    assert!(c.wait_snapshot(secs(5), |s| agent_state(s, pane)
+        == Some((AgentState::Idle, false))));
 }
 
 #[test]

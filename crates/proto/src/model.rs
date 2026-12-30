@@ -74,6 +74,22 @@ fn clamp_ratio(r: f32) -> f32 {
     r.clamp(MIN_RATIO, 1.0 - MIN_RATIO)
 }
 
+/// Required pixel extents on a split's axis, in child order.
+#[derive(Clone, Copy, Default)]
+struct SplitMin(i32, i32);
+
+impl SplitMin {
+    fn constrain(self, pos: i32, usable: i32) -> i32 {
+        if self.0 <= usable - self.1 {
+            pos.clamp(self.0, usable - self.1)
+        } else {
+            // Neither child can be guaranteed its minimum. Keep the requested
+            // proportion within the available pixels.
+            pos.clamp(0, usable)
+        }
+    }
+}
+
 impl PaneNode {
     pub fn leaves(&self) -> Vec<PaneId> {
         match self {
@@ -147,25 +163,88 @@ impl PaneNode {
 
     /// Pixel rectangles of every leaf, in leaf order. Panes keep at least `min` while the area allows it.
     pub fn layout(&self, area: Rect, gap: i32, min: (i32, i32)) -> Vec<(PaneId, Rect)> {
-        let (mut leaves, mut divs) = (Vec::new(), Vec::new());
-        self.walk(area, gap, min, &mut Vec::new(), &mut leaves, &mut divs);
+        let mut leaves = Vec::new();
+        let mut splits = Vec::new();
+        self.measure(gap, min, &mut splits);
+        self.walk(
+            area,
+            gap,
+            &mut splits.into_iter(),
+            &mut Vec::new(),
+            &mut leaves,
+            &mut None,
+        );
         leaves
     }
 
     pub fn dividers(&self, area: Rect, gap: i32, min: (i32, i32)) -> Vec<Divider> {
-        let (mut leaves, mut divs) = (Vec::new(), Vec::new());
-        self.walk(area, gap, min, &mut Vec::new(), &mut leaves, &mut divs);
-        divs
+        let mut splits = Vec::new();
+        self.measure(gap, min, &mut splits);
+        let mut divs = Some(Vec::with_capacity(splits.len()));
+        self.walk(
+            area,
+            gap,
+            &mut splits.into_iter(),
+            &mut Vec::new(),
+            &mut Vec::new(),
+            &mut divs,
+        );
+        divs.unwrap()
+    }
+
+    /// Reserve each split's slot in walk order, then fill it bottom up. This
+    /// visits even a chain of nested splits only once before assigning pixels.
+    fn measure(&self, gap: i32, min: (i32, i32), splits: &mut Vec<SplitMin>) -> (i32, i32) {
+        let PaneNode::Split { axis, a, b, .. } = self else {
+            return min;
+        };
+        let i = splits.len();
+        splits.push(SplitMin::default());
+        let (aw, ah) = a.measure(gap, min, splits);
+        let (bw, bh) = b.measure(gap, min, splits);
+        match axis {
+            Axis::Horizontal => {
+                splits[i] = SplitMin(aw, bw);
+                (aw.saturating_add(bw).saturating_add(gap), ah.max(bh))
+            }
+            Axis::Vertical => {
+                splits[i] = SplitMin(ah, bh);
+                (aw.max(bw), ah.saturating_add(bh).saturating_add(gap))
+            }
+        }
+    }
+
+    /// Use the same usable pixels and subtree limits for dragging and layout.
+    pub fn divider_ratio(&self, d: &Divider, x: i32, y: i32, min: (i32, i32)) -> Option<f32> {
+        let mut node = self;
+        for &to_b in &d.path {
+            let PaneNode::Split { a, b, .. } = node else {
+                return None;
+            };
+            node = if to_b { b } else { a };
+        }
+        let (total, gap, pos) = match d.axis {
+            Axis::Horizontal => (d.parent.w, d.line.w, x - d.parent.x),
+            Axis::Vertical => (d.parent.h, d.line.h, y - d.parent.y),
+        };
+        let usable = total - gap;
+        if usable <= 0 {
+            return None;
+        }
+        let mut splits = Vec::new();
+        node.measure(gap, min, &mut splits);
+        let first = splits.first()?.constrain(pos, usable);
+        Some(clamp_ratio(first as f32 / usable as f32))
     }
 
     fn walk(
         &self,
         area: Rect,
         gap: i32,
-        min: (i32, i32),
+        splits: &mut std::vec::IntoIter<SplitMin>,
         path: &mut Vec<bool>,
         leaves: &mut Vec<(PaneId, Rect)>,
-        divs: &mut Vec<Divider>,
+        divs: &mut Option<Vec<Divider>>,
     ) {
         let area = Rect {
             w: area.w.max(0),
@@ -179,16 +258,13 @@ impl PaneNode {
             leaves.push((*id, area));
             return;
         };
-        let (total, min_side) = match axis {
-            Axis::Horizontal => (area.w, min.0),
-            Axis::Vertical => (area.h, min.1),
+        let total = match axis {
+            Axis::Horizontal => area.w,
+            Axis::Vertical => area.h,
         };
         let usable = (total - gap).max(0);
-        let first = if usable >= 2 * min_side {
-            ((usable as f32 * ratio).round() as i32).clamp(min_side, usable - min_side)
-        } else {
-            min_side.min(usable)
-        };
+        let pos = (usable as f32 * ratio).round() as i32;
+        let first = splits.next().unwrap().constrain(pos, usable);
         let second = usable - first;
         let (ra, rb, line) = match axis {
             Axis::Horizontal => (
@@ -218,17 +294,19 @@ impl PaneNode {
                 },
             ),
         };
-        divs.push(Divider {
-            path: path.clone(),
-            axis: *axis,
-            parent: area,
-            line,
-        });
+        if let Some(divs) = divs {
+            divs.push(Divider {
+                path: path.clone(),
+                axis: *axis,
+                parent: area,
+                line,
+            });
+        }
         path.push(false);
-        a.walk(ra, gap, min, path, leaves, divs);
+        a.walk(ra, gap, splits, path, leaves, divs);
         path.pop();
         path.push(true);
-        b.walk(rb, gap, min, path, leaves, divs);
+        b.walk(rb, gap, splits, path, leaves, divs);
         path.pop();
     }
 
