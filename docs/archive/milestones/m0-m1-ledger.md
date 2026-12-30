@@ -1,5 +1,5 @@
 # M0+M1 execution ledger (every deviation from the plan, and the final-review outcome)
-Spec: docs/superpowers/specs/2026-11-01-wraith-terminal-design.md
+Spec: docs/archive/specs/2026-11-01-wraith-terminal-design.md
 Branch: m0-m1 (from main 1e27ce1)
 Pre-flight:
 - T2 Pty -> T3, T7: spawn/take_reader/write/resize/try_wait consistent.
@@ -21,7 +21,7 @@ Task 2: Bug found by mutation check: is_alive lacked PROCESS_SYNCHRONIZE so Wait
 Task 2: Added test cwd_is_applied (cwd was in the interface but untested).
 Task 2: complete (commits ff32d65..4f21e5c, tests: cargo test -p wraith-server --test m0_conpty → test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s)
 Task 3: Ruling: test asserts the sequence payload without its terminator (ConPTY may normalise BEL/ST) — payload is what the parser needs — cost if wrong: a terminator rewrite goes unrecorded.
-Task 3: Ruling: kitty passthrough tests marked #[ignore] with the reason instead of left failing — keeps the suite green while the NO-GO is recorded in docs/m0-findings.md; assertions unchanged — cost if wrong: none, re-enable when ConPTY changes.
+Task 3: Ruling: kitty passthrough tests marked #[ignore] with the reason instead of left failing — keeps the suite green while the NO-GO is recorded in docs/archive/milestones/m0-findings.md; assertions unchanged — cost if wrong: none, re-enable when ConPTY changes.
 Task 3: RESULT: OSC 9/777/133/7 pass (native+WSL); Kitty APC STRIPPED (native+WSL). Bundled-ConPTY retest blocked by permission policy (runs downloaded MS-signed binary). STOP: awaiting user decision per plan Task 3 Step 3. Task 3 not complete.
 Task 3: Bundled ConPTY retest (user approved): flags=8 passes Kitty APC + all OSC, native and WSL; flags=0 strips APC from WSL. Spike patch reverted. Proposed spec change pending user approval.
 Task 3b: Ruling: Backend::Bundled holds a `Bundled` struct (path + fn pointers) instead of bare PathBuf — resize/close must go through the same DLL that created the handle — cost if wrong: none.
@@ -87,7 +87,7 @@ Task 13: Ruling: log files named client.YYYY-MM-DD.log (tracing-appender naming)
 Task 13: Ruling: notify 8 (9 is rc); watches the main config file only (shortcut comment) — cost if wrong: edits to included files need ctrl+shift+comma.
 Task 13: Ruling: overlay text updates after present without forcing a redraw (avoids a busy render loop while the overlay is on) — cost if wrong: overlay lags one frame.
 Task 13: Ruling: replaced eprintln in server/client with tracing (GUI app has no stderr) — cost if wrong: none.
-Task 13: Manual acceptance: scripted items pass; visual/keyboard items marked "not run" in docs/m1-acceptance.md (no screen access) — user must run them.
+Task 13: Manual acceptance: scripted items pass; visual/keyboard items marked "not run" in docs/archive/acceptance/m1-acceptance.md (no screen access) — user must run them.
 Task 13: complete (commits 9b8b989..8f2fc77, tests: cargo test --workspace → test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s)
 Final review: Opus reviewer — 0 Critical, 6 Important, ~20 Minor. Verdict "with fixes".
 Final: fixed IME keys bypassing ImmTranslateMessage + VK_PROCESSKEY leaking to pane — ime_process_key_is_not_sent_to_the_pane RED→GREEN (TranslateMessage now only for VK_PROCESSKEY), suite 25/25
@@ -95,7 +95,7 @@ Final: fixed scrollback-limit lines-vs-bytes (Ghostty semantics) and unbounded �
 Final: fixed font hot-reload with equal metrics leaving stale glyph ids — redraw_forces_full_frame_without_size_change RED→GREEN (PaneCmd::Redraw), suite 25/25
 Final: fixed config read errors silently resetting to defaults; UTF-16/cp1252 Notepad files — utf16_config_from_notepad_parses, non_utf8_config_keeps_valid_lines_and_reports, unreadable_config_is_an_error_not_defaults RED→GREEN; hot reload keeps running config on read error, suite 25/25
 Final: fixed wheel ignoring delta (touchpads) and position (wheel reports at 0,0) — wheel_accumulates_partial_touchpad_deltas RED→GREEN + ScreenToClient, suite 25/25
-Final: Ruling: Important #6 (manual acceptance not run) — cannot be done without a screen; stands as user's action item in docs/m1-acceptance.md — cost if wrong: visual bugs found later.
+Final: Ruling: Important #6 (manual acceptance not run) — cannot be done without a screen; stands as user's action item in docs/archive/acceptance/m1-acceptance.md — cost if wrong: visual bugs found later.
 Final: Ruling (Declined-to-judge items): bell no-op, command-on-restart, M2+ pieces, themes contents, curly underline, fixed fallback list — all stand as documented later-milestone work or shortcuts; sc.wait() while minimized and 10M-line end-to-end soak — need a GUI session, left in manual acceptance — cost if wrong: idle UI stalls only while nobody can type.
 Final: minor (deferred): atlas.rs — IDWriteFontFace ref leaks when coverage() fails before drop_run
 Final: minor (deferred): selection.rs — HGLOBAL leaks if SetClipboardData fails; no retry when another app holds the clipboard; NUL scan not bounded by GlobalSize

@@ -1,7 +1,7 @@
 # Wraith per-profile appearance (font, size, padding, opacity) — design
 
-Status: implemented (2026-11-03); see `docs/per-profile-appearance-acceptance.md`
-Parent specs: `docs/superpowers/specs/2026-11-01-wraith-terminal-design.md` (§6.3 latency), `docs/superpowers/specs/2026-11-02-wt-profiles-design.md` (spec 1, on branch `feat/wt-profiles`; this is its "spec 2")
+Status: implemented (2026-11-03); see `docs/archive/acceptance/per-profile-appearance-acceptance.md`
+Parent specs: `docs/archive/specs/2026-11-01-wraith-terminal-design.md` (§6.3 latency), `docs/archive/specs/2026-11-02-wt-profiles-design.md` (spec 1, on branch `feat/wt-profiles`; this is its "spec 2")
 
 ## 1. Intent
 
@@ -149,7 +149,7 @@ The first implementation task is a throwaway probe. It draws a composition swap 
   - a pane without profile appearance gets exactly today's numbers.
 - **Font table:** the same key gives the same id; entries no look uses are dropped, but entry 0 never is; ids are not reused after a drop; an uninstalled family falls back to the window families at the profile's size. Two fonts' `GlyphKey`s with the same face index and glyph do not collide.
 - **Swap chain choice:** all opacities at 1 → HWND; any below 1 → composition; on reload, a window keeps its swap chain kind: composition stays composition (drawn opaque at opacity 1), and HWND → composition keeps the HWND swap chain and notifies once.
-- **Live check** (`docs/per-profile-appearance-acceptance.md`). The setup is spec 1's: a debug build, a private `WRAITH_PIPE_NAME` and `WRAITH_LAYOUT_PATH`, a fake `APPDATA` and `LOCALAPPDATA` holding a copy of the WT settings (the originals are only read), the window shown without activation, and only posted input. `PrintWindow` captures fonts and padding. For transparency, a solid-colour helper window is placed behind Wraith without activation, and the screen region is captured. `scripts/keys.ps1` and `scripts/shot.ps1` are not used. The real `%APPDATA%\wraith\config` and `target\release` are not touched. Checks:
+- **Live check** (`docs/archive/acceptance/per-profile-appearance-acceptance.md`). The setup is spec 1's: a debug build, a private `WRAITH_PIPE_NAME` and `WRAITH_LAYOUT_PATH`, a fake `APPDATA` and `LOCALAPPDATA` holding a copy of the WT settings (the originals are only read), the window shown without activation, and only posted input. `PrintWindow` captures fonts and padding. For transparency, a solid-colour helper window is placed behind Wraith without activation, and the screen region is captured. `scripts/keys.ps1` and `scripts/shot.ps1` are not used. The real `%APPDATA%\wraith\config` and `target\release` are not touched. Checks:
   - a split of two profiles shows two cell sizes, and each shell reports its own size (`tput cols`/`lines` or `$Host.UI.RawUI.WindowSize`);
   - zoom changes one pane, and `Ctrl+0` resets it;
   - `wr import-wt` into the fake config writes the four keys and gives the same look with `windows-terminal-profiles = false`;

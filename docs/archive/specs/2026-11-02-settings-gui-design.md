@@ -1,7 +1,7 @@
 # Wraith settings GUI — design
 
-Status: implemented (2026-11-02); see `docs/settings-acceptance.md`
-Parent spec: `docs/superpowers/specs/2026-11-01-wraith-terminal-design.md` (§7 configuration; §10 backlog "settings GUI")
+Status: implemented (2026-11-02); see `docs/archive/acceptance/settings-acceptance.md`
+Parent spec: `docs/archive/specs/2026-11-01-wraith-terminal-design.md` (§7 configuration; §10 backlog "settings GUI")
 
 ## 1. Intent
 

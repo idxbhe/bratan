@@ -12,7 +12,7 @@
 
 **Tech Stack:** Rust; the `windows` crate (Win32: `RegisterHotKey`, `MonitorFromPoint`, `GetMonitorInfoW`, `MapVirtualKeyW`, `CreateMutexW`).
 
-**Spec:** `docs/superpowers/specs/2026-11-03-quick-terminal-design.md`
+**Spec:** `docs/archive/specs/2026-11-03-quick-terminal-design.md`
 
 ## Global Constraints
 
@@ -502,11 +502,11 @@ git commit -m "feat(client): --quick-terminal process with a global hotkey, slid
 ### Task 5: Live check, docs, roadmap
 
 **Files:**
-- Create: `docs/quick-terminal-acceptance.md`
+- Create: `docs/archive/acceptance/quick-terminal-acceptance.md`
 - Modify:
   - `README.md` (a quick-terminal section with the keys table; the roadmap row for the drop-down window goes to ✅, with auto-update and ARM64 left ❌)
   - `site/index.html` (the drop-down item moves from "Next" to done; a short feature line)
-  - `docs/superpowers/specs/2026-11-01-wraith-terminal-design.md` §10 (a quick-terminal row; the Backlog keeps auto-update and ARM64)
+  - `docs/archive/specs/2026-11-01-wraith-terminal-design.md` §10 (a quick-terminal row; the Backlog keeps auto-update and ARM64)
   - the spec status line ("implemented")
 
 - [ ] **Step 1: The live check**

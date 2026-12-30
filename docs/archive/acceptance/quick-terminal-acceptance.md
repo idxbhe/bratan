@@ -1,7 +1,7 @@
 # Quick terminal — acceptance
 
-Spec: `docs/superpowers/specs/2026-11-03-quick-terminal-design.md`
-Plan: `docs/superpowers/plans/2026-11-03-quick-terminal.md`
+Spec: `docs/archive/specs/2026-11-03-quick-terminal-design.md`
+Plan: `docs/archive/plans/2026-11-03-quick-terminal.md`
 Date: 2026-11-03, Windows 11, debug build.
 
 ## Automated

@@ -11,7 +11,7 @@
 
 **Tech Stack:** Rust; `windows` 0.62 (Direct3D 11, DXGI, DirectWrite, DirectComposition); serde_json for WT settings.
 
-**Spec:** `docs/superpowers/specs/2026-11-03-per-profile-appearance-design.md`. Read it with this plan; § references below point into it.
+**Spec:** `docs/archive/specs/2026-11-03-per-profile-appearance-design.md`. Read it with this plan; § references below point into it.
 
 **Base branch:** `feat/wt-profiles` (tigwyk/wraith#11), or `main` once that is merged. This plan names spec 1's code (`profiles.rs`, `wt.rs`, `ProfileExtra`), which does not exist on older `main`.
 
@@ -39,7 +39,7 @@
 
 **Files:**
 - Create: `crates/client/examples/composition_probe.rs` (deleted again at the end of this task)
-- Create: `docs/per-profile-appearance-acceptance.md` (probe section only)
+- Create: `docs/archive/acceptance/per-profile-appearance-acceptance.md` (probe section only)
 - Modify: `crates/client/Cargo.toml`: add the `windows` feature `"Win32_Graphics_DirectComposition"`, which Task 7 also needs
 
 **Interfaces:** Produces only findings. No code survives this task except the Cargo feature.
@@ -54,10 +54,10 @@
   - Run: `cargo run -p wraith-client --example composition_probe`
   - Expected: the pixel at the window centre is about #800000 (red behind, blended 50%). With `--hwnd` it is #000000.
 - [ ] **Step 3:** Measure present-to-present latency with the waitable object: time from `WaitForSingleObjectEx` returning to `Present` returning, over 600 frames in each mode. Record the median and p99 for each.
-- [ ] **Step 4:** Write both results into `docs/per-profile-appearance-acceptance.md` under "Probe", then delete the example.
+- [ ] **Step 4:** Write both results into `docs/archive/acceptance/per-profile-appearance-acceptance.md` under "Probe", then delete the example.
   - If the composition pixel is not blended, stop and report to the user: §4 of the spec needs rework.
   - If composition p99 is more than 1 ms above HWND p99, note it. The opt-in rule (Task 7) stands either way.
-- [ ] **Step 5: Commit** — `git add crates/client/Cargo.toml docs/per-profile-appearance-acceptance.md && git commit -m "docs: composition swap chain probe results"`
+- [ ] **Step 5: Commit** — `git add crates/client/Cargo.toml docs/archive/acceptance/per-profile-appearance-acceptance.md && git commit -m "docs: composition swap chain probe results"`
 
 ### Task 2: Appearance values in config and WT parsing
 
@@ -284,8 +284,8 @@ pub fn appearance(p: Option<&Profile>, c: &Config, zoom: f32, installed: &dyn Fn
 ### Task 8: Live acceptance
 
 **Files:**
-- Modify: `docs/per-profile-appearance-acceptance.md`
-- Modify: `docs/superpowers/specs/2026-11-03-per-profile-appearance-design.md`: Status line → "implemented (date); see `docs/per-profile-appearance-acceptance.md`"
+- Modify: `docs/archive/acceptance/per-profile-appearance-acceptance.md`
+- Modify: `docs/archive/specs/2026-11-03-per-profile-appearance-design.md`: Status line → "implemented (date); see `docs/archive/acceptance/per-profile-appearance-acceptance.md`"
 
 **Interfaces:** Consumes everything above.
 

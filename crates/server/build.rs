@@ -1,5 +1,5 @@
 //! Fetch Microsoft's redistributable ConPTY (conpty.dll + OpenConsole.exe) next to our binaries.
-//! Inbox ConPTY strips the Kitty graphics APC; see docs/m0-findings.md.
+//! Inbox ConPTY strips the Kitty graphics APC. See docs/archive/milestones/m0-findings.md.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs};

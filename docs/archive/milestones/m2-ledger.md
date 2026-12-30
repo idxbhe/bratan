@@ -1,5 +1,5 @@
 # M2 execution ledger (every deviation from the plan, and the final-review outcome)
-Spec: docs/superpowers/specs/2026-11-01-wraith-terminal-design.md
+Spec: docs/archive/specs/2026-11-01-wraith-terminal-design.md
 Branch: m2 (from main ded46f7)
 Pre-flight:
 - T1 PaneCmd/PaneEvent/SpawnOpts/wire -> T3 server, T4 client, T5 cli: consistent (all consume wraith_proto::{pane,wire}).

@@ -1,4 +1,4 @@
-//! M0: which sequences survive ConPTY. Results feed docs/m0-findings.md.
+//! M0 checks which sequences survive ConPTY. See docs/archive/milestones/m0-findings.md.
 #![cfg(windows)]
 use std::io::Read;
 use std::time::{Duration, Instant};

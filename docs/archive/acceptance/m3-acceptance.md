@@ -1,6 +1,6 @@
 # M3 acceptance
 
-Date: 2026-11-01. Branch `m3`. Real windows, with private `WRAITH_PIPE_NAME` and `WRAITH_LAYOUT_PATH` and `NO_COLOR` cleared. Scripted input went only to the test window: `wr ctl send-text`, plus key and mouse scripts that stop if the test window loses the foreground. Screenshots are in `docs/screenshots/2026-11-01-m3-*.png`.
+Date: 2026-11-01. Branch `m3`. Real windows, with private `WRAITH_PIPE_NAME` and `WRAITH_LAYOUT_PATH` and `NO_COLOR` cleared. Scripted input went only to the test window: `wr ctl send-text`, plus key and mouse scripts that stop if the test window loses the foreground. Screenshots are in `docs/archive/screenshots/2026-11-01-m3-*.png`.
 
 Rows marked **debug** used the debug build during Tasks 8–13. All other rows used the release build (`target/accept`, Zig 0.15.2 from `.tools/`).
 
@@ -42,7 +42,7 @@ Rows marked **debug** used the debug build during Tasks 8–13. All other rows u
 
 ## Re-run on Ghostty 7cd6fa0 (after the libghostty-vt upgrade)
 
-Date: 2026-11-01. Release build of `main` at `24509d4` (Zig 0.17, vendored libghostty-rs), then with the caption fix below. Your own config (default profile: WSL). Private pipe `wraith-acc3`. Screenshots: `docs/screenshots/2026-11-01-m3-r*.png`.
+Date: 2026-11-01. Release build of `main` at `24509d4` (Zig 0.17, vendored libghostty-rs), then with the caption fix below. Your own config (default profile: WSL). Private pipe `wraith-acc3`. Screenshots: `docs/archive/screenshots/2026-11-01-m3-r*.png`.
 
 | Check | Result | Evidence / notes |
 |---|---|---|

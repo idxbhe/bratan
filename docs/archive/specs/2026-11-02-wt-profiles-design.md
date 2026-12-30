@@ -1,7 +1,7 @@
 # Wraith Windows Terminal profiles and new-tab menu — design
 
-Status: implemented (2026-11-02); see `docs/wt-profiles-acceptance.md`
-Parent spec: `docs/superpowers/specs/2026-11-01-wraith-terminal-design.md` (§4.3 profiles, §7 configuration)
+Status: implemented (2026-11-02); see `docs/archive/acceptance/wt-profiles-acceptance.md`
+Parent spec: `docs/archive/specs/2026-11-01-wraith-terminal-design.md` (§4.3 profiles, §7 configuration)
 
 ## 1. Intent
 
@@ -143,7 +143,7 @@ A scheme name is looked up first in WT's `schemes` array, then by name in Wraith
 - **New config keys:** `profile-dir`, `profile-theme` and `profile-icon` round-trip through the parser, and one naming an unknown profile is a diagnostic.
 - **Menu view** (`client/tests/new_tab_menu.rs`): keys (wrap, Home/End, Enter, Alt+Enter, Esc), clicks (a profile, Alt+click, Settings, outside), the bindings shown on the first nine rows, placement moved inside a narrow window, and scrolling in a short one.
 - **Colours per pane:** a pane of a profile with a scheme is sent that scheme, and a pane without one is sent the global colours, both on creation and on `resend_colors`.
-- **Live check** (`docs/wt-profiles-acceptance.md`), on a private pipe with a fake `APPDATA`, the window shown without activation. It reads the real WT settings file and changes nothing in it. Checks: the menu matches WT's visible launchable profiles, Ubuntu opens with its scheme, and `wr import-wt` into the fake config gives the same menu with `windows-terminal-profiles = false`.
+- **Live check** (`docs/archive/acceptance/wt-profiles-acceptance.md`), on a private pipe with a fake `APPDATA`, the window shown without activation. It reads the real WT settings file and changes nothing in it. Checks: the menu matches WT's visible launchable profiles, Ubuntu opens with its scheme, and `wr import-wt` into the fake config gives the same menu with `windows-terminal-profiles = false`.
 
 ## 7. Review focus
 

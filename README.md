@@ -184,6 +184,6 @@ with `br` in scripts, and reinstall any agent hooks that still call `wr.exe`.
 
 ---
 
-[Customization](docs/customization.md) ·
+[Documentation](docs/README.md) ·
 [Command-line reference](docs/customization.md#command-line-tools) ·
 [Developer guide](docs/development.md)

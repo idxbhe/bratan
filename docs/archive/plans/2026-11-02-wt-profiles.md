@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust 2024 workspace, `serde_json` (already locked), the existing D3D renderer, `windows` crate for the package lookup.
 
-**Spec:** `docs/superpowers/specs/2026-11-02-wt-profiles-design.md`
+**Spec:** `docs/archive/specs/2026-11-02-wt-profiles-design.md`
 
 ## Global Constraints
 
@@ -207,8 +207,8 @@
 ### Task 6: Draw and wire the menu; palette entries; docs
 
 **Files:**
-- Modify: `crates/client/src/app.rs`, `crates/client/src/palette.rs`, `crates/client/src/motion.rs` (`pub menu: Fade`), `README.md`, `docs/superpowers/specs/2026-11-02-wt-profiles-design.md` (status)
-- Create: `docs/wt-profiles-acceptance.md`
+- Modify: `crates/client/src/app.rs`, `crates/client/src/palette.rs`, `crates/client/src/motion.rs` (`pub menu: Fade`), `README.md`, `docs/archive/specs/2026-11-02-wt-profiles-design.md` (status)
+- Create: `docs/archive/acceptance/wt-profiles-acceptance.md`
 - Test: `crates/client/tests/palette.rs`, `crates/client/tests/app.rs`
 
 **Interfaces:**
@@ -223,7 +223,7 @@
 
 - [ ] **Step 4: Run to see them pass,** then `rtk proxy cargo test --workspace` and `rtk proxy cargo clippy --workspace --all-targets -- -D warnings`. Expected: green, clean.
 
-- [ ] **Step 5: Live check** per spec §6 on a debug build (never `target\release`), fake `APPDATA`/`LOCALAPPDATA` holding a *copy* of the real WT `settings.json` and fragments, private pipe, window shown without activation, messages posted to the HWND only. Record in `docs/wt-profiles-acceptance.md`: the menu rows vs WT's visible launchable profiles, Ubuntu's scheme, `wr import-wt` into the fake config then `windows-terminal-profiles = false` giving the same menu.
+- [ ] **Step 5: Live check** per spec §6 on a debug build (never `target\release`), fake `APPDATA`/`LOCALAPPDATA` holding a *copy* of the real WT `settings.json` and fragments, private pipe, window shown without activation, messages posted to the HWND only. Record in `docs/archive/acceptance/wt-profiles-acceptance.md`: the menu rows vs WT's visible launchable profiles, Ubuntu's scheme, `wr import-wt` into the fake config then `windows-terminal-profiles = false` giving the same menu.
 
 - [ ] **Step 6: Docs.** README: a "Windows Terminal profiles" paragraph, key rows `Ctrl+Shift+Space` and `Ctrl+Shift+1…9`, `wr import-wt` in the CLI list. Spec status → implemented.
 
@@ -245,6 +245,6 @@
 
 - [ ] **Step 3: Implement.** Upload decoded icons through the same D3D texture path `ImageStore` uses, drawn with the existing image quad shader in the menu's icon cell.
 
-- [ ] **Step 4: Run to see them pass,** then the workspace tests and clippy. Expected: green, clean. Re-run the live check's menu screenshot and note the icons in `docs/wt-profiles-acceptance.md`.
+- [ ] **Step 4: Run to see them pass,** then the workspace tests and clippy. Expected: green, clean. Re-run the live check's menu screenshot and note the icons in `docs/archive/acceptance/wt-profiles-acceptance.md`.
 
 - [ ] **Step 5: Commit.** `git commit -m "feat(client): profile icons from PNG files and Windows Terminal's package"`

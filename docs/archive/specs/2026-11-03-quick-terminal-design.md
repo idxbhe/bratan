@@ -1,7 +1,7 @@
 # Wraith quick terminal (drop-down window) — design
 
-Status: implemented (2026-11-03); see `docs/quick-terminal-acceptance.md`
-Parent spec: `docs/superpowers/specs/2026-11-01-wraith-terminal-design.md` (§10 Backlog: "Quake/drop-down window")
+Status: implemented (2026-11-03); see `docs/archive/acceptance/quick-terminal-acceptance.md`
+Parent spec: `docs/archive/specs/2026-11-01-wraith-terminal-design.md` (§10 Backlog: "Quake/drop-down window")
 
 ## 1. Intent
 
@@ -122,4 +122,4 @@ Also:
 - **Live check, without stealing focus.** On a private pipe with a fake config:
   - `wraith --quick-terminal` runs on that pipe.
   - Toggling is done by posting `WM_HOTKEY` to its HWND. That can bring it to the foreground, so the check runs once, with the user told first, or verifies visibility and the rectangle with `IsWindowVisible` and `GetWindowRect` only.
-  - No real global keypresses are sent. Results are recorded in `docs/quick-terminal-acceptance.md`.
+  - No real global keypresses are sent. Results are recorded in `docs/archive/acceptance/quick-terminal-acceptance.md`.

@@ -13,7 +13,7 @@
 
 **Tech Stack:** Rust (stable, MSVC), `windows` crate (DirectWrite, `AssocQueryStringW`), the existing `notify` watcher.
 
-**Spec:** `docs/superpowers/specs/2026-11-02-settings-gui-design.md`. Its parent spec is `docs/superpowers/specs/2026-11-01-wraith-terminal-design.md` (§6.3 latency, §7 config).
+**Spec:** `docs/archive/specs/2026-11-02-settings-gui-design.md`. Its parent spec is `docs/archive/specs/2026-11-01-wraith-terminal-design.md` (§6.3 latency, §7 config).
 
 ## Global Constraints
 
@@ -760,10 +760,10 @@ git commit -m "feat(client): settings panel in the window, with live preview and
 ### Task 7: Live check and docs
 
 **Files:**
-- Create: `docs/settings-acceptance.md`
+- Create: `docs/archive/acceptance/settings-acceptance.md`
 - Modify: `README.md`. Add a "Settings" line under Documentation: Ctrl+, opens the panel, and the rarer keys stay in the file.
-- Modify: `docs/superpowers/specs/2026-11-01-wraith-terminal-design.md`. Move "settings GUI" out of the §10 backlog, and mark it done with a link to the settings spec.
-- Modify: `docs/superpowers/specs/2026-11-02-settings-gui-design.md`. Set its status to implemented.
+- Modify: `docs/archive/specs/2026-11-01-wraith-terminal-design.md`. Move "settings GUI" out of the §10 backlog, and mark it done with a link to the settings spec.
+- Modify: `docs/archive/specs/2026-11-02-settings-gui-design.md`. Set its status to implemented.
 
 - [ ] **Step 1: Build a release client and server in a separate target dir**
 
@@ -790,7 +790,7 @@ Expected: exit 0.
 9. **Read-only:** set the file read-only and press → on Font size. A "Couldn't save settings" toast shows, and the file is unchanged.
 10. Stop your processes by PID.
 
-- [ ] **Step 3: Write `docs/settings-acceptance.md`** with each check, its result and the screenshot path, in the format of `docs/m7-acceptance.md`.
+- [ ] **Step 3: Write `docs/archive/acceptance/settings-acceptance.md`** with each check, its result and the screenshot path, in the format of `docs/archive/acceptance/m7-acceptance.md`.
 
 - [ ] **Step 4: Commit**
 

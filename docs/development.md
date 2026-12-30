@@ -50,4 +50,4 @@ by default. Installer and registration checks are separate PowerShell scripts.
 - [Benchmarks](benchmarks.md)
 - [Input latency](input-latency.md)
 - [Windows default terminal integration](windows-default-terminal.md) (Indonesian)
-- [Original terminal design](superpowers/specs/2026-11-01-wraith-terminal-design.md)
+- [Project archive and original design](archive/README.md)

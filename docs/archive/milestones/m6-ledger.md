@@ -1,4 +1,4 @@
-# SDD ledger — plan: docs/superpowers/plans/2026-11-02-wraith-m6.md
+# SDD ledger — plan: docs/archive/plans/2026-11-02-wraith-m6.md
 Pre-flight: T1 produces Hit(Hash)+hovered/pressed → T3 consumes HashMap<Hit,Fade> and T4 hover_since: consistent. T2 adds Hit::PaletteRow/Palette → T1 cursor_for must map them to Arrow: consistent. T4 consumes palette::trigger_text (exists, private) → make pub(crate): consistent.
 Task 1: Ruling: hover visuals cannot be captured without global input (WM_MOUSELEAVE fires at once when the real pointer is elsewhere) — logic is unit-tested; the visual check moves to Task 5 with the user's own pointer — cost if wrong: a drawing slip found at acceptance instead of now
 Task 1: complete (commits 124c0e7..e320362, tests: cargo test -p wraith-client → test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s)
