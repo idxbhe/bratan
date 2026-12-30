@@ -75,11 +75,29 @@ Jumlah panggilan alloc, alloc_zeroed dan realloc per operasi dalam profil debug,
 
 ## Verifikasi akhir
 
-Pada 30 Desember 2026, skrip .\scripts\test.ps1 Functional dan .\scripts\test.ps1 Performance dijalankan berurutan. Keduanya berhenti sebelum tes karena dua proses pengguna masih memakai target/debug/bratan.exe. Windows mengembalikan “Access is denied. (os error 5)”. Kedua proses tetap berjalan.
+Pada 30 Desember 2026, dua proses pengguna masih memakai `target/debug/bratan.exe` saat pemeriksaan pertama. Windows menolak penggantian berkas dengan galat 5. Setelah berkas bebas, Cargo berhasil menggantinya. Skrip asli `.\scripts\test.ps1 Functional` dan `.\scripts\test.ps1 Performance` dijalankan berurutan di target debug standar dengan dua job build, satu thread tes dan `CI` tidak disetel.
 
-Tes dijalankan berurutan di target debug yang sama dengan dua job build, satu thread tes dan ambang waktu asli.
-
-- **Fungsional** — 843 lulus, 7 diabaikan (5 WSL dan 2 COM). Sebanyak 414 tes lulus di luar klien, 5 tes unit dan 424 tes integrasi lulus di klien. Target example sementara memuat 28 modul integrasi klien asli. CARGO_BIN_EXE_bratan menunjuk bratan.exe hasil link terbaru di target/debug/build/bratan-client/*/out. Berkas example sudah dilepas.
+- **Fungsional** — 843 lulus, 0 gagal, 7 diabaikan (5 WSL dan 2 COM). Sebanyak 414 tes lulus di luar klien, 5 tes unit dan 424 tes integrasi lulus di klien. Hasil skrip asli sama dengan verifikasi sebelumnya yang memakai target example sementara untuk 28 modul integrasi klien.
 - **Perbaikan fixture** — Pada pengujian pertama, live_notifications_do_not_rewrite_the_layout mengirim Ask setelah shell keluar. Server kini mengabaikan hook terlambat. Uji mempertahankan bel pada panel lama dan mengirim Ask ke shell aktif pada split kedua. Pada pengulangan seluruh tes di luar klien, isi layout dan waktu modifikasinya tetap sama. Tes hook dan Shift+Enter juga lulus.
-- **Performa** — Keempat tes lulus. P99 tunggu input saat output padat 501,1 µs, dengan pencarian 347,5 µs dan perjalanan pulang-pergi lewat pipe 1,6395 ms. Median tunggu UI 669 µs untuk 27 frame. Angka ini berasal dari pengujian lokal debug.
+- **Performa** — Keempat tes lulus bersama pada dua percobaan terakhir dari 11 kali menjalankan skrip asli. Sembilan percobaan pertama melewati sedikitnya satu batas waktu. Latensi masih bervariasi. Pada verifikasi terpisah saat berkas masih terkunci, keempat tes juga lulus dengan p99 input 501,1 µs, pencarian 347,5 µs dan pipe 1,6395 ms serta median UI 669 µs untuk 27 frame.
 - **Pemeriksaan statis** — cargo clippy --offline --locked --workspace --all-targets -- -D warnings dan git diff --check lulus.
+
+### Pengulangan skrip Performance
+
+Semua waktu dalam milidetik. Batas lokal untuk median UI adalah di bawah 1 ms. Untuk input biasa maupun dengan pencarian, p99 harus di bawah 2 ms dan maksimum di bawah 5 ms. Untuk pipe, p99 harus di bawah 3 ms dan maksimum di bawah 10 ms.
+
+| Percobaan | Median UI | P99 input | P99 pencarian | P99 pipe | Maks. pipe | Tes yang gagal |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 1 | 2,284 | 0,3326 | 4,0806 | 5,5496 | 18,0006 | UI, pencarian, pipe |
+| 2 | 8,845 | 0,2618 | 0,4583 | 3,9531 | 4,5093 | UI, pipe |
+| 3 | 0,496 | 0,2812 | 0,2997 | 13,2248 | 22,4567 | pipe |
+| 4 | 2,747 | 0,0717 | 0,1522 | 2,0771 | 2,1888 | UI |
+| 5 | 2,094 | 0,4031 | 0,3435 | 45,0529 | 65,6967 | UI, pipe |
+| 6 | 1,569 | 0,3251 | 0,3147 | 4,0810 | 5,2583 | UI, pipe |
+| 7 | 1,182 | 0,4711 | 0,4370 | 31,6798 | 34,2346 | UI, input, pipe |
+| 8 | 0,468 | 0,3444 | 0,0994 | 6,9225 | 7,9938 | pipe |
+| 9 | 2,807 | 1,6113 | 6,4768 | 18,5623 | 24,0571 | UI, pencarian, pipe |
+| 10 | 0,463 | 0,3880 | 0,2410 | 0,6928 | 1,0544 | Tidak ada |
+| 11 | 0,459 | 0,5789 | 0,3558 | 0,8185 | 1,0142 | Tidak ada |
+
+Maksimum input melewati batas pada percobaan 7 (6,5361 ms). Maksimum pencarian melewati batas pada percobaan 1 (7,4798 ms) dan 9 (6,8764 ms). Proses kompilasi Rust lain aktif selama beberapa percobaan. Pada percobaan 7, dari 34,2346 ms perjalanan terlama lewat pipe, hanya 0,0841 ms dihabiskan di dalam panel. Pengukuran terpisah dengan membaca `Stopwatch` berulang kali selama lima detik di luar Bratan mencatat lima jeda di atas 3 ms, dengan maksimum 6,1783 ms. Data ini belum cukup untuk memastikan penyebab variasi latensi.
