@@ -654,16 +654,24 @@ fn has(evs: &[PaneEvent], sig: &AgentSignal) -> bool {
 }
 
 #[test]
-fn osc9_and_osc777_notifications_become_ask() {
-    let want = AgentSignal::Ask {
-        message: "bratan-osc9".into(),
+fn osc9_and_osc777_keep_notification_fields_and_signal_an_agent_ask() {
+    let want = AgentSignal::DesktopNotification {
+        title: String::new(),
+        body: "bratan-osc9".into(),
     };
     assert!(has(&agent_events(&emit("osc9"), |e| has(e, &want)), &want));
-    let want = AgentSignal::Ask {
-        message: "Claude: needs you".into(),
+    let want = AgentSignal::DesktopNotification {
+        title: "Claude".into(),
+        body: "needs you".into(),
     };
     let got = agent_events(&emit("osc777-notify"), |e| has(e, &want));
     assert!(has(&got, &want), "{got:?}");
+    assert_eq!(
+        bratan_server::agents::signal(want, None),
+        bratan_agent::Signal::Ask {
+            message: "Claude: needs you".into(),
+        }
+    );
 }
 
 #[test]

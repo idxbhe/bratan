@@ -962,19 +962,12 @@ fn install_callbacks(
     // Agent signals (spec §5.2): notifications, progress, program status (OSC 7501), command end.
     let ob = outbox.clone();
     term.on_desktop_notification(move |_t, n| {
-        let (title, body) = (
-            String::from_utf8_lossy(n.title()),
-            String::from_utf8_lossy(n.body()),
-        );
-        let message = if title.is_empty() {
-            body.into_owned()
-        } else {
-            format!("{title}: {body}")
-        };
-        // OSC 9/777 are terminal notifications even without a detected agent.
         let mut ob = ob.borrow_mut();
         ob.bell = true;
-        ob.agent.push(AgentSignal::Ask { message });
+        ob.agent.push(AgentSignal::DesktopNotification {
+            title: String::from_utf8_lossy(n.title()).into_owned(),
+            body: String::from_utf8_lossy(n.body()).into_owned(),
+        });
     })?;
     let ob = outbox.clone();
     term.on_progress_report(move |_t, p| {

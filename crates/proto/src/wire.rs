@@ -97,7 +97,7 @@ pub enum ServerMsg {
     },
     Panes(Vec<PaneInfo>),
     Error(String),
-    /// An agent needs the user: show a toast, flash the taskbar (sent to one window).
+    /// A terminal or agent requested an alert. One window applies its notification settings.
     Notify {
         pane: PaneId,
         title: String,

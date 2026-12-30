@@ -607,7 +607,7 @@ static SETTINGS: &[Setting] = &[
     row(
         "agent-notify",
         "Notify by",
-        "Choose how agents get your attention. Sound plays with toast notifications.",
+        "Choose how agents and terminal programs get your attention. Sound plays with toast notifications.",
         Agents,
         Kind::NotifySet,
         |c| {
@@ -628,7 +628,7 @@ static SETTINGS: &[Setting] = &[
     row(
         "agent-notify-when",
         "Notify",
-        "Choose whether agents can notify you while their pane is visible in the active window.",
+        "Allow agents and terminal programs to notify you while their pane is visible in the active window.",
         Agents,
         Kind::Choice(&[("unfocused", "when unfocused"), ("always", "always")]),
         |c| {
@@ -643,7 +643,7 @@ static SETTINGS: &[Setting] = &[
     row(
         "agent-notify-quiet",
         "Quiet hours",
-        "Mute agent alerts except for taskbar badges between two local times. The interval can cross midnight.",
+        "Mute agent and terminal alerts except for taskbar badges between two local times. The interval can cross midnight.",
         Agents,
         Kind::QuietHours,
         |c| {

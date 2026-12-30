@@ -150,6 +150,20 @@ A bell marks a tab with an unread terminal or agent notification. Repeated notif
 share one bell, even with profile icons off. Opening the tab in the foreground clears
 the bell for all its splits. An agent waiting for a reply can still show its attention dot.
 
+Programs can request a Windows notification with OSC 9 (message) or OSC 777
+(title and message), even in a shell without a coding agent. A plain terminal
+bell only marks the tab in that case. **Settings → Agents** controls both
+desktop notifications and agent alerts, including quiet hours. By default,
+Bratan shows a toast when the pane is hidden or the window is in the background.
+Set `agent-notify-when = always` to include the visible pane.
+
+To test in PowerShell, run this and switch to another window within three seconds.
+
+```powershell
+Start-Sleep -Seconds 3
+[Console]::Write("$([char]27)]9;Bratan notification test$([char]7)")
+```
+
 By default the server keeps your shells after the last window closes.
 `server-exit-on-last-window = true` stops the server (and closes every shell)
 when its last normal window closes; the quick terminal does not count as one.

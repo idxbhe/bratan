@@ -16,6 +16,13 @@ pub fn signal(s: AgentSignal, harness: Option<&str>) -> Signal {
         AgentSignal::Ask { message } => Signal::Ask {
             message: sanitize(&message),
         },
+        AgentSignal::DesktopNotification { title, body } => Signal::Ask {
+            message: if title.is_empty() {
+                sanitize(&body)
+            } else {
+                sanitize(&format!("{title}: {body}"))
+            },
+        },
         AgentSignal::TurnEnd { message } => Signal::TurnEnd {
             message: sanitize(&message),
         },

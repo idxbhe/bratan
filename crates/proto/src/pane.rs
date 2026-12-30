@@ -113,6 +113,12 @@ pub enum AgentSignal {
         message: String,
     },
     Idle,
+    /// OSC 9/777 from the pane thread. Also a desktop alert when no agent is attached.
+    #[serde(skip)]
+    DesktopNotification {
+        title: String,
+        body: String,
+    },
 }
 
 /// What a client asks the server to spawn when there is no detached pane to reattach.

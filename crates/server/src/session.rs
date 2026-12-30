@@ -10,14 +10,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TrySendError, bounded, unbounded};
-use bratan_agent::{Agent, Ctx, Source, became_visible, step, typed};
+use bratan_agent::{Agent, Ctx, Source, State, Wait, became_visible, sanitize, step, typed};
 use bratan_ipc::PipeListener;
 use bratan_proto::model::{ModelCmd, TabId, WorkspaceId};
 use bratan_proto::pane::{AgentSignal, PaneCmd, PaneEvent, SearchCmd, SpawnOpts};
 use bratan_proto::wire::{
     ClientKind, ClientMsg, PROTO_VERSION, PaneId, PaneInfo, ServerMsg, read_frame, write_frame,
 };
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TrySendError, bounded, unbounded};
 
 use crate::model::{Effect, Model};
 use crate::pane::{PaneHandle, PaneOptions};
@@ -1130,12 +1130,29 @@ impl Server {
     /// Feed one agent event through the state engine. A hook event for a pane with no agent yet
     /// attaches one first (named by `harness`).
     fn agent_signal(&mut self, pane: PaneId, harness: Option<&str>, sig: AgentSignal, src: Source) {
+        // A terminal can request a desktop notification without running an agent. With an
+        // agent, use the usual Ask handling so hook priority and deduplication still apply.
+        if let AgentSignal::DesktopNotification { title, body } = &sig
+            && !self.agents.contains_key(&pane)
+        {
+            let title = sanitize(title);
+            let body = sanitize(body);
+            if title.is_empty() && body.is_empty() {
+                return;
+            }
+            let title = if title.is_empty() {
+                "Bratan".into()
+            } else {
+                title
+            };
+            return self.notify_window(pane, title, body, true);
+        }
         let ctx = Ctx {
             visible: self.visible(pane),
             now: Instant::now(),
         };
-        let before = self.agents.get(&pane).is_some_and(|a| a.attention);
         let mut a = self.agents.remove(&pane);
+        let before = a.as_ref().map(|a| (a.state, a.attention));
         if a.is_none()
             && src == Source::Hook
             && !matches!(sig, AgentSignal::Detached | AgentSignal::Attached)
@@ -1158,13 +1175,13 @@ impl Server {
         let Some(a) = self.agents.get_mut(&pane) else {
             return;
         };
-        let before = a.attention;
+        let before = (a.state, a.attention);
         f(a);
-        self.agent_changed(pane, before);
+        self.agent_changed(pane, Some(before));
     }
 
-    /// Mirror the agent into the model (coalesced push) and notify one window when attention rises.
-    fn agent_changed(&mut self, pane: PaneId, attention_before: bool) {
+    /// Mirror the agent into the model and route new alerts to the window that owns the policy.
+    fn agent_changed(&mut self, pane: PaneId, before: Option<(State, bool)>) {
         let info = self
             .agents
             .get(&pane)
@@ -1172,16 +1189,18 @@ impl Server {
         if self.model.note_agent(pane, info) && self.push_due.is_none() {
             self.push_due = Some((self.last_push + AGENT_PUSH_GAP).max(Instant::now()));
         }
-        let Some(a) = self
-            .agents
-            .get(&pane)
-            .filter(|a| a.attention && !attention_before)
-        else {
+        let Some(a) = self.agents.get(&pane) else {
             return;
         };
-        // Record this with the snapshot that precedes Notify. The system notification
-        // still goes to just one window, even when the workspace is detached.
-        self.model.note_notification(pane);
+        // A visible completion has no unread state. The client still needs the event for
+        // agent-notify-when = always, and suppresses it by default.
+        let needs_attention = a.attention && !before.is_some_and(|(_, attention)| attention);
+        let finished_in_view = !a.attention
+            && a.state == State::Waiting(Wait::TurnEnd)
+            && !before.is_some_and(|(state, _)| state == a.state);
+        if !needs_attention && !finished_in_view {
+            return;
+        }
         let snap = self.model.snapshot();
         let ws = self.model.workspace_of(pane);
         let ws_name = ws
@@ -1192,12 +1211,17 @@ impl Server {
             .iter()
             .find(|t| t.root.contains(pane))
             .map_or(String::new(), |t| snap.tab_title(t.id));
-        let msg = ServerMsg::Notify {
-            pane,
-            title: crate::agents::notify_title(a, &ws_name, &tab),
-            body: a.message.clone(),
-        };
+        let title = crate::agents::notify_title(a, &ws_name, &tab);
+        self.notify_window(pane, title, a.message.clone(), needs_attention);
+    }
+
+    fn notify_window(&mut self, pane: PaneId, title: String, body: String, unread: bool) {
+        // Send any new state first, without rebroadcasting an unchanged snapshot for each OSC.
+        if (unread && self.model.note_notification(pane)) || self.push_due.is_some() {
+            self.push_snapshot();
+        }
         // The window showing the workspace, else the one the user used last.
+        let ws = self.model.workspace_of(pane);
         let gui = |c: &&Client| c.kind == Some(ClientKind::Gui);
         let target = self
             .clients
@@ -1213,9 +1237,7 @@ impl Server {
                     .map(|(&id, _)| id)
             });
         if let Some(id) = target {
-            // The snapshot carrying the new state goes first, so the window draws what it is told about.
-            self.push_snapshot();
-            self.send(id, msg);
+            self.send(id, ServerMsg::Notify { pane, title, body });
         }
     }
 

@@ -1589,6 +1589,89 @@ fn agent_info_reaches_snapshot() {
 }
 
 #[test]
+fn desktop_notifications_reach_one_window_without_an_agent() {
+    let pipe = server();
+    let mut owner = Client::gui(&pipe);
+    owner.attach_window(None);
+    let (_, pane) = owner.new_tab("cmd.exe /d /q /k");
+    let mut other = Client::gui(&pipe);
+    other.attach_window(None);
+    other.send(ClientMsg::Foreground(true));
+    other.list();
+
+    // The pane flushes the bell after its signals. Wait for it even in the silent cases.
+    let trigger = |owner: &mut Client, seq: &str| {
+        owner.send(ClientMsg::Cmd {
+            pane,
+            cmd: PaneCmd::Text(format!("{}\r", emit(seq))),
+        });
+        let deadline = Instant::now() + secs(5);
+        let mut alerts = Vec::new();
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match owner
+                .next(left)
+                .unwrap_or_else(|| panic!("no bell for {seq}"))
+            {
+                ServerMsg::Notify {
+                    pane: id,
+                    title,
+                    body,
+                } => {
+                    assert_eq!(id, pane);
+                    let meta = owner.snap.pane(pane).unwrap();
+                    assert!(meta.unread && meta.agent.is_none());
+                    alerts.push((title, body));
+                }
+                ServerMsg::Event {
+                    pane: id,
+                    ev: PaneEvent::Bell,
+                } if id == pane => return alerts,
+                _ => {}
+            }
+        }
+    };
+    assert_eq!(
+        trigger(&mut owner, "osc9"),
+        [("Bratan".into(), "bratan-osc9".into())]
+    );
+    assert_eq!(
+        trigger(&mut owner, "osc777"),
+        [("T".into(), "bratan-777".into())]
+    );
+    assert!(trigger(&mut owner, "bel").is_empty());
+    // A hook owns agent state and supplies its own notification.
+    hook(&pipe, pane, AgentSignal::Working);
+    assert!(owner.wait_snapshot(secs(5), |s| agent_state(s, pane)
+        == Some((AgentState::Working, false))));
+    assert!(trigger(&mut owner, "osc9").is_empty());
+    assert_eq!(
+        agent_state(&owner.snap, pane),
+        Some((AgentState::Working, false))
+    );
+    assert!(notifies(&mut other, Duration::from_millis(100)).is_empty());
+}
+
+#[test]
+fn visible_turn_end_reaches_the_window_for_always_without_marking_unread() {
+    let pipe = server();
+    let mut c = Client::gui(&pipe);
+    c.attach_window(None);
+    let (_, pane) = c.new_tab("cmd.exe /d /q /k");
+    c.subscribe(&[pane]);
+    c.send(ClientMsg::Foreground(true));
+    c.list();
+    let done = AgentSignal::TurnEnd {
+        message: "done".into(),
+    };
+    hook(&pipe, pane, done.clone());
+    hook(&pipe, pane, done);
+    assert_eq!(notifies(&mut c, Duration::from_millis(600)), vec![pane]);
+    assert_eq!(agent_state(&c.snap, pane), Some((AgentState::Done, false)));
+    assert!(!c.snap.pane(pane).unwrap().unread);
+}
+
+#[test]
 fn terminal_notifications_follow_the_pane_until_its_tab_is_seen() {
     let pipe = server();
     let mut owner = Client::gui(&pipe);
