@@ -1,6 +1,6 @@
 # Bratan 0.6.10 — rencana perbaikan audit lanjutan
 
-**Fase 1–5 selesai.** Berikutnya fase 6 untuk pengukuran alokasi. Semua pekerjaan [audit sebelumnya](docs/audit-bratan-0.6.10.md) sudah selesai. Hasil verifikasinya tersimpan di `TODO.md` pada commit `b1d4668`.
+**Fase 1–6 selesai.** Verifikasi akhir di bagian bawah. Semua pekerjaan [audit sebelumnya](docs/audit-bratan-0.6.10.md) sudah selesai. Hasil verifikasinya tersimpan di `TODO.md` pada commit `b1d4668`.
 
 Pada `28a7d64`, 12 skenario [audit lanjutan](docs/audit-bratan-0.6.10-lanjutan.md) mengonfirmasi **10 temuan**. Nomor 2 dan 4 masing-masing memiliki dua skenario. Nomor 11 masih perlu uji desktop. Kegagalan pembersihan tes Settings dan empat usulan optimisasi dihitung terpisah.
 
@@ -53,10 +53,25 @@ Total fase 2–3, 501 tes berbeda lulus (6 wire, 88 model dan sesi, 134 config, 
 
 Gunakan [pengukuran audit](docs/audit-bratan-0.6.10-lanjutan.md#optimisasi-berisiko-rendah) sebagai pembanding. Dua percobaan pertama mengurangi alokasi di kode uji. Untuk dua usulan terakhir, ukur dampak di fungsi pemanggil sebelum menerapkan perubahan.
 
-- [ ] **Penelusuran panel** — Kumpulkan ID di satu `Vec` dalam `PaneNode::leaves`. Cocokkan urutan pada pohon seimbang, miring dan campuran sumbu dengan 8, 32 dan 64 daun.
-- [ ] **Sidebar agen** — Gunakan satu hasil `agent_rows()` untuk posisi dan gambar di `App::render`. Uji prioritas, urutan, persegi panjang dan sasaran klik setelah perubahan status pada 1, 8 dan 32 agen.
-- [ ] **Penutupan panel** — Pinjam snapshot di `App::mark_closing`. Ukur input Find, `ClosePane` dan `CloseTab`. Pastikan himpunan panel yang ditutup tetap sama dan tidak ada salinan penuh snapshot.
-- [ ] **Nilai awal konfigurasi** — Buat `Config::default()` di `keys::apply` hanya ketika dibutuhkan atau pakai bersama per pemuatan. Ukur 0, 1, 10 dan 100 entri serta konfigurasi nyata. Pertahankan hasil reset, keybind dan urutan include.
+- [x] **Penelusuran panel** — Kumpulkan ID di satu `Vec` dalam `PaneNode::leaves`. Cocokkan urutan pada pohon seimbang, miring dan campuran sumbu dengan 8, 32 dan 64 daun.
+- [x] **Sidebar agen** — Gunakan satu hasil `agent_rows()` untuk posisi dan gambar di `App::render`. Uji prioritas, urutan, persegi panjang dan sasaran klik setelah perubahan status pada 1, 8 dan 32 agen.
+- [x] **Penutupan panel** — Pinjam snapshot di `App::mark_closing`. Ukur input Find, `ClosePane` dan `CloseTab`. Pastikan himpunan panel yang ditutup tetap sama dan tidak ada salinan penuh snapshot.
+- [x] **Nilai awal konfigurasi** — Buat `Config::default()` di `keys::apply` hanya ketika dibutuhkan atau pakai bersama per pemuatan. Ukur 0, 1, 10 dan 100 entri serta konfigurasi nyata. Pertahankan hasil reset, keybind dan urutan include.
+
+**Verifikasi fase 6.** Tes permanen untuk urutan daun, perubahan prioritas dan sasaran klik agen, himpunan panel yang ditutup, reset dan urutan include lulus dalam 18 tes model protokol, 126 tes view dan 46 tes parser. Logika penutupan pindah dari App ke WindowView::mark_closing agar bisa diuji langsung dengan snapshot pinjaman.
+
+Jumlah panggilan alloc, alloc_zeroed dan realloc per operasi dalam profil debug, dengan satu thread tes. Kedua pengukuran memakai input yang sama. Untuk mark_closing, pesan sudah tersedia dan himpunan awal kosong. CloseTab menutup satu panel. Pengukuran ini tidak mengukur byte atau latensi.
+
+| Operasi | Ukuran | Sebelum | Sesudah |
+| --- | --- | --- | --- |
+| leaves, pohon miring | 8 / 32 / 64 daun | 10 / 36 / 69 | 2 / 4 / 5 |
+| Baris agen dan persegi panjang | 1 / 8 / 32 agen | 11 / 56 / 208 | 7 / 30 / 107 |
+| mark_closing, Find | 1 / 8 / 32 agen | 12 / 54 / 198 | 0 / 0 / 0 |
+| mark_closing, ClosePane | 1 / 8 / 32 agen | 13 / 55 / 199 | 1 / 1 / 1 |
+| mark_closing, CloseTab | 1 / 8 / 32 agen | 14 / 56 / 200 | 2 / 2 / 2 |
+| parse_str, font-size = 14 | 0 / 1 / 10 / 100 entri | 166 / 332 / 1.819 / 16.672 | 166 / 170 / 199 / 472 |
+| parse_str, contoh README beserta tema | 7 entri | 4.748 | 212 |
+| parse_str, konfigurasi uji UI fase 4 | 18 entri | 3.157 | 241 |
 
 ## Verifikasi tiap fase
 

@@ -2040,6 +2040,56 @@ fn agent_row_click_focuses_pane_across_workspace() {
 }
 
 #[test]
+fn sidebar_rectangles_and_clicks_follow_agent_priority_changes() {
+    for n in [1, 8, 32] {
+        let mut v = with_sidebar();
+        let mut g = v.geometry();
+        g.client.1 = 2200;
+        v.set_geometry(g);
+        let mut s = ModelSnapshot::default();
+        let mut w = ws(1, "agents", true);
+        w.active_tab = Some(1);
+        for id in 1..=n {
+            w.tabs.push(id);
+            s.tabs.push(tab(id, leaf(id), id));
+            let mut p = meta(id, None, "cmd", None);
+            p.agent = agent(AgentState::Idle, false, n - id);
+            s.panes.push(p);
+        }
+        s.workspaces.push(w);
+        for changed in [false, true] {
+            let mut order: Vec<_> = (1..=n).rev().collect();
+            if changed {
+                s.panes[0].agent = agent(AgentState::Asking, true, 8);
+                if n >= 8 {
+                    s.panes[1].agent = agent(AgentState::Working, false, 0);
+                    s.panes[2].agent = agent(AgentState::Done, true, 4);
+                    order.truncate(order.len() - 3);
+                    order.splice(..0, [3, 1, 2]);
+                }
+            }
+            v.on_snapshot(s.clone(), &ctx());
+            let rows = v.agent_rows();
+            let rects = v.agent_rects_for(&rows);
+            assert_eq!(rows.iter().map(|r| r.pane).collect::<Vec<_>>(), order);
+            assert_eq!(rects.len(), order.len());
+            let (_, base) = v.workspace_rects();
+            for (i, &(pane, rect)) in rects.iter().enumerate() {
+                assert_eq!(pane, order[i]);
+                assert_eq!(
+                    rect,
+                    Rect {
+                        y: base.y + (2 + i as i32) * base.h + 6,
+                        ..base
+                    }
+                );
+                assert_eq!(v.hit(rect.x + 5, rect.y + 2), Hit::Agent(pane));
+            }
+        }
+    }
+}
+
+#[test]
 fn agent_rows_are_clickable_in_the_sidebar() {
     let mut v = with_sidebar();
     v.on_snapshot(
@@ -2161,6 +2211,26 @@ fn assert_terminal_input(v: &mut WindowView, pane: PaneId) {
         v.ime_text("漢".into()).msgs,
         vec![cmd(pane, PaneCmd::Text("漢".into()))]
     );
+}
+
+#[test]
+fn closing_only_marks_explicit_panes_and_members_of_closed_tabs() {
+    let mut v = searching();
+    let mut closing = HashSet::from([99]);
+    let out = v.find_text("x").unwrap();
+    v.mark_closing(&mut closing, &out.msgs);
+    assert_eq!(closing, HashSet::from([99]));
+    v.mark_closing(&mut closing, &[ClientMsg::Model(ModelCmd::ClosePane(3))]);
+    assert_eq!(closing, HashSet::from([3, 99]));
+    v.mark_closing(
+        &mut closing,
+        &[
+            ClientMsg::Model(ModelCmd::CloseTab(10)),
+            ClientMsg::Model(ModelCmd::CloseTab(999)),
+            ClientMsg::Model(ModelCmd::ClosePane(1)),
+        ],
+    );
+    assert_eq!(closing, HashSet::from([1, 2, 3, 99]));
 }
 
 #[test]

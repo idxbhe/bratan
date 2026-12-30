@@ -1074,7 +1074,7 @@ impl App {
 
     /// Carry out what a view action asked for: messages, confirmations, UI.
     fn run_out(&mut self, out: Out) {
-        self.mark_closing(&out.msgs);
+        self.view.mark_closing(&mut self.closing, &out.msgs);
         self.send_all(out.msgs);
         if let Some(a) = out.app {
             self.action(a);
@@ -1252,27 +1252,6 @@ impl App {
             self.view
                 .open_palette(Mode::ConfirmTab(tab), &self.spawn_ctx);
             self.request_redraw();
-        }
-    }
-
-    /// Remember the panes these messages close, so their exit events are not mistaken for the shell
-    /// exiting on its own: that would close the window when one pane is left.
-    fn mark_closing(&mut self, msgs: &[ClientMsg]) {
-        let snap = self.view.snapshot().clone();
-        for m in msgs {
-            if let ClientMsg::Model(cmd) = m {
-                match cmd {
-                    bratan_proto::model::ModelCmd::ClosePane(p) => {
-                        self.closing.insert(*p);
-                    }
-                    bratan_proto::model::ModelCmd::CloseTab(t) => {
-                        if let Some(tab) = snap.tab(*t) {
-                            self.closing.extend(tab.root.leaves());
-                        }
-                    }
-                    _ => {}
-                }
-            }
         }
     }
 
@@ -3387,7 +3366,8 @@ impl App {
                 1.0,
             );
             // Agents: waiting first (oldest first), then working, then idle (spec §4.2).
-            let agents = self.view.agent_rects();
+            let rows = self.view.agent_rows();
+            let agents = self.view.agent_rects_for(&rows);
             if !agents.is_empty() {
                 let hy = agents[0].1.y - new_row.h + (new_row.h - m.h as i32) / 2;
                 p.text(
@@ -3401,7 +3381,6 @@ impl App {
                     1.0,
                 );
             }
-            let rows = self.view.agent_rows();
             let snap = self.view.snapshot();
             for ((_, r), row) in agents.iter().zip(&rows) {
                 let a = &row.agent;

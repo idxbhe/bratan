@@ -92,12 +92,17 @@ impl SplitMin {
 
 impl PaneNode {
     pub fn leaves(&self) -> Vec<PaneId> {
+        let mut leaves = Vec::new();
+        self.collect_leaves(&mut leaves);
+        leaves
+    }
+
+    fn collect_leaves(&self, leaves: &mut Vec<PaneId>) {
         match self {
-            PaneNode::Leaf(id) => vec![*id],
+            PaneNode::Leaf(id) => leaves.push(*id),
             PaneNode::Split { a, b, .. } => {
-                let mut v = a.leaves();
-                v.extend(b.leaves());
-                v
+                a.collect_leaves(leaves);
+                b.collect_leaves(leaves);
             }
         }
     }

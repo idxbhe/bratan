@@ -1254,14 +1254,21 @@ impl WindowView {
 
     /// Rows of the sidebar's Agents list, below the workspaces (after a header row).
     pub fn agent_rects(&self) -> Vec<(PaneId, Rect)> {
+        if self.sidebar_rect().is_none() {
+            return Vec::new();
+        }
+        self.agent_rects_for(&self.agent_rows())
+    }
+
+    /// Position a previously collected agent list without rebuilding or sorting it.
+    pub fn agent_rects_for(&self, rows: &[AgentRow]) -> Vec<(PaneId, Rect)> {
         let (_, new_ws) = self.workspace_rects();
         if self.sidebar_rect().is_none() {
             return Vec::new();
         }
         let row_h = new_ws.h;
         let y0 = new_ws.y + 2 * row_h + 6;
-        self.agent_rows()
-            .iter()
+        rows.iter()
             .enumerate()
             .map(|(i, r)| {
                 (
@@ -2143,6 +2150,27 @@ impl WindowView {
             pane,
             cmd: PaneCmd::Restart,
         })
+    }
+
+    /// Remember the panes these messages close, so their exit events are not mistaken for the shell
+    /// exiting on its own: that would close the window when one pane is left.
+    pub fn mark_closing(&self, closing: &mut HashSet<PaneId>, msgs: &[ClientMsg]) {
+        let snap = self.snapshot();
+        for m in msgs {
+            if let ClientMsg::Model(cmd) = m {
+                match cmd {
+                    ModelCmd::ClosePane(p) => {
+                        closing.insert(*p);
+                    }
+                    ModelCmd::CloseTab(t) => {
+                        if let Some(tab) = snap.tab(*t) {
+                            closing.extend(tab.root.leaves());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
     }
 
     /// Input for the focused pane.

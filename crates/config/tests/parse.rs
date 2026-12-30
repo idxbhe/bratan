@@ -240,6 +240,39 @@ fn tmp(name: &str, bytes: &[u8]) -> PathBuf {
 }
 
 #[test]
+fn resets_inside_an_include_restore_defaults_before_later_overrides() {
+    let path = tmp(
+        "defaults",
+        b"font-size =\nbackground-opacity =\nscrollback-limit =\n\
+        cursor-style =\npalette =\nkeybind =\n",
+    );
+    let config = path.with_file_name("parent");
+    let source = "font-size = 16\nbackground-opacity = 0.5\nscrollback-limit = 42\n\
+        cursor-style = bar\npalette = 1=#112233\nkeybind = clear\nconfig-file = config\n";
+    let defaults = bratan_config::Config::default();
+    let (c, d) = parse_str(source, &config, &themes());
+    assert!(d.is_empty(), "{d:?}");
+    assert_eq!(c.font_size, defaults.font_size);
+    assert_eq!(c.background_opacity, defaults.background_opacity);
+    assert_eq!(c.scrollback_limit, defaults.scrollback_limit);
+    assert_eq!(c.cursor_style, defaults.cursor_style);
+    assert_eq!(c.palette, defaults.palette);
+    assert_eq!(c.keybinds, defaults.keybinds);
+    assert_eq!(c.quick_terminal_hotkey, defaults.quick_terminal_hotkey);
+    let (c, d) = parse_str(
+        &format!("{source}font-size = 19\nkeybind = clear\n"),
+        &config,
+        &themes(),
+    );
+    assert!(d.is_empty(), "{d:?}");
+    assert_eq!(c.font_size, 19.0);
+    assert!(c.keybinds.is_empty());
+    assert!(c.quick_terminal_hotkey.is_none());
+    std::fs::remove_file(&path).unwrap();
+    std::fs::remove_dir(path.parent().unwrap()).unwrap();
+}
+
+#[test]
 fn included_files_use_the_same_decoding_and_override_order_as_main_files() {
     let text = "font-size = 19\n";
     for bytes in [

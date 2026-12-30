@@ -18,6 +18,32 @@ fn area(w: i32, h: i32) -> Rect {
 }
 
 #[test]
+fn leaves_keep_visual_order_for_balanced_skewed_and_mixed_trees() {
+    fn tree(ids: &[u64], skewed: bool, mixed: bool) -> PaneNode {
+        if let [id] = ids {
+            return leaf(*id);
+        }
+        let at = if skewed { 1 } else { ids.len() / 2 };
+        let axis = if mixed && ids.len().ilog2() % 2 == 1 {
+            Axis::Vertical
+        } else {
+            Axis::Horizontal
+        };
+        split(
+            axis,
+            tree(&ids[..at], skewed, mixed),
+            tree(&ids[at..], skewed, mixed),
+        )
+    }
+    for n in [8, 32, 64] {
+        let ids: Vec<_> = (1..=n).rev().collect();
+        for (skewed, mixed) in [(false, false), (true, false), (false, true)] {
+            assert_eq!(tree(&ids, skewed, mixed).leaves(), ids);
+        }
+    }
+}
+
+#[test]
 fn split_inserts_new_leaf_by_side() {
     let mut t = leaf(1);
     assert!(t.split(1, 2, Axis::Horizontal, false));

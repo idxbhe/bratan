@@ -6,11 +6,10 @@ use crate::{
 
 /// Set `key` from `value`. An empty value resets the key to its default.
 pub fn apply(c: &mut Config, key: &str, value: &str) -> Result<(), String> {
-    let d = Config::default();
     macro_rules! set {
         ($field:ident, $parse:expr) => {{
             c.$field = if value.is_empty() {
-                d.$field
+                Config::default().$field
             } else {
                 $parse(value)?
             };
@@ -39,7 +38,7 @@ pub fn apply(c: &mut Config, key: &str, value: &str) -> Result<(), String> {
         }
         "font-size" => {
             c.font_size = if value.is_empty() {
-                d.font_size
+                Config::default().font_size
             } else {
                 num(value).filter(|n| *n > 0.0).ok_or_else(|| bad(value))?
             };
@@ -57,7 +56,7 @@ pub fn apply(c: &mut Config, key: &str, value: &str) -> Result<(), String> {
         "selection-foreground" => set!(selection_foreground, |v| rgb(v).map(Some)),
         "palette" => {
             if value.is_empty() {
-                c.palette = d.palette;
+                c.palette = Config::default().palette;
             } else {
                 let (i, col) = value.split_once('=').ok_or_else(|| bad(value))?;
                 let i: u8 = i.trim().parse().map_err(|_| bad(value))?;
@@ -66,7 +65,7 @@ pub fn apply(c: &mut Config, key: &str, value: &str) -> Result<(), String> {
         }
         "background-opacity" => {
             c.background_opacity = if value.is_empty() {
-                d.background_opacity
+                Config::default().background_opacity
             } else {
                 num(value)
                     .filter(|n| (0.0..=1.0).contains(n))
@@ -96,7 +95,7 @@ pub fn apply(c: &mut Config, key: &str, value: &str) -> Result<(), String> {
         "scrollback-limit" => {
             // Bytes, like Ghostty. Capped so a typo cannot make memory unbounded (spec 6.3).
             let n: u64 = if value.is_empty() {
-                d.scrollback_limit as u64
+                Config::default().scrollback_limit as u64
             } else {
                 value.parse().map_err(|_| bad(value))?
             };
@@ -299,7 +298,7 @@ pub fn apply(c: &mut Config, key: &str, value: &str) -> Result<(), String> {
                 }
                 crate::keybind::apply(&mut c.keybinds, value)?;
                 if value.is_empty() {
-                    c.quick_terminal_hotkey = d.quick_terminal_hotkey.clone();
+                    c.quick_terminal_hotkey = Config::default().quick_terminal_hotkey;
                 } else if value == "clear" {
                     c.quick_terminal_hotkey = None;
                 }
