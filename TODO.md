@@ -1,6 +1,6 @@
 # Bratan 0.6.10 — Perbaikan input terminal
 
-**11 temuan berhasil direproduksi.** Fase 1 selesai. Sembilan temuan fungsional masih terbuka pada fase 2–5. Selidiki latensi secara terpisah pada fase 6. Riwayat pekerjaan sebelumnya tersedia lewat `git show 6cdd678:TODO.md`.
+**11 temuan berhasil direproduksi.** Fase 1 dan 2 selesai. Enam temuan fungsional masih terbuka pada fase 3–5. Selidiki latensi secara terpisah pada fase 6. Riwayat pekerjaan sebelumnya tersedia lewat `git show 6cdd678:TODO.md`.
 
 ## Hasil validasi ulang
 
@@ -21,12 +21,14 @@ Nomor temuan mengikuti laporan audit. Untuk setiap butir, tambahkan tes regresi 
 
 ## Fase 2 — Jaga urutan tombol dan batasi pengulangan shortcut
 
-[App::on_key, KeybindMatcher dan App::idle](crates/client/src/app.rs) · [Tes shortcut](crates/client/tests/app.rs) · [Tes keyboard](crates/client/tests/input.rs)
+[App::on_key dan App::idle](crates/client/src/app.rs) · [KeybindMatcher](crates/client/src/shortcuts.rs) · [Tes shortcut](crates/client/tests/app.rs) · [Tes keyboard](crates/client/tests/input.rs) · [Tes target](crates/client/tests/view.rs)
 
-- [ ] **#2 Shortcut tertunda saat fokus berubah.** Dengan `ctrl+a>c=new_tab`, tekan dan lepas `Ctrl+A` di panel 2, pindah ke tab panel 3, lalu tunggu 1,1 detik. Panel 2 menerima pelepasan A dan panel 3 menerima penekanannya. Ikat urutan tertunda ke konteks asal dan batalkan saat target berubah atau hilang. Uji juga perpindahan workspace, kehilangan fokus, pembukaan dialog dan koneksi ulang.
-- [ ] **#6 Urutan tekan dan lepas.** Pada panel yang sama, timeout dan tombol lanjutan yang tidak cocok menghasilkan `Release` sebelum `Press`. Saat shortcut cocok, kedua pelepasan tetap lolos. Simpan urutan event selama menunggu dan catat tombol yang dipakai aksi lokal hingga dilepas.
+- [x] **#2 Shortcut tertunda saat fokus berubah.** Dengan `ctrl+a>c=new_tab`, tekan dan lepas `Ctrl+A` di panel 2, pindah ke tab panel 3, lalu tunggu 1,1 detik. Panel 2 menerima pelepasan A dan panel 3 menerima penekanannya. Ikat urutan tertunda ke konteks asal dan batalkan saat target berubah atau hilang. Uji juga perpindahan workspace, kehilangan fokus, pembukaan dialog dan koneksi ulang.
+- [x] **#6 Urutan tekan dan lepas.** Pada panel yang sama, timeout dan tombol lanjutan yang tidak cocok menghasilkan `Release` sebelum `Press`. Saat shortcut cocok, kedua pelepasan tetap lolos. Simpan urutan event selama menunggu dan catat tombol yang dipakai aksi lokal hingga dilepas.
   - Saat cocok, jalankan aksi sekali tanpa mengirim tombol yang dikonsumsi. Saat gagal atau kedaluwarsa di target yang sama, teruskan semua event berurutan tepat sekali. Uji modifier yang sudah diteruskan, Kitty dengan pelaporan event dan Win32 mode 9001.
-- [ ] **#3 Aksi ganda saat tombol ditahan.** `Press → Repeat → Release` pada `Ctrl+Shift+V/T/W` masing-masing menghasilkan dua permintaan paste, tab baru atau `CloseTabIfIdle`. Jalankan aksi ini hanya pada penekanan pertama. Uji penekanan kedua setelah dilepas, perubahan modifier saat ditahan dan pintasan kustom. Pertahankan pengulangan untuk mengetik, navigasi, scroll dan zoom.
+- [x] **#3 Aksi ganda saat tombol ditahan.** `Press → Repeat → Release` pada `Ctrl+Shift+V/T/W` masing-masing menghasilkan dua permintaan paste, tab baru atau `CloseTabIfIdle`. Jalankan aksi ini hanya pada penekanan pertama. Uji penekanan kedua setelah dilepas, perubahan modifier saat ditahan dan pintasan kustom. Pertahankan pengulangan untuk mengetik, navigasi, scroll dan zoom.
+
+**Verifikasi fase 2.** Sebanyak 280 tes terkait lulus. Uji jendela tersembunyi dengan waktu dan clipboard sintetis memastikan pembatalan saat berpindah target lalu kembali, kehilangan fokus, membuka dialog atau simulasi koneksi ulang. Urutan yang cocok hanya membuka satu tab. Saat batas waktu tercapai, encoder Kitty dengan pelaporan event dan Win32 mode 9001 sama-sama menghasilkan A ditekan, A dilepas, lalu Ctrl dilepas. Menahan `Ctrl+Shift+V/T/W` hanya memicu satu aksi per penekanan. Menahan `Ctrl+Tab` tetap melewati tab Settings.
 
 ## Fase 3 — Pertahankan scrollback dan jumlah ketikan
 

@@ -180,6 +180,52 @@ fn repeat_and_release() {
 }
 
 #[test]
+fn shortcut_replay_preserves_translated_records_and_balances_control() {
+    use bratan_client::app::{KeybindMatcher, Match};
+    use bratan_config::{Action, parse_keybind};
+    use std::time::{Duration, Instant};
+
+    let us = Layout::load("00000409");
+    let mut translator = KeyTranslator::default();
+    let pressed = state(&[VK_CONTROL, VK_LCONTROL]);
+    let ctrl = translator
+        .on_keydown(VK_CONTROL.0, 0x1d, false, false, &pressed, us.hkl)
+        .unwrap();
+    let a = translator
+        .on_keydown(VK_A, 0x1e, false, false, &pressed, us.hkl)
+        .unwrap();
+    let a_up = translator.on_keyup(VK_A, 0x1e, false, &pressed, us.hkl);
+    let ctrl_up = translator.on_keyup(VK_CONTROL.0, 0x1d, false, &state(&[]), us.hkl);
+    assert_eq!(a.unshifted, Some('a'));
+    assert_eq!(a.win32.as_ref().unwrap().units, [1]);
+    let now = Instant::now();
+    for matched in [true, false] {
+        let mut k = KeybindMatcher::new(&[parse_keybind("ctrl+a>c=new_tab").unwrap()]);
+        assert_eq!(k.feed(&ctrl, now), Match::None(vec![ctrl.clone()]));
+        for e in [&a, &a_up, &ctrl_up] {
+            assert_eq!(k.feed(e, now), Match::Pending);
+        }
+        if matched {
+            let c = translator
+                .on_keydown(VK_C, 0x2e, false, false, &state(&[]), us.hkl)
+                .unwrap();
+            assert_eq!(
+                k.feed(&c, now),
+                Match::ForwardThenAction(vec![ctrl_up.clone()], Action::NewTab)
+            );
+            let c_up = translator.on_keyup(VK_C, 0x2e, false, &state(&[]), us.hkl);
+            assert_eq!(k.feed(&c_up, now), Match::None(vec![]));
+        } else {
+            assert_eq!(
+                k.tick(now + Duration::from_millis(1100)),
+                [a.clone(), a_up.clone(), ctrl_up.clone()]
+            );
+        }
+        assert!(k.tick(now + Duration::from_secs(2)).is_empty());
+    }
+}
+
+#[test]
 fn arrows_and_function_keys_by_scancode() {
     assert_eq!(scancode_to_code(0x48, true), KeyCode::ArrowUp);
     assert_eq!(scancode_to_code(0x48, false), KeyCode::Numpad8);

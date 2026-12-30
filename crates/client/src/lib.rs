@@ -23,6 +23,7 @@ pub mod quick;
 pub mod reload;
 pub mod selection;
 pub mod settings;
+mod shortcuts;
 pub mod sprite;
 pub mod titlebar;
 pub mod tooltip;

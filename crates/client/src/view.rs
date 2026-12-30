@@ -1576,6 +1576,14 @@ impl WindowView {
         self.active_tab().map(|t| t.focused)
     }
 
+    /// Overlays take precedence over both terminal and Settings tab shortcuts.
+    pub(crate) fn has_key_overlay(&self) -> bool {
+        self.paste_dialog.is_some()
+            || self.palette.is_some()
+            || self.menu.is_some()
+            || self.find.is_some()
+    }
+
     pub fn select_local(&mut self, tab: TabId) -> Vec<ClientMsg> {
         self.settings_active = false;
         let Some(workspace) = self

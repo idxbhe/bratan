@@ -10,7 +10,7 @@ use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 use bratan_config::{Action, Config, Diagnostic};
 use bratan_server::profile::Profile;
 
-use crate::app::{App, KeybindMatcher, themes_dir};
+use crate::app::{App, themes_dir};
 
 const DEBOUNCE: Duration = Duration::from_millis(200);
 const TOAST_FOR: Duration = Duration::from_secs(5);
@@ -332,7 +332,7 @@ pub(crate) fn apply_config(app: &mut App, new: Config) {
         app.refresh_animations();
     }
     if app.config.keybinds != old.keybinds {
-        app.matcher = KeybindMatcher::new(&app.config.keybinds);
+        app.matcher.rebind(&app.config.keybinds);
     }
     let schemes = |a: &App| {
         (

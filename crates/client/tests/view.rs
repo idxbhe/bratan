@@ -134,6 +134,81 @@ fn cmd(pane: PaneId, c: PaneCmd) -> ClientMsg {
 }
 
 #[test]
+fn shortcut_prefix_is_cancelled_on_target_or_keyboard_owner_change() {
+    use bratan_client::app::{KeybindMatcher, Match};
+    use bratan_client::palette::Mode;
+    use bratan_client::settings::{SettingsView, Sources};
+    use std::time::Instant;
+
+    let now = Instant::now();
+    let ctx = ctx();
+    let a = KeyEvent {
+        mods: Mods(Mods::CTRL),
+        ..key(KeyCode::KeyA)
+    };
+    let c = key(KeyCode::KeyC);
+    let start = || {
+        let mut v = view();
+        v.on_snapshot(snap(10), &ctx);
+        let mut k =
+            KeybindMatcher::new(&[bratan_config::parse_keybind("ctrl+a>c=new_tab").unwrap()]);
+        assert_eq!(k.feed(&a, now), Match::Pending);
+        k.sync_target(&v);
+        (v, k)
+    };
+    let cancelled = |change: fn(&mut WindowView, &SpawnCtx)| {
+        let (mut v, mut k) = start();
+        change(&mut v, &ctx);
+        k.sync_target(&v);
+
+        // Returning to the original target before the deadline cannot revive the prefix.
+        let mut original = view();
+        original.on_snapshot(snap(10), &ctx);
+        k.sync_target(&original);
+        assert!(k.tick(now + Duration::from_millis(1100)).is_empty());
+        let up = KeyEvent {
+            action: KeyAction::Release,
+            ..a.clone()
+        };
+        assert_eq!(k.feed(&up, now), Match::None(vec![]));
+        assert_eq!(k.feed(&c, now), Match::None(vec![c.clone()]));
+    };
+    cancelled(|v, ctx| v.send_focus(1, ctx, |_| true));
+    cancelled(|v, _| {
+        v.select_local(11);
+    });
+    cancelled(|v, _| v.set_workspace(2));
+    cancelled(|v, _| v.on_reconnect());
+    cancelled(|v, ctx| {
+        let mut s = snap(10);
+        s.panes.retain(|p| p.id != 2);
+        v.on_snapshot(s, ctx);
+    });
+    cancelled(|v, ctx| {
+        let mut s = snap(10);
+        s.panes[1].exit = Some(1);
+        v.on_snapshot(s, ctx);
+    });
+    cancelled(|v, _| assert!(v.begin_paste(2, "a\nb".into())));
+    cancelled(|v, ctx| v.open_palette(Mode::Palette, ctx));
+    cancelled(|v, ctx| v.open_menu(ctx));
+    cancelled(|v, ctx| {
+        v.action(Action::Find, ctx);
+    });
+    cancelled(|v, _| {
+        v.open_settings(SettingsView::new(Sources::default(), vec![]));
+    });
+
+    // A snapshot with the same live pane must leave the shortcut intact.
+    let (mut v, mut k) = start();
+    let mut s = snap(10);
+    s.rev += 1;
+    v.on_snapshot(s, &ctx);
+    k.sync_target(&v);
+    assert_eq!(k.feed(&c, now), Match::Action(Action::NewTab));
+}
+
+#[test]
 fn confirm_paste_once_in_the_origin_even_after_focus_changes() {
     let mut v = view();
     v.on_snapshot(snap(10), &ctx());

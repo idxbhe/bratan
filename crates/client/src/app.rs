@@ -31,7 +31,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_SETFOCUS, WM_SETTINGCHANGE, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 use windows::core::{PCWSTR, Result};
-use bratan_config::{Action, Config, Keybind, RightClick, Trigger, TriggerKey};
+use bratan_config::{Action, Config, RightClick};
 use bratan_proto::model::{AgentState, Rect, TabId};
 use bratan_proto::pane::{PaneCmd, PaneEvent, ScrollTo};
 use bratan_proto::wire::{ClientMsg, PaneId, ServerMsg};
@@ -125,111 +125,7 @@ pub fn pixel_to_cell(x: f32, y: f32, origin: (f32, f32), m: &CellMetrics) -> (u1
     (cx as u16, cy as u16)
 }
 
-#[derive(Debug, PartialEq)]
-pub enum Match {
-    Action(Action),
-    /// A sequence prefix matched; keys are held until it completes or times out.
-    Pending,
-    /// No binding: send these keys to the pane (buffered prefix included).
-    None(Vec<KeyEvent>),
-}
-
-pub struct KeybindMatcher {
-    binds: Vec<Keybind>,
-    pending: Vec<KeyEvent>,
-    since: Option<Instant>,
-}
-
-const SEQUENCE_TIMEOUT: Duration = Duration::from_secs(1);
-
-impl KeybindMatcher {
-    pub fn new(binds: &[Keybind]) -> KeybindMatcher {
-        KeybindMatcher {
-            binds: binds.to_vec(),
-            pending: Vec::new(),
-            since: None,
-        }
-    }
-
-    pub fn feed(&mut self, ev: &KeyEvent, now: Instant) -> Match {
-        if is_modifier(ev.code) {
-            return if self.pending.is_empty() {
-                Match::None(vec![ev.clone()])
-            } else {
-                Match::Pending
-            };
-        }
-        self.pending.push(ev.clone());
-        let n = self.pending.len();
-        let mut prefix = false;
-        for b in &self.binds {
-            if b.trigger.len() >= n
-                && b.trigger[..n]
-                    .iter()
-                    .zip(&self.pending)
-                    .all(|(t, e)| trigger_matches(t, e))
-            {
-                if b.trigger.len() == n {
-                    self.pending.clear();
-                    self.since = None;
-                    return Match::Action(b.action);
-                }
-                prefix = true;
-            }
-        }
-        if prefix {
-            self.since = Some(now);
-            Match::Pending
-        } else {
-            self.since = None;
-            Match::None(std::mem::take(&mut self.pending))
-        }
-    }
-
-    /// Forget a half-typed sequence, so it is never flushed to the terminal.
-    pub fn reset(&mut self) {
-        self.pending.clear();
-        self.since = None;
-    }
-
-    /// Keys to forward once a pending sequence has timed out.
-    pub fn tick(&mut self, now: Instant) -> Vec<KeyEvent> {
-        match self.since {
-            Some(t) if now.duration_since(t) > SEQUENCE_TIMEOUT => {
-                self.since = None;
-                std::mem::take(&mut self.pending)
-            }
-            _ => Vec::new(),
-        }
-    }
-}
-
-fn is_modifier(c: KeyCode) -> bool {
-    use KeyCode as K;
-    matches!(
-        c,
-        K::ShiftLeft
-            | K::ShiftRight
-            | K::ControlLeft
-            | K::ControlRight
-            | K::AltLeft
-            | K::AltRight
-            | K::MetaLeft
-            | K::MetaRight
-    )
-}
-
-fn trigger_matches(t: &Trigger, e: &KeyEvent) -> bool {
-    const MASK: u8 = Mods::SHIFT | Mods::CTRL | Mods::ALT | Mods::SUPER;
-    if t.mods.0 != e.mods.0 & MASK {
-        return false;
-    }
-    match &t.key {
-        TriggerKey::Physical(code) => format!("{:?}", e.code) == *code,
-        TriggerKey::Char(c) => key_char(e.code) == Some(*c),
-        TriggerKey::Named(n) => named_key(n) == Some(e.code),
-    }
-}
+pub use crate::shortcuts::{KeybindMatcher, Match};
 
 /// The unshifted US character a physical key is named by in keybinds.
 pub(crate) fn key_char(c: KeyCode) -> Option<char> {
@@ -570,20 +466,30 @@ impl App {
             if let ClientMsg::Model(bratan_proto::model::ModelCmd::FocusPane(pane)) = m {
                 self.view
                     .send_focus(pane, &self.spawn_ctx, |msg| self.link.send(msg));
+                self.matcher.sync_target(&self.view);
                 self.dirty = true;
             } else if let ClientMsg::Model(bratan_proto::model::ModelCmd::SelectTab(tab)) = &m {
                 let tab = *tab;
-                if self.link.send(m)
-                    && self
-                        .view
-                        .snapshot()
-                        .tab(tab)
-                        .is_some_and(|target| self.grids.contains_key(&target.focused))
+                if !self.link.send(m) {
+                    continue;
+                }
+                if self.view.active_tab().is_none_or(|t| t.id != tab) {
+                    self.matcher.reset();
+                }
+                if self
+                    .view
+                    .snapshot()
+                    .tab(tab)
+                    .is_some_and(|target| self.grids.contains_key(&target.focused))
                 {
                     for resize in self.view.select_local(tab) {
                         self.link.send(resize);
                     }
                     self.dirty = true;
+                }
+            } else if matches!(m, ClientMsg::AttachWindow { .. } | ClientMsg::AttachQuick) {
+                if self.link.send(m) {
+                    self.matcher.reset();
                 }
             } else {
                 self.link.send(m);
@@ -746,12 +652,25 @@ impl App {
         self.send_focused(PaneCmd::Key(ev));
     }
 
+    fn flush_shortcut(&mut self, now: Instant) {
+        self.matcher.sync_target(&self.view);
+        for key in self.matcher.tick(now) {
+            self.send_key(key);
+        }
+    }
+
     fn on_key(&mut self, ev: KeyEvent) {
         use bratan_proto::KeyAction;
+        // Keyboard messages can arrive after the deadline but before the next idle.
+        let now = Instant::now();
+        self.flush_shortcut(now);
         match ev.action {
             KeyAction::Release if self.paste_keys.remove(&ev.code) => return,
             KeyAction::Repeat if self.paste_keys.contains(&ev.code) => return,
             _ => {}
+        }
+        if self.view.has_key_overlay() && self.matcher.filter_held(&ev).is_some() {
+            return;
         }
         if let Some(dialog) = &mut self.view.paste_dialog {
             if ev.action == KeyAction::Press {
@@ -791,12 +710,15 @@ impl App {
             self.dirty = true;
             return;
         }
-        if ev.action == bratan_proto::KeyAction::Release {
-            return self.send_key(ev);
-        }
-        match self.matcher.feed(&ev, Instant::now()) {
+        match self.matcher.feed(&ev, now) {
             Match::Action(a) => self.action(a),
-            Match::Pending => {}
+            Match::ForwardThenAction(keys, a) => {
+                for k in keys {
+                    self.send_key(k);
+                }
+                self.action(a);
+            }
+            Match::Pending => self.matcher.sync_target(&self.view),
             Match::None(keys) => keys.into_iter().for_each(|k| self.send_key(k)),
         }
     }
@@ -835,8 +757,7 @@ impl App {
         }
     }
 
-    /// While the panel is open it takes every key; of the bound actions only the panel's own and the
-    /// palette's still run.
+    /// Settings handles Ctrl bindings first so a held Ctrl+Tab can cycle through this tab.
     fn settings_key(&mut self, ev: KeyEvent) {
         self.dirty = true;
         self.view.cancel_tooltip();
@@ -864,6 +785,9 @@ impl App {
                 // A sequence prefix must not time out into the terminal later.
                 _ => self.matcher.reset(),
             }
+            return;
+        }
+        if self.matcher.filter_held(&ev).is_some() {
             return;
         }
         let edit = self
@@ -1108,7 +1032,8 @@ impl App {
         }
     }
 
-    fn confirm(&self, text: &str) -> bool {
+    fn confirm(&mut self, text: &str) -> bool {
+        self.matcher.reset();
         let text = wide(text);
         unsafe {
             MessageBoxW(
@@ -1273,6 +1198,7 @@ impl App {
     }
 
     fn reconnect(&mut self) {
+        self.matcher.reset();
         match attach_with_restart(self.win.hwnd(), &self.pipe_name) {
             Some(link) => {
                 start_forwarder(
@@ -1771,7 +1697,7 @@ impl App {
     }
 
     fn popup_choice<'a>(
-        &self,
+        &mut self,
         x: i32,
         y: i32,
         rows: impl IntoIterator<
@@ -1781,6 +1707,7 @@ impl App {
             ),
         >,
     ) -> Option<usize> {
+        self.matcher.reset();
         let hwnd = self.win.hwnd();
         unsafe {
             let menu = CreatePopupMenu().ok()?;
@@ -1864,6 +1791,7 @@ impl App {
                     }
                     if self.view.paste_dialog.is_none() && msg == WM_SYSKEYDOWN && vk == VK_SPACE.0
                     {
+                        self.matcher.reset();
                         // Alt+Space: the window menu. Keys skip TranslateMessage, so no WM_SYSCHAR would open it.
                         unsafe {
                             DefWindowProcW(
@@ -2063,6 +1991,7 @@ impl App {
                 }
                 WM_SETFOCUS | WM_KILLFOCUS => {
                     if msg == WM_KILLFOCUS {
+                        self.matcher.reset();
                         self.paste_keys.clear();
                         if let Some(dialog) = &mut self.view.paste_dialog {
                             dialog.pressed = None;
@@ -2078,6 +2007,7 @@ impl App {
                 | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MBUTTONDOWN | WM_MBUTTONUP => {
                     self.dirty |= self.view.set_caption_hover(None);
                     self.mouse(msg, wparam, lparam);
+                    self.matcher.sync_target(&self.view);
                     return Some(LRESULT(0));
                 }
                 crate::notify::WM_TOAST_CLICKED => {
@@ -2103,6 +2033,7 @@ impl App {
                     return Some(LRESULT(0));
                 }
                 WM_ACTIVATE if (wparam.0 & 0xffff) as u32 == WA_INACTIVE => {
+                    self.matcher.reset();
                     crate::quick::on_deactivate(self, HWND(lparam.0 as *mut _));
                 }
                 WM_DISPLAYCHANGE => crate::quick::replace(self),
@@ -2141,6 +2072,7 @@ impl App {
     fn on_server_msg(&mut self, m: ServerMsg) {
         match m {
             ServerMsg::WindowAttached { workspace } => {
+                self.matcher.reset();
                 self.view.set_workspace(workspace);
                 // Zooms were cleared with the workspace; so go their fonts.
                 self.fonts.retain(&self.view.used_fonts());
@@ -2199,6 +2131,7 @@ impl App {
             ServerMsg::Welcome { .. } | ServerMsg::VersionMismatch { .. } | ServerMsg::Panes(_) => {
             }
         }
+        self.matcher.sync_target(&self.view);
     }
 
     fn on_pane_event(&mut self, pane: PaneId, ev: PaneEvent) {
@@ -2250,6 +2183,9 @@ impl App {
                 }
             }
             PaneEvent::Exited(code) => {
+                if self.view.focused() == Some(pane) {
+                    self.matcher.reset();
+                }
                 if self
                     .view
                     .paste_dialog
@@ -2315,6 +2251,7 @@ impl App {
             self.on_server_msg(m);
         }
         if self.events.is_empty() && self.server_lost.swap(false, Ordering::AcqRel) {
+            self.matcher.reset();
             self.server_stopped = true;
             self.dirty = true;
             // Nobody sees a hidden quick terminal's "press Enter": it ends with its server (spec §3.1).
@@ -2411,10 +2348,8 @@ impl App {
         }
         self.sync_foreground();
         self.drain_server_msgs();
-        for k in self.matcher.tick(Instant::now()) {
-            self.send_key(k);
-        }
         let now = Instant::now();
+        self.flush_shortcut(now);
         if self.config.cursor_style_blink && now >= self.next_blink {
             self.blink_on = !self.blink_on;
             self.next_blink = now + Duration::from_millis(600);
@@ -2452,6 +2387,7 @@ impl App {
         if let Some(t) = crate::reload::next_deadline(self)
             .into_iter()
             .chain(self.view.next_deadline())
+            .chain(self.matcher.deadline())
             .min()
         {
             sleep = sleep.min(t.saturating_duration_since(Instant::now()).as_millis() as u32 + 1);
@@ -2469,17 +2405,11 @@ impl App {
         if let Some(w) = wake {
             sleep = sleep.min(w.as_millis() as u32);
         }
-        // A pending key sequence must time out even with no other activity.
-        let sleep_ms = if self.matcher.since.is_some() {
-            sleep.min(100)
-        } else {
-            sleep
-        };
         // Still dirty: wake as soon as the compositor can take the frame.
         let wait_on = (self.dirty && !self.present_token).then(|| self.sc.waitable());
         Idle {
             ctl: LoopControl::Continue,
-            sleep_ms,
+            sleep_ms: sleep,
             wait_on,
         }
     }
@@ -2503,6 +2433,7 @@ impl App {
         let focused =
             unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetFocus() } == self.win.hwnd();
         if self.focused && !focused {
+            self.matcher.reset();
             self.view.release();
             self.ime.end();
         }

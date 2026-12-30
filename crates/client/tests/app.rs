@@ -61,6 +61,95 @@ fn key(code: KeyCode, mods: u8) -> KeyEvent {
     }
 }
 
+fn event(code: KeyCode, mods: u8, action: KeyAction) -> KeyEvent {
+    KeyEvent {
+        action,
+        ..key(code, mods)
+    }
+}
+
+#[test]
+fn sequence_replays_all_events_in_order_on_mismatch_or_timeout() {
+    let t = Instant::now();
+    let prefix = [
+        key(KeyCode::KeyA, Mods::CTRL),
+        event(KeyCode::KeyA, Mods::CTRL, KeyAction::Repeat),
+        event(KeyCode::KeyA, Mods::CTRL, KeyAction::Release),
+        event(KeyCode::ControlLeft, 0, KeyAction::Release),
+        key(KeyCode::ShiftLeft, Mods::SHIFT),
+    ];
+    for timeout in [false, true] {
+        let mut k = KeybindMatcher::new(&[parse_keybind("ctrl+a>c=new_tab").unwrap()]);
+        for e in &prefix {
+            assert_eq!(k.feed(e, t), Match::Pending);
+        }
+        let later = t + Duration::from_secs(1);
+        if timeout {
+            assert_eq!(k.tick(later), prefix);
+        } else {
+            let x = key(KeyCode::KeyX, Mods::SHIFT);
+            let mut expected = prefix.to_vec();
+            expected.push(x.clone());
+            assert_eq!(k.feed(&x, t), Match::None(expected));
+        }
+        assert!(k.tick(later + Duration::from_secs(1)).is_empty());
+    }
+}
+
+#[test]
+fn held_shortcuts_run_once_even_if_modifiers_change() {
+    let mut binds = bratan_config::Config::default().keybinds;
+    binds.push(parse_keybind("alt+x=paste_from_clipboard").unwrap());
+    let mut k = KeybindMatcher::new(&binds);
+    let t = Instant::now();
+    let cs = Mods::CTRL | Mods::SHIFT;
+    for (code, mods, action) in [
+        (KeyCode::KeyV, cs, Action::Paste),
+        (KeyCode::KeyT, cs, Action::NewTab),
+        (KeyCode::KeyW, cs, Action::CloseSurface),
+        (KeyCode::KeyX, Mods::ALT, Action::Paste),
+    ] {
+        for _ in 0..2 {
+            assert_eq!(k.feed(&key(code, mods), t), Match::Action(action));
+            for m in [mods, 0, mods] {
+                assert_eq!(
+                    k.feed(&event(code, m, KeyAction::Repeat), t),
+                    Match::None(vec![])
+                );
+            }
+            assert_eq!(
+                k.feed(&event(code, 0, KeyAction::Release), t),
+                Match::None(vec![])
+            );
+        }
+    }
+}
+
+#[test]
+fn typing_navigation_scrolling_and_zoom_still_repeat() {
+    let mut k = KeybindMatcher::new(&bratan_config::Config::default().keybinds);
+    let t = Instant::now();
+    for (code, mods, action) in [
+        (KeyCode::Tab, Mods::CTRL, Action::NextTab),
+        (KeyCode::PageUp, Mods::SHIFT, Action::ScrollPageUp),
+        (KeyCode::Equal, Mods::CTRL, Action::IncreaseFontSize(1.0)),
+    ] {
+        for phase in [KeyAction::Press, KeyAction::Repeat] {
+            assert_eq!(k.feed(&event(code, mods, phase), t), Match::Action(action));
+        }
+        assert_eq!(
+            k.feed(&event(code, 0, KeyAction::Release), t),
+            Match::None(vec![])
+        );
+    }
+    for code in [KeyCode::KeyV, KeyCode::ArrowDown] {
+        for phase in [KeyAction::Press, KeyAction::Repeat, KeyAction::Release] {
+            let e = event(code, 0, phase);
+            assert_eq!(k.feed(&e, t), Match::None(vec![e]));
+        }
+    }
+}
+
 #[test]
 fn keybind_single_matches_with_mods() {
     let mut k = KeybindMatcher::new(&[parse_keybind("ctrl+shift+c=copy_to_clipboard").unwrap()]);
@@ -132,7 +221,7 @@ fn keybind_sequence_timeout_flushes() {
 }
 
 #[test]
-fn modifier_keys_alone_never_match_or_buffer() {
+fn modifiers_do_not_advance_the_sequence_or_leak_when_it_matches() {
     let mut k = KeybindMatcher::new(&[parse_keybind("ctrl+a>c=reset_font_size").unwrap()]);
     let t = Instant::now();
     assert_eq!(k.feed(&key(KeyCode::KeyA, Mods::CTRL), t), Match::Pending);
@@ -145,6 +234,12 @@ fn modifier_keys_alone_never_match_or_buffer() {
         k.feed(&key(KeyCode::KeyC, 0), t),
         Match::Action(Action::ResetFontSize)
     );
+    for code in [KeyCode::KeyA, KeyCode::ShiftLeft, KeyCode::KeyC] {
+        assert_eq!(
+            k.feed(&event(code, 0, KeyAction::Release), t),
+            Match::None(vec![])
+        );
+    }
 }
 
 #[test]
