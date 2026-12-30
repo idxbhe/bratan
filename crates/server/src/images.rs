@@ -2,13 +2,13 @@
 //! uploaded to the client once per view. libghostty parses the protocol and owns storage and eviction.
 use std::collections::HashMap;
 
+use bratan_proto::ImagePlacement;
+use bratan_proto::pane::PaneEvent;
 use libghostty_vt::Terminal;
 use libghostty_vt::alloc::{Allocator, Bytes};
 use libghostty_vt::kitty::graphics::{
     DecodePng, DecodedImage, ImageFormat, PlacementIterator, set_png_decoder,
 };
-use bratan_proto::ImagePlacement;
-use bratan_proto::pane::PaneEvent;
 
 /// PNG → RGBA8 with the `png` crate (libghostty only stores RGBA from a decoder).
 struct PngDecoder;

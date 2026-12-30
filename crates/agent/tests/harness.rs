@@ -1,5 +1,5 @@
-use regex::Regex;
 use bratan_agent::{harness, harnesses, match_process, sanitize};
+use regex::Regex;
 
 #[test]
 fn table_has_the_spec_harnesses() {

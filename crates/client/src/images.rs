@@ -2,6 +2,9 @@
 //! the quad that draws a placement clipped to its pane.
 use std::collections::HashMap;
 
+use bratan_proto::ImagePlacement;
+use bratan_proto::model::Rect;
+use bratan_proto::wire::PaneId;
 use windows::Win32::Foundation::E_INVALIDARG;
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BIND_SHADER_RESOURCE, D3D11_SUBRESOURCE_DATA, D3D11_TEXTURE2D_DESC,
@@ -9,9 +12,6 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::core::{Error, Result};
-use bratan_proto::ImagePlacement;
-use bratan_proto::model::Rect;
-use bratan_proto::wire::PaneId;
 
 use crate::font::CellMetrics;
 use crate::gpu::Gpu;

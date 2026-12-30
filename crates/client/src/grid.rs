@@ -3,6 +3,11 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use bratan_proto::model::Rect;
+use bratan_proto::wire::PaneId;
+use bratan_proto::{
+    Color, CursorShape, CursorState, FrameDelta, ImagePlacement, SearchView, SelRange, StyleFlags,
+};
 use unicode_width::UnicodeWidthChar;
 use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
 use windows::Win32::Graphics::Direct3D::{D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP, ID3DBlob};
@@ -11,22 +16,16 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD, D3D11_BUFFER_DESC,
     D3D11_COLOR_WRITE_ENABLE_ALL, D3D11_CPU_ACCESS_WRITE, D3D11_CULL_NONE, D3D11_FILL_SOLID,
     D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_FILTER_MIN_MAG_MIP_POINT, D3D11_INPUT_ELEMENT_DESC,
-    D3D11_INPUT_PER_INSTANCE_DATA,
-    D3D11_MAP_WRITE_DISCARD, D3D11_MAPPED_SUBRESOURCE, D3D11_RASTERIZER_DESC,
-    D3D11_RENDER_TARGET_BLEND_DESC, D3D11_SAMPLER_DESC, D3D11_TEXTURE_ADDRESS_CLAMP,
-    D3D11_USAGE_DYNAMIC, D3D11_VIEWPORT, ID3D11BlendState, ID3D11Buffer, ID3D11InputLayout,
-    ID3D11PixelShader, ID3D11RasterizerState, ID3D11RenderTargetView, ID3D11SamplerState,
-    ID3D11ShaderResourceView, ID3D11VertexShader,
+    D3D11_INPUT_PER_INSTANCE_DATA, D3D11_MAP_WRITE_DISCARD, D3D11_MAPPED_SUBRESOURCE,
+    D3D11_RASTERIZER_DESC, D3D11_RENDER_TARGET_BLEND_DESC, D3D11_SAMPLER_DESC,
+    D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_USAGE_DYNAMIC, D3D11_VIEWPORT, ID3D11BlendState,
+    ID3D11Buffer, ID3D11InputLayout, ID3D11PixelShader, ID3D11RasterizerState,
+    ID3D11RenderTargetView, ID3D11SamplerState, ID3D11ShaderResourceView, ID3D11VertexShader,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_R32_UINT, DXGI_FORMAT_R32G32_FLOAT, DXGI_FORMAT_R32G32B32A32_FLOAT,
 };
 use windows::core::{PCSTR, Result, s};
-use bratan_proto::model::Rect;
-use bratan_proto::wire::PaneId;
-use bratan_proto::{
-    Color, CursorShape, CursorState, FrameDelta, ImagePlacement, SearchView, SelRange, StyleFlags,
-};
 
 use crate::atlas::{GlyphAtlas, GlyphKey};
 use crate::font::{CellMetrics, FaceId, FontStack};
@@ -312,8 +311,16 @@ impl Pipeline {
             el(s!("COLOR"), DXGI_FORMAT_R32G32B32A32_FLOAT, 32),
             el(s!("KIND"), DXGI_FORMAT_R32_UINT, 48),
         ];
-        let (mut vs, mut ps, mut layout, mut blend, mut raster, mut sampler, mut image_sampler, mut cbuf) =
-            (None, None, None, None, None, None, None, None);
+        let (
+            mut vs,
+            mut ps,
+            mut layout,
+            mut blend,
+            mut raster,
+            mut sampler,
+            mut image_sampler,
+            mut cbuf,
+        ) = (None, None, None, None, None, None, None, None);
         unsafe {
             d.CreateVertexShader(bytes(&vsb), None, Some(&mut vs))?;
             d.CreatePixelShader(bytes(&psb), None, Some(&mut ps))?;
@@ -712,14 +719,8 @@ impl GridRenderer {
             texture: None,
         };
         let mut batches = [batch];
-        self.pipe.submit(
-            gpu,
-            target,
-            target_size,
-            atlas,
-            &batches,
-            clear,
-        );
+        self.pipe
+            .submit(gpu, target, target_size, atlas, &batches, clear);
         // Keep the allocation for the next frame. `submit` only borrows the batch,
         // so taking the vector back is safe after the draw has completed.
         self.quads = std::mem::take(&mut batches[0].quads);

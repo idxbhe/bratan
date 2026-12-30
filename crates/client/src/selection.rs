@@ -1,6 +1,7 @@
 //! Mouse selection gestures and the Windows clipboard.
 use std::time::{Duration, Instant};
 
+use bratan_proto::SelRange;
 use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW,
@@ -11,7 +12,6 @@ use windows::Win32::System::Memory::{
 };
 use windows::Win32::System::Ole::{CF_DIBV5, CF_HDROP, CF_UNICODETEXT};
 use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
-use bratan_proto::SelRange;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum SelAction {

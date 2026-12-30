@@ -5,13 +5,13 @@ mod migration;
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
 use bratan_proto::model::{
     AgentInfo, Axis, ModelCmd, ModelSnapshot, PaneMeta, PaneNode, Removal, Tab, TabId, Workspace,
     WorkspaceId,
 };
 use bratan_proto::pane::SpawnOpts;
 use bratan_proto::wire::PaneId;
+use serde::{Deserialize, Serialize};
 
 const FILE_VERSION: u32 = 1;
 const COLORS: [u32; 8] = [

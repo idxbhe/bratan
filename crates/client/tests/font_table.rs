@@ -1,5 +1,5 @@
-use std::collections::HashSet;
 use bratan_client::font_table::{FontKey, FontTable};
+use std::collections::HashSet;
 
 fn key(f: &str) -> FontKey {
     FontKey {

@@ -1,9 +1,9 @@
 //! `bratan-cli events`: successive model snapshots become JSON event lines.
-use serde_json::{Value, json};
 use bratan_cli::events::diff;
 use bratan_proto::model::{
     AgentInfo, AgentState, ModelSnapshot, PaneMeta, PaneNode, Tab, Workspace,
 };
+use serde_json::{Value, json};
 
 fn snap() -> ModelSnapshot {
     ModelSnapshot {

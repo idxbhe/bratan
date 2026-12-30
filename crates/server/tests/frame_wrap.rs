@@ -1,6 +1,6 @@
 //! Frames say which rows soft-wrap onto the next, so the client can rejoin a wrapped URL.
-use libghostty_vt::{RenderState, Terminal};
 use bratan_server::frame_build::build_frame;
+use libghostty_vt::{RenderState, Terminal};
 
 #[test]
 fn soft_wrapped_rows_are_flagged() {

@@ -1,12 +1,12 @@
 #![cfg(windows)]
 //! Keyboard translation against real Windows layouts (loaded without activating them).
+use bratan_client::input::{KeyTranslator, scancode_to_code};
+use bratan_proto::{KeyAction, KeyCode, Mods};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyboardLayoutList, HKL, KLF_NOTELLSHELL, LoadKeyboardLayoutW, UnloadKeyboardLayout,
     VIRTUAL_KEY, VK_CONTROL, VK_LCONTROL, VK_MENU, VK_OEM_6, VK_RMENU, VK_SHIFT,
 };
 use windows::core::PCWSTR;
-use bratan_client::input::{KeyTranslator, scancode_to_code};
-use bratan_proto::{KeyAction, KeyCode, Mods};
 
 /// Loads a layout for the test and unloads it afterwards unless the user already had it.
 /// Holds a global lock: tests sharing one HKL would otherwise unload it under each other.

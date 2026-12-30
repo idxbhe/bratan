@@ -1,6 +1,6 @@
 //! `bratan_proto` input → libghostty-vt key/mouse types.
-use libghostty_vt::key::{self, Key};
 use bratan_proto::{KeyAction, KeyCode, KeyEvent, Mods};
+use libghostty_vt::key::{self, Key};
 
 /// libghostty does not expose ConPTY's DEC private mode 9001. Track it
 /// across output chunks, separately from the active screen's Kitty flags.

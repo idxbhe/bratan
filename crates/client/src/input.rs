@@ -1,5 +1,6 @@
 //! Win32 keyboard and IME → `bratan_proto::KeyEvent`.
 //! We translate keys ourselves (no `TranslateMessage`), so dead-key state lives in exactly one place.
+use bratan_proto::{KeyAction, KeyCode, KeyEvent, Mods};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows::Win32::UI::Input::Ime::{
     CANDIDATEFORM, CFS_EXCLUDE, CFS_POINT, COMPOSITIONFORM, GCS_COMPSTR, GCS_RESULTSTR,
@@ -10,7 +11,6 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     HKL, ToUnicodeEx, VK_CAPITAL, VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LWIN, VK_MENU, VK_NUMLOCK,
     VK_PACKET, VK_PROCESSKEY, VK_RCONTROL, VK_RMENU, VK_RWIN, VK_SCROLL, VK_SHIFT,
 };
-use bratan_proto::{KeyAction, KeyCode, KeyEvent, Mods};
 
 #[derive(Default)]
 pub struct KeyTranslator {

@@ -1,8 +1,8 @@
 //! `bratan-cli events` (spec §3.1): the server sends a model snapshot after every change; the difference
 //! between two snapshots becomes JSON events, one per line. Text in them is untrusted (§5.5) and
 //! leaves only through serde_json, which escapes it.
-use serde_json::{Value, json};
 use bratan_proto::model::{AgentState, ModelSnapshot, PaneMeta};
+use serde_json::{Value, json};
 
 /// Events that turn `old` into `new`: workspaces, then panes, then agents.
 pub fn diff(old: &ModelSnapshot, new: &ModelSnapshot) -> Vec<Value> {

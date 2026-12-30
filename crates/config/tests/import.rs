@@ -169,7 +169,11 @@ fn import_respects_profiles_and_defaults_in_relative_includes() {
     let include = dir.join("work.inc");
     let original = "profile = Work:mine.exe\ndefault-profile = Work\n";
     std::fs::write(&include, original).unwrap();
-    std::fs::write(&config, "config-file = work.inc\nconfig-file = ?absent.inc\n").unwrap();
+    std::fs::write(
+        &config,
+        "config-file = work.inc\nconfig-file = ?absent.inc\n",
+    )
+    .unwrap();
     let settings = WtSettings {
         profiles: vec![prof("Work", "wt.exe"), prof("Extra", "extra.exe")],
         default: Some("Extra".into()),
@@ -184,15 +188,24 @@ fn import_respects_profiles_and_defaults_in_relative_includes() {
     assert_eq!(cfg.default_profile.as_deref(), Some("Work"));
     assert_eq!(
         cfg.profiles,
-        [("Work".into(), "mine.exe".into()), ("Extra".into(), "extra.exe".into())]
+        [
+            ("Work".into(), "mine.exe".into()),
+            ("Extra".into(), "extra.exe".into())
+        ]
     );
     let once = std::fs::read(&config).unwrap();
     assert_eq!(import(&config, &themes(), &settings).unwrap().imported(), 0);
     assert_eq!(std::fs::read(&config).unwrap(), once);
     assert_eq!(std::fs::read_to_string(&include).unwrap(), original);
     for bytes in [
-        format!("\u{feff}{original}").encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>(),
-        format!("\u{feff}{original}").encode_utf16().flat_map(u16::to_be_bytes).collect(),
+        format!("\u{feff}{original}")
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>(),
+        format!("\u{feff}{original}")
+            .encode_utf16()
+            .flat_map(u16::to_be_bytes)
+            .collect(),
     ] {
         std::fs::write(&include, &bytes).unwrap();
         assert_eq!(import(&config, &themes(), &settings).unwrap().imported(), 0);
@@ -209,7 +222,10 @@ fn a_broken_required_include_aborts_import_before_writing_config_or_themes() {
     std::fs::write(&config, original).unwrap();
     std::fs::write(dir.join("nested.inc"), "config-file = missing.inc\n").unwrap();
     let error = import(&config, &themes(), &wt()).unwrap_err().to_string();
-    assert!(error.contains("nested.inc") && error.contains("missing.inc"), "{error}");
+    assert!(
+        error.contains("nested.inc") && error.contains("missing.inc"),
+        "{error}"
+    );
     assert_eq!(std::fs::read_to_string(&config).unwrap(), original);
     assert!(!dir.join("themes").exists());
     assert!(!dir.join("config.tmp").exists());

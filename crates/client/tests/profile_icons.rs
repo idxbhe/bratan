@@ -97,7 +97,8 @@ fn detected_imported_and_custom_icons_share_textures_at_three_dpis() {
         &[],
         &|_| None,
     );
-    let (imported, report, _) = wt::plan_import("", &dir.join("config"), &wt.unwrap(), &dir).unwrap();
+    let (imported, report, _) =
+        wt::plan_import("", &dir.join("config"), &wt.unwrap(), &dir).unwrap();
     assert_eq!(report.imported(), 3);
     let source = format!(
         "{imported}

@@ -361,7 +361,12 @@ fn resetting_the_background_does_not_restore_a_wt_scheme_over_an_explicit_foregr
         let reset = format!("{text}theme =\nforeground =\n");
         let (c, _) = bratan_config::parse_str(&reset, &config, &themes);
         let merged = merge(Some(&wt), Vec::new, &c);
-        assert!(merged.profiles.iter().any(|p| p.scheme.as_deref() == Some("Mine")));
+        assert!(
+            merged
+                .profiles
+                .iter()
+                .any(|p| p.scheme.as_deref() == Some("Mine"))
+        );
     }
 }
 

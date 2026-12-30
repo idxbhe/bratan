@@ -278,8 +278,14 @@ fn included_files_use_the_same_decoding_and_override_order_as_main_files() {
     for bytes in [
         text.as_bytes().to_vec(),
         format!("\u{feff}{text}").into_bytes(),
-        format!("\u{feff}{text}").encode_utf16().flat_map(u16::to_le_bytes).collect(),
-        format!("\u{feff}{text}").encode_utf16().flat_map(u16::to_be_bytes).collect(),
+        format!("\u{feff}{text}")
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect(),
+        format!("\u{feff}{text}")
+            .encode_utf16()
+            .flat_map(u16::to_be_bytes)
+            .collect(),
     ] {
         let included = tmp("included", &bytes);
         let parent = included.with_file_name("parent");

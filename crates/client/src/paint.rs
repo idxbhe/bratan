@@ -1,8 +1,8 @@
 //! Chrome drawing: solid rectangles and text appended to the same quad list the pane grids use,
 //! so a whole window is one submit (spec §4.2, §6.1). Text uses the terminal font and cell metrics.
-use unicode_width::UnicodeWidthStr;
 use bratan_proto::StyleFlags;
 use bratan_proto::model::Rect;
+use unicode_width::UnicodeWidthStr;
 
 use crate::atlas::{GlyphAtlas, GlyphKey};
 use crate::font::FontStack;
@@ -74,7 +74,10 @@ impl Painter<'_> {
     }
 
     /// Paint the bar, selected card and continuous content border from the same contour.
-    #[allow(clippy::too_many_arguments, reason = "geometry and colors for one tab surface")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "geometry and colors for one tab surface"
+    )]
     pub fn tab_surface(
         &mut self,
         bar: Rect,

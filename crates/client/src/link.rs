@@ -5,11 +5,11 @@ use std::path::{Path, PathBuf};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{Receiver, Sender, unbounded};
 use bratan_ipc::connect;
 use bratan_proto::wire::{
     ClientKind, ClientMsg, PROTO_VERSION, ServerMsg, read_frame, write_frame,
 };
+use crossbeam_channel::{Receiver, Sender, unbounded};
 
 /// How long a client keeps trying to reach a server it just started (spec §8).
 const START_TIMEOUT: Duration = Duration::from_secs(2);

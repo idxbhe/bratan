@@ -425,8 +425,8 @@ fn workspace_switch_lets_the_workspace_bar_slide() {
 
 #[test]
 fn pulse_only_when_attention_starts() {
-    use std::collections::HashSet;
     use bratan_client::motion::{Dot, Motion};
+    use std::collections::HashSet;
     let t0 = Instant::now();
     let mid = t0 + Duration::from_millis(300);
     let mut m = Motion::new(true);

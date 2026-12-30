@@ -127,6 +127,7 @@ pub fn mutex_name(pipe: &str) -> String {
 
 use std::time::Instant;
 
+use bratan_config::{Config, QuickScreen};
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, POINT,
 };
@@ -147,7 +148,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     ShowWindow, WM_HOTKEY, WS_EX_TOOLWINDOW,
 };
 use windows::core::HSTRING;
-use bratan_config::{Config, QuickScreen};
 
 use crate::app::App;
 

@@ -540,7 +540,11 @@ fn all_visible_row_targets_provide_help() {
 fn default_terminal_is_a_windows_action_outside_the_config_rows() {
     let mut v = view();
     let cfg = Config::default();
-    assert!(v.layout(content(900, 640), (8, 16)).default_terminal.is_none());
+    assert!(
+        v.layout(content(900, 640), (8, 16))
+            .default_terminal
+            .is_none()
+    );
     v.click(&SettingsHit::Page(Page::Behaviour), &cfg);
     for width in [450, 1200] {
         let l = v.layout(content(width, 300), (8, 16));

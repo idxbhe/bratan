@@ -4,11 +4,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use bratan_config::{Action, Config, Diagnostic};
+use bratan_server::profile::Profile;
 use notify::{RecursiveMode, Watcher};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
-use bratan_config::{Action, Config, Diagnostic};
-use bratan_server::profile::Profile;
 
 use crate::app::{App, themes_dir};
 

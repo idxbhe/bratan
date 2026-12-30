@@ -1,6 +1,7 @@
 //! DirectWrite font stack: cell metrics, shaping into cells, fallback faces.
 use std::cell::RefCell;
 
+use bratan_proto::StyleFlags;
 use unicode_width::UnicodeWidthChar;
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG, DWRITE_FONT_METRICS,
@@ -13,7 +14,6 @@ use windows::Win32::Graphics::DirectWrite::{
 };
 use windows::core::BOOL;
 use windows::core::{Interface, PCWSTR, Result, w};
-use bratan_proto::StyleFlags;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CellMetrics {

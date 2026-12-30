@@ -353,10 +353,24 @@ fn reused_batches_keep_split_panes_images_and_overlay_in_order_after_resize() {
                 (x as f32, 0.0),
                 &m,
                 &opts,
-                Rect { x, y: 0, w: split, h: 100 },
+                Rect {
+                    x,
+                    y: 0,
+                    w: split,
+                    h: 100,
+                },
             );
         }
-        Painter { q: &mut q }.rect(Rect { x: 0, y: 0, w: 1, h: 1 }, (0, 0, 255), 1.0);
+        Painter { q: &mut q }.rect(
+            Rect {
+                x: 0,
+                y: 0,
+                w: 1,
+                h: 1,
+            },
+            (0, 0, 255),
+            1.0,
+        );
         r.batches.flush(&mut q);
         let batches = r.batches.as_slice();
         assert!(batches[0].texture.is_none());
@@ -373,7 +387,10 @@ fn reused_batches_keep_split_panes_images_and_overlay_in_order_after_resize() {
         r.batches.recycle(q);
         assert_eq!(r.cell(0, 0), [255, 0, 0, 255]);
         assert_eq!(r.off.read_pixel(&r.gpu, 0, 0), [0, 0, 255, 255]);
-        assert_eq!(r.off.read_pixel(&r.gpu, split as u32 + m.w / 2, m.h / 2), [0, 200, 0, 255]);
+        assert_eq!(
+            r.off.read_pixel(&r.gpu, split as u32 + m.w / 2, m.h / 2),
+            [0, 200, 0, 255]
+        );
     }
 }
 

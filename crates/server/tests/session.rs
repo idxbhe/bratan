@@ -5,7 +5,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{Receiver, unbounded};
 use bratan_ipc::{PipeWriter, connect};
 use bratan_proto::model::{Axis, ModelCmd, ModelSnapshot, PaneNode, TabId, WorkspaceId};
 use bratan_proto::pane::{PaneCmd, PaneEvent, SpawnOpts};
@@ -14,6 +13,7 @@ use bratan_proto::wire::{
 };
 use bratan_server::pty::is_alive;
 use bratan_server::session::{layout_path_in, spawn_server_thread, spawn_server_thread_at};
+use crossbeam_channel::{Receiver, unbounded};
 
 #[test]
 fn elevated_server_keeps_its_own_layout_and_history() {
@@ -785,8 +785,12 @@ fn handoff_delivers_early_exit_once_and_leaves_the_running_server_alone() {
     let pty = bratan_server::pty::Pty::spawn("cmd.exe /d /c exit 37", None, &[], 80, 24).unwrap();
     let pid = pty.pid();
     let private = bratan_server::session::spawn_handoff_server(
-        &pipe, pty, "external".into(), spawn("must-never-be-launched.exe"),
-    ).unwrap();
+        &pipe,
+        pty,
+        "external".into(),
+        spawn("must-never-be-launched.exe"),
+    )
+    .unwrap();
     let mut window = Client::gui(&pipe);
     // Hold off attaching until the server has seen the real exit.
     let deadline = Instant::now() + secs(5);
@@ -802,7 +806,11 @@ fn handoff_delivers_early_exit_once_and_leaves_the_running_server_alone() {
         thread::sleep(Duration::from_millis(10));
     };
     let ws = window.attach_window(None);
-    assert_eq!(window.snap.workspaces.len(), 1, "spare workspace would open a replacement shell");
+    assert_eq!(
+        window.snap.workspaces.len(),
+        1,
+        "spare workspace would open a replacement shell"
+    );
     assert_eq!(window.snap.workspace(ws).unwrap().tabs.len(), 1);
     assert_eq!(window.snap.pane(pane).unwrap().exit, Some(37));
     assert!(matches!(window.next(secs(2)),

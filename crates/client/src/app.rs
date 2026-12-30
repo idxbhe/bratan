@@ -9,6 +9,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use bratan_config::{Action, Config, RightClick};
+use bratan_proto::model::{AgentState, Rect, TabId};
+use bratan_proto::pane::{PaneCmd, PaneEvent, ScrollTo};
+use bratan_proto::wire::{ClientMsg, PaneId, ServerMsg};
+use bratan_proto::{KeyCode, KeyEvent, Mods, MouseAction, MouseButton, MouseEvent};
+use bratan_server::profile::Profile;
 use crossbeam_channel::Receiver;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Direct3D11::ID3D11ShaderResourceView;
@@ -33,12 +39,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 use windows::core::{PCWSTR, Result};
-use bratan_config::{Action, Config, RightClick};
-use bratan_proto::model::{AgentState, Rect, TabId};
-use bratan_proto::pane::{PaneCmd, PaneEvent, ScrollTo};
-use bratan_proto::wire::{ClientMsg, PaneId, ServerMsg};
-use bratan_proto::{KeyCode, KeyEvent, Mods, MouseAction, MouseButton, MouseEvent};
-use bratan_server::profile::Profile;
 
 use crate::chrome::{self, Cursor, Hit, chrome_colors};
 use crate::images::ImageStore;
@@ -916,7 +916,9 @@ impl App {
             Edit::Revert => self.revert_preview(),
             Edit::Close => self.close_settings(),
             Edit::OpenFile(file) => self.open_in_editor(file.unwrap_or(path)),
-            Edit::DefaultTerminal => crate::default_terminal::Status::read().choose(self.win.hwnd()),
+            Edit::DefaultTerminal => {
+                crate::default_terminal::Status::read().choose(self.win.hwnd())
+            }
         }
         self.dirty = true;
     }
@@ -1357,8 +1359,12 @@ impl App {
             let hit = self.view.hit(pt.x, pt.y);
             if matches!(
                 hit,
-                Hit::Tab(_) | Hit::TabClose(_) | Hit::SettingsTab
-                    | Hit::SettingsTabClose | Hit::Bar | Hit::NewTab
+                Hit::Tab(_)
+                    | Hit::TabClose(_)
+                    | Hit::SettingsTab
+                    | Hit::SettingsTabClose
+                    | Hit::Bar
+                    | Hit::NewTab
             ) {
                 let n = wheel_notches(&mut self.tab_wheel_acc, delta);
                 let steps = if msg == WM_MOUSEHWHEEL { n } else { -n };
@@ -3481,7 +3487,10 @@ impl App {
                     self.fonts.get(0),
                     r.x + pad_x,
                     mid(r),
-                    &truncate_cells(s.default_terminal.label(), ((r.w - pad_x) / cw).max(0) as usize),
+                    &truncate_cells(
+                        s.default_terminal.label(),
+                        ((r.w - pad_x) / cw).max(0) as usize,
+                    ),
                     accent,
                     1.0,
                 );
@@ -4630,7 +4639,10 @@ pub fn run(quick: bool) -> Result<()> {
     run_with_handoff(quick, None)
 }
 
-pub(crate) fn run_with_handoff(quick: bool, handoff: Option<crate::handoff::Session>) -> Result<()> {
+pub(crate) fn run_with_handoff(
+    quick: bool,
+    handoff: Option<crate::handoff::Session>,
+) -> Result<()> {
     if let Err(e) = bratan_config::migration::settings() {
         tracing::warn!("could not import Wraith settings: {e}");
     }
@@ -4641,7 +4653,9 @@ pub(crate) fn run_with_handoff(quick: bool, handoff: Option<crate::handoff::Sess
     let (config, diags) = bratan_config::load(&path, &themes_dir());
     let delegated = handoff.is_some();
     let pipe_name = if delegated {
-        format!(r"\\.\pipe\bratan-handoff-{:?}", unsafe { windows::Win32::System::Com::CoCreateGuid()? })
+        format!(r"\\.\pipe\bratan-handoff-{:?}", unsafe {
+            windows::Win32::System::Com::CoCreateGuid()?
+        })
     } else {
         bratan_ipc::pipe_name()
     };
@@ -4685,9 +4699,7 @@ pub(crate) fn run_with_handoff(quick: bool, handoff: Option<crate::handoff::Sess
         let mut opts = spawn_ctx.spawn(spawn_ctx.profile(None), None, (80, 25), (cell.w, cell.h));
         opts.env.clear();
         opts.cwd = None;
-        bratan_server::session::spawn_handoff_server(
-            &pipe_name, console.pty, console.title, opts,
-        )?;
+        bratan_server::session::spawn_handoff_server(&pipe_name, console.pty, console.title, opts)?;
     }
     let transparent = needs_transparency(&config, &spawn_ctx.profiles);
     let sc = match gpu.create_swapchain(win.hwnd(), w, h, transparent) {

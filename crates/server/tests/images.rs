@@ -1,7 +1,7 @@
 //! Kitty graphics: placements from libghostty, image uploads to the client (spec §3.4, M3).
-use libghostty_vt::Terminal;
 use bratan_proto::pane::PaneEvent;
 use bratan_server::images::{ImageSync, collect, install_png_decoder};
+use libghostty_vt::Terminal;
 
 const BIG: usize = 64 << 20;
 
@@ -161,8 +161,8 @@ fn png_claiming_a_huge_size_is_rejected_before_allocating() {
 
 #[test]
 fn gray_and_rgb_expand_to_rgba() {
-    use libghostty_vt::kitty::graphics::ImageFormat;
     use bratan_server::images::to_rgba;
+    use libghostty_vt::kitty::graphics::ImageFormat;
     assert_eq!(
         to_rgba(ImageFormat::Rgb, 1, 2, &[1, 2, 3, 4, 5, 6]),
         Some(vec![1, 2, 3, 255, 4, 5, 6, 255])

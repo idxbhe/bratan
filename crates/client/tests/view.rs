@@ -1412,8 +1412,8 @@ fn palette_and_window_actions_are_ui_requests() {
 
 // ---- Task 9: sidebar and workspace switching ----
 
-use std::time::Instant;
 use bratan_config::WorkspaceDef;
+use std::time::Instant;
 
 fn ws(id: WorkspaceId, name: &str, attached: bool) -> Workspace {
     Workspace {
@@ -1671,7 +1671,9 @@ fn new_workspace_waits_for_window_attached_instead_of_guessing_from_snapshots() 
     s.workspaces.push(ws(4, "someone else's", true));
     let no_attach = |msgs: Vec<ClientMsg>| {
         assert!(
-            !msgs.iter().any(|m| matches!(m, ClientMsg::AttachWindow { .. })),
+            !msgs
+                .iter()
+                .any(|m| matches!(m, ClientMsg::AttachWindow { .. })),
             "{msgs:?}"
         );
     };
@@ -3406,8 +3408,8 @@ fn hovering_a_menu_row_selects_it() {
 }
 
 // Per-pane looks (spec §3.3, §3.4).
-use std::collections::{HashMap, HashSet};
 use bratan_client::view::Look;
+use std::collections::{HashMap, HashSet};
 
 fn look(font: u16, cell: (u32, u32), pad: i32) -> Look {
     Look {

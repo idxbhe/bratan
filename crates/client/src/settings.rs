@@ -1045,8 +1045,14 @@ impl SettingsView {
             })
             .sum();
         let list_targets = list.as_ref().map_or(0, |drop| drop.items.len() + 1);
-        let mut targets =
-            Vec::with_capacity(pages.len() + rows.len() + extra_targets + list_targets + 1 + usize::from(show_terminal));
+        let mut targets = Vec::with_capacity(
+            pages.len()
+                + rows.len()
+                + extra_targets
+                + list_targets
+                + 1
+                + usize::from(show_terminal),
+        );
         if let Some(drop) = &list {
             targets.extend(
                 drop.items
