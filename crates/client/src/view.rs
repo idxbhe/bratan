@@ -260,6 +260,7 @@ const HOVER_STRIP: i32 = 8;
 #[derive(Default)]
 struct Hover {
     revealed: bool,
+    on_resize_edge: bool,
     leave_at: Option<Instant>,
 }
 
@@ -976,11 +977,10 @@ impl WindowView {
         if !self.can_reveal_sidebar() {
             return;
         }
+        self.hover.on_resize_edge = false;
         if x < HOVER_STRIP {
-            self.hover = Hover {
-                revealed: true,
-                leave_at: None,
-            };
+            self.hover.revealed = true;
+            self.hover.leave_at = None;
         } else if self.hover.revealed {
             self.hover.leave_at = if x < self.sidebar_px() {
                 None
@@ -988,6 +988,23 @@ impl WindowView {
                 self.hover.leave_at.or(Some(now))
             };
         }
+    }
+
+    /// Windows treats the left strip of a restored window as a resize border.
+    /// Client and non-client leave events can arrive after the next move.
+    pub fn set_left_edge_hover(&mut self, over: bool, now: Instant) -> bool {
+        if over && self.can_reveal_sidebar() {
+            let changed = !self.hover.revealed;
+            self.hover.revealed = true;
+            self.hover.on_resize_edge = true;
+            self.hover.leave_at = None;
+            return changed;
+        }
+        if self.hover.on_resize_edge {
+            self.hover.on_resize_edge = false;
+            self.hover.leave_at = Some(now);
+        }
+        false
     }
 
     /// A changed target or a dismissed tooltip needs a redraw.
@@ -1111,7 +1128,7 @@ impl WindowView {
         }
         // A button released outside the window sends us nothing else.
         self.pressed = None;
-        if self.hover.revealed {
+        if self.hover.revealed && !self.hover.on_resize_edge {
             self.hover.leave_at.get_or_insert(now);
         }
     }

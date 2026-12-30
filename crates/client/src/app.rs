@@ -1975,9 +1975,12 @@ impl App {
                         let _ = TrackMouseEvent(&mut track);
                     }
                     self.dirty |= self.view.set_caption_hover(Self::caption_of(wparam.0));
+                    let left_edge = wparam.0 as isize == titlebar::HTLEFT;
+                    self.dirty |= self.view.set_left_edge_hover(left_edge, Instant::now());
                 }
                 WM_NCMOUSELEAVE => {
                     self.dirty |= self.view.set_caption_hover(None);
+                    self.view.set_left_edge_hover(false, Instant::now());
                     self.caption_down = None;
                 }
                 WM_NCLBUTTONDOWN if Self::caption_of(wparam.0).is_some() => {

@@ -1163,6 +1163,48 @@ fn hover_strip_reveals_after_grace_and_hides_after_300ms() {
 }
 
 #[test]
+fn left_resize_edge_reveals_and_hands_off_to_the_floating_sidebar() {
+    let mut v = view();
+    v.on_snapshot(three_workspaces(), &ctx());
+    let now = Instant::now();
+    let content = v.regions().content;
+    assert!(v.set_left_edge_hover(true, now));
+    // A delayed WM_MOUSELEAVE from the client must not dismiss the edge hover.
+    v.pointer_left(now);
+    assert!(!v.tick(now + Duration::from_millis(400)));
+    assert!(v.floating_sidebar().is_some());
+    assert_eq!(v.regions().content, content);
+
+    let inside = now + Duration::from_millis(500);
+    v.pointer_moved(50, 100, inside);
+    v.set_left_edge_hover(false, inside);
+    assert!(!v.tick(inside + Duration::from_millis(400)));
+    assert!(v.floating_sidebar().is_some());
+    v.pointer_moved(600, 100, inside + Duration::from_millis(500));
+    assert!(v.tick(inside + Duration::from_millis(800)));
+    assert!(v.floating_sidebar().is_none());
+}
+
+#[test]
+fn leaving_the_resize_edge_starts_grace_and_reentry_cancels_it() {
+    let mut v = view();
+    let now = Instant::now();
+    v.pointer_left(now);
+    assert!(v.set_left_edge_hover(true, now));
+    v.set_left_edge_hover(false, now);
+    assert_eq!(v.next_deadline(), Some(now + Duration::from_millis(300)));
+    assert!(!v.set_left_edge_hover(true, now + Duration::from_millis(200)));
+    assert_eq!(v.next_deadline(), None);
+    v.set_left_edge_hover(false, now + Duration::from_millis(400));
+    assert!(v.tick(now + Duration::from_millis(700)));
+    assert!(v.floating_sidebar().is_none());
+
+    v.set_sidebar(true, 24);
+    assert!(!v.set_left_edge_hover(true, now));
+    assert!(v.floating_sidebar().is_none());
+}
+
+#[test]
 fn clicking_workspace_sends_attach_window() {
     let mut v = with_sidebar();
     v.on_snapshot(three_workspaces(), &ctx());
@@ -2997,6 +3039,7 @@ fn settings_suppresses_edge_hover_and_respects_sidebar_changes() {
     assert!(v.floating_sidebar().is_some());
     v.open_settings(SettingsView::new(Sources::default(), vec![]));
     v.pointer_moved(0, 80, now);
+    assert!(!v.set_left_edge_hover(true, now));
     assert!(v.sidebar_rect().is_none());
     assert!(matches!(v.hit(0, 80), Hit::Settings(_)));
     v.select_local(11);
