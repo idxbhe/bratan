@@ -14,11 +14,19 @@ $script:StateKey = 'HKCU:\Software\Bratan\Installer'
 function Assert-BratanStopped([string]$Directory) {
     # The CLI updater renames its own executable to *.old while it waits
     # for Setup. Only a process using a file we will replace blocks the update.
-    $running = Get-CimInstance Win32_Process -Filter "Name='bratan.exe' OR Name='bratan-cli.exe' OR Name='wr.exe'" |
+    $running = Get-CimInstance Win32_Process -Filter "Name='bratan.exe' OR Name='bratan-cli.exe' OR Name='br.exe' OR Name='wr.exe'" |
         Where-Object { $_.ExecutablePath -and [IO.Path]::GetDirectoryName($_.ExecutablePath) -eq $Directory -and
             [IO.Path]::GetExtension($_.ExecutablePath) -eq '.exe' -and (Test-Path -LiteralPath $_.ExecutablePath) }
     if ($running) {
         throw "Close Bratan and run 'bratan-cli ctl server-stop' from another terminal before continuing."
+    }
+}
+
+function Remove-BratanLegacyAlias([string]$Directory) {
+    # An older Bratan installation may have left its alias alongside the new CLI.
+    $legacy = Get-Item -LiteralPath "$Directory\wr.exe" -ErrorAction SilentlyContinue
+    if ($legacy.VersionInfo.ProductName -eq 'Bratan') {
+        Remove-Item -LiteralPath $legacy.FullName
     }
 }
 
@@ -105,6 +113,7 @@ try {
         }
         Remove-Item -LiteralPath $script:ZipKey -Force
     }
+    Remove-BratanLegacyAlias $Location
     Set-BratanUserPath $Location $script:StateKey $AddPath
     if ($Package) { Register-BratanTerminal $Package $Location $script:StateKey }
 } catch {

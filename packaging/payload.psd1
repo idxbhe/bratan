@@ -1,6 +1,6 @@
 # Destination names shared by the staging script and the ZIP install scripts.
 @{
-    Binaries = @('bratan.exe', 'bratan-cli.exe', 'wr.exe', 'OpenConsole.exe', 'conpty.dll')
+    Binaries = @('bratan.exe', 'bratan-cli.exe', 'br.exe', 'OpenConsole.exe', 'conpty.dll')
     Support = @('payload.psd1', 'install.ps1', 'uninstall.ps1', 'setup.ps1', 'terminal.ps1', 'THIRD-PARTY-NOTICES.txt')
     Assets = @{
         'themes' = 'assets\themes'

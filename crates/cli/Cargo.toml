@@ -10,8 +10,8 @@ name = "bratan-cli"
 path = "src/main.rs"
 
 [[bin]]
-name = "wr"
-path = "src/bin/wr.rs"
+name = "br"
+path = "src/bin/br.rs"
 
 [dependencies]
 bratan-proto.workspace = true

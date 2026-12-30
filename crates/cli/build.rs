@@ -1,11 +1,11 @@
 fn main() {
     println!("cargo:rerun-if-changed=../../assets/icon/bratan.rc");
-    // Same icon resources as the client, including the compatibility alias.
+    // Both CLI names use the same icon resources as the client.
     println!("cargo:rerun-if-changed=../../assets/icon/bratan.ico");
     println!("cargo:rerun-if-changed=../../assets/icon/bratan-badge.ico");
     embed_resource::compile_for(
         "../../assets/icon/bratan.rc",
-        ["bratan-cli", "wr"],
+        ["bratan-cli", "br"],
         version_macros(),
     )
     .manifest_optional()

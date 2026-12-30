@@ -36,7 +36,7 @@ enum Fail {
     Server(String),
 }
 
-/// Shared entry point for bratan-cli.exe and the wr.exe compatibility alias.
+/// Shared entry point for bratan-cli.exe and its short alias br.exe.
 pub fn entry() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match run(&args) {

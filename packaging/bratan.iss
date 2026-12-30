@@ -27,7 +27,7 @@ CloseApplications=no
 WizardStyle=modern dynamic
 
 [Tasks]
-Name: "path"; Description: "Add Bratan, bratan-cli and wr to my PATH"
+Name: "path"; Description: "Add Bratan, bratan-cli and br to my PATH"
 Name: "terminal"; Description: "Register Bratan as a terminal option in Windows (choose the default separately)"; Flags: unchecked checkedonce; Check: CanRegister
 
 [Files]
@@ -42,6 +42,7 @@ Name: "{%APPDATA}\Microsoft\Windows\Start Menu\Programs\Bratan"; Filename: "{app
 
 [UninstallDelete]
 Type: files; Name: "{app}\bratan-cli.exe.old"
+Type: files; Name: "{app}\br.exe.old"
 Type: files; Name: "{app}\wr.exe.old"
 
 [Code]

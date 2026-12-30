@@ -143,9 +143,10 @@ fn is_ours(cmd: &str) -> bool {
         .next()
         .unwrap_or(exe)
         .to_ascii_lowercase();
+    // Recognize the old wr alias too so reinstalling replaces existing Wraith hooks.
     matches!(
         name.as_str(),
-        "bratan-cli" | "bratan-cli.exe" | "wr" | "wr.exe"
+        "bratan-cli" | "bratan-cli.exe" | "br" | "br.exe" | "wr" | "wr.exe"
     ) && rest.split_whitespace().take(2).eq(["hook", "claude"])
 }
 

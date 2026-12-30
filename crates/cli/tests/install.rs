@@ -15,7 +15,7 @@ fn tmp(name: &str) -> PathBuf {
     dir.join(name)
 }
 
-fn wr(args: &[&str], stdin: &str) -> Output {
+fn cli(args: &[&str], stdin: &str) -> Output {
     use std::io::Write;
     let mut c = Command::new(env!("CARGO_BIN_EXE_bratan-cli"))
         .args(args)
@@ -51,7 +51,7 @@ fn claude_install_is_idempotent_and_backs_up() {
     let f = tmp("settings.json");
     std::fs::write(&f, USER).unwrap();
     let path = f.to_str().unwrap();
-    let out = wr(&["install-hooks", "claude", "--file", path, "--yes"], "");
+    let out = cli(&["install-hooks", "claude", "--file", path, "--yes"], "");
     assert!(
         out.status.success(),
         "{}",
@@ -78,7 +78,7 @@ fn claude_install_is_idempotent_and_backs_up() {
     );
     let v: serde_json::Value = serde_json::from_str(&after).unwrap();
     assert!(v["hooks"]["PreToolUse"][0]["matcher"].is_string());
-    let out = wr(&["install-hooks", "claude", "--file", path, "--yes"], "");
+    let out = cli(&["install-hooks", "claude", "--file", path, "--yes"], "");
     assert!(out.status.success());
     assert_eq!(
         ours(&read(&f)),
@@ -91,7 +91,7 @@ fn claude_install_is_idempotent_and_backs_up() {
 fn claude_install_asks_and_no_means_no() {
     let f = tmp("settings.json");
     std::fs::write(&f, USER).unwrap();
-    let out = wr(
+    let out = cli(
         &["install-hooks", "claude", "--file", f.to_str().unwrap()],
         "n\n",
     );
@@ -109,8 +109,8 @@ fn claude_uninstall_removes_only_tagged() {
     let f = tmp("settings.json");
     std::fs::write(&f, USER).unwrap();
     let path = f.to_str().unwrap();
-    wr(&["install-hooks", "claude", "--file", path, "--yes"], "");
-    let out = wr(&["uninstall-hooks", "claude", "--file", path, "--yes"], "");
+    cli(&["install-hooks", "claude", "--file", path, "--yes"], "");
+    let out = cli(&["uninstall-hooks", "claude", "--file", path, "--yes"], "");
     assert!(out.status.success());
     let after = read(&f);
     assert_eq!(ours(&after), 0);
@@ -122,7 +122,7 @@ fn claude_uninstall_removes_only_tagged() {
 #[test]
 fn claude_install_creates_missing_file() {
     let f = tmp("settings.json");
-    let out = wr(
+    let out = cli(
         &[
             "install-hooks",
             "claude",
@@ -145,10 +145,12 @@ fn reinstall_replaces_absolute_legacy_hooks_and_keeps_unrelated_commands() {
     let f = tmp("settings.json");
     let old = r#"{"hooks":{"Stop":[{"hooks":[
         {"command":"\"C:/Old Install/wr.exe\" hook claude Stop"},
+        {"command":"\"C:/Old Install/br.exe\" hook claude Stop"},
+        {"command":"br hook claude Stop"},
         {"command":"wr hook claude-local Stop"}
     ]}]}}"#;
     std::fs::write(&f, old).unwrap();
-    let out = wr(
+    let out = cli(
         &[
             "install-hooks",
             "claude",
@@ -162,6 +164,7 @@ fn reinstall_replaces_absolute_legacy_hooks_and_keeps_unrelated_commands() {
     let after = read(&f);
     assert_eq!(after.matches("bratan-cli.exe").count(), 6);
     assert!(!after.contains("Old Install"));
+    assert!(!after.contains("br hook claude Stop"));
     assert!(after.contains("wr hook claude-local Stop"));
     assert_eq!(read(&f.with_extension("json.bak")), old);
 }
@@ -170,7 +173,7 @@ fn reinstall_replaces_absolute_legacy_hooks_and_keeps_unrelated_commands() {
 fn install_refuses_invalid_json_without_writing() {
     let f = tmp("settings.json");
     std::fs::write(&f, "{ not json").unwrap();
-    let out = wr(
+    let out = cli(
         &[
             "install-hooks",
             "claude",
@@ -194,7 +197,7 @@ fn codex_install_replaces_top_level_notify_only() {
     let user = "model = \"o3\"\nnotify = [\"other\"]\n\n[profiles.fast]\nnotify = [\"keep-me\"]\n";
     std::fs::write(&f, user).unwrap();
     let path = f.to_str().unwrap();
-    let out = wr(&["install-hooks", "codex", "--file", path, "--yes"], "");
+    let out = cli(&["install-hooks", "codex", "--file", path, "--yes"], "");
     assert!(
         out.status.success(),
         "{}",
@@ -218,10 +221,10 @@ fn codex_install_replaces_top_level_notify_only() {
         "{}",
         top[0]
     );
-    wr(&["install-hooks", "codex", "--file", path, "--yes"], "");
+    cli(&["install-hooks", "codex", "--file", path, "--yes"], "");
     assert_eq!(read(&f), after, "idempotent");
     assert_eq!(read(&f.with_extension("toml.bak")), user);
-    wr(&["uninstall-hooks", "codex", "--file", path, "--yes"], "");
+    cli(&["uninstall-hooks", "codex", "--file", path, "--yes"], "");
     assert!(
         !read(&f)
             .lines()
@@ -235,7 +238,7 @@ fn codex_install_refuses_multiline_notify() {
     let f = tmp("config.toml");
     let user = "notify = [\n  \"a\",\n]\n";
     std::fs::write(&f, user).unwrap();
-    let out = wr(
+    let out = cli(
         &[
             "install-hooks",
             "codex",
@@ -254,7 +257,7 @@ fn claude_uninstall_keeps_a_users_lookalike_hook() {
     let f = tmp("settings.json");
     let own = r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"/usr/local/bin/writer hook claude Stop"}]}]}}"#;
     std::fs::write(&f, own).unwrap();
-    let out = wr(
+    let out = cli(
         &[
             "uninstall-hooks",
             "claude",

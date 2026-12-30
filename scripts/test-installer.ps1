@@ -42,8 +42,8 @@ function Invoke-Setup([string]$Exe, [string]$Label, [string]$Options, [switch]$R
     if (($run.ExitCode -ne 0) -ne $Reject.IsPresent) { throw "$Label returned $($run.ExitCode). See $log" }
     "$Label returned $($run.ExitCode)"
 }
-function Test-Launch([string]$Folder, [string]$Target, [string]$ExpectedVersion = $version) {
-    foreach ($cli in 'bratan-cli', 'wr') {
+function Test-Launch([string]$Folder, [string]$Target, [string]$ExpectedVersion = $version, [string]$ShortName = 'br') {
+    foreach ($cli in 'bratan-cli', $ShortName) {
         if ((& "$Folder\$cli.exe" --version) -ne "Bratan CLI $ExpectedVersion") { throw "$cli version mismatch" }
     }
     $window = Start-Process -FilePath $Target -WindowStyle Hidden -PassThru
@@ -57,7 +57,7 @@ function Test-Launch([string]$Folder, [string]$Target, [string]$ExpectedVersion 
             if ($panes -match 'attached\s+running') { break }
         }
         if (!($panes -match 'attached\s+running')) { throw "No attached pane in $Folder" }
-        & "$Folder\wr.exe" ctl server-stop
+        & "$Folder\$ShortName.exe" ctl server-stop
         if ($LASTEXITCODE) { throw 'Could not stop the fixture server' }
         for ($i = 0; $i -lt 60 -and !(Test-Path -LiteralPath $env:BRATAN_LAYOUT_PATH); $i++) {
             Start-Sleep -Milliseconds 200
@@ -92,7 +92,8 @@ try {
     if ((New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath -ne "$dir\bratan.exe") {
         throw 'Incorrect shortcut'
     }
-    Test-Launch $dir $link (Get-Item -LiteralPath "$dir\bratan.exe").VersionInfo.ProductVersion
+    $shortName = if ($PreviousSetup -and !(Test-Path -LiteralPath "$dir\br.exe")) { 'wr' } else { 'br' }
+    Test-Launch $dir $link (Get-Item -LiteralPath "$dir\bratan.exe").VersionInfo.ProductVersion $shortName
     $session = (Get-FileHash -LiteralPath $env:BRATAN_LAYOUT_PATH).Hash
     Invoke-Setup $setup 'conflict' "/DIR=`"$base\Elsewhere`"" -Reject
     Set-Content -LiteralPath "$dir\THIRD-PARTY-NOTICES.txt" -Value 'outdated'
@@ -101,6 +102,7 @@ try {
     New-ItemProperty -LiteralPath $state -Name TerminalLocation -Value $dir | Out-Null
     try {
         Invoke-Setup $setup 'upgrade'
+        if (Test-Path -LiteralPath "$dir\wr.exe") { throw 'Upgrade left the old CLI alias installed' }
         if ((Get-ItemProperty -LiteralPath $state).TerminalLocation -ne $dir) { throw 'Upgrade lost terminal owner' }
         Set-ItemProperty -LiteralPath $state -Name TerminalLocation -Value "$base\Elsewhere"
         Invoke-Setup "$dir\unins000.exe" 'protected' -Reject
@@ -127,6 +129,7 @@ try {
     if ((Read-PathValue) -cne $original) { throw 'PATH opt-out ignored' }
     Invoke-Setup "$dir\unins000.exe" 'remove-again'
     Test-Removed
+    if (Test-Path -LiteralPath "$portable\wr.exe") { throw 'Portable ZIP contains the old CLI alias' }
     Test-Launch $portable "$portable\bratan.exe"
     if ((Read-Selection) -ne $selection) { throw 'Portable launch changed terminal choice' }
     'Installer and portable checks passed'

@@ -22,15 +22,14 @@ fn unique() -> String {
     )
 }
 
-/// Run `bratan-cli <args>` as a hook would: pane env set (when `pane` is given), `stdin` piped in.
-fn wr_hook(
+/// Run `br <args>` as a hook would: pane env set (when `pane` is given), `stdin` piped in.
+fn br_hook(
     pipe: Option<&str>,
     pane: Option<PaneId>,
     args: &[&str],
     stdin: &str,
 ) -> (Output, Duration) {
-    // Existing hook commands can still run the short executable name.
-    let mut c = Command::new(env!("CARGO_BIN_EXE_wr"));
+    let mut c = Command::new(env!("CARGO_BIN_EXE_br"));
     c.args(args)
         .env_remove("BRATAN_PIPE")
         .env_remove("BRATAN_PANE_ID")
@@ -137,7 +136,7 @@ fn state_is(pane: PaneId, want: AgentState) -> impl Fn(&ModelSnapshot) -> bool {
 
 #[test]
 fn hook_without_env_exits_0_silently() {
-    let (out, t) = wr_hook(
+    let (out, t) = br_hook(
         None,
         None,
         &["hook", "claude"],
@@ -150,7 +149,7 @@ fn hook_without_env_exits_0_silently() {
 
 #[test]
 fn hook_with_no_server_still_exits_0_fast() {
-    let (out, t) = wr_hook(
+    let (out, t) = br_hook(
         Some(&unique()),
         Some(1),
         &["hook", "claude"],
@@ -164,7 +163,7 @@ fn hook_with_no_server_still_exits_0_fast() {
 fn claude_notification_becomes_ask_with_message() {
     let (pipe, pane, mut wait) = server_with_pane();
     let payload = r#"{"session_id":"x","hook_event_name":"Notification","message":"Claude needs your permission to use Bash"}"#;
-    let (out, t) = wr_hook(Some(&pipe), Some(pane), &["hook", "claude"], payload);
+    let (out, t) = br_hook(Some(&pipe), Some(pane), &["hook", "claude"], payload);
     assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
     assert!(t < Duration::from_millis(1000), "{t:?}");
     assert!(wait(Duration::from_secs(5), &|s| s
@@ -184,13 +183,13 @@ fn claude_events_map_to_states() {
         ("Stop", AgentState::Done),
     ] {
         let payload = format!("{{\"hook_event_name\":\"{event}\"}}");
-        wr_hook(Some(&pipe), Some(pane), &["hook", "claude"], &payload);
+        br_hook(Some(&pipe), Some(pane), &["hook", "claude"], &payload);
         assert!(
             wait(Duration::from_secs(5), &state_is(pane, want)),
             "{event}"
         );
     }
-    wr_hook(
+    br_hook(
         Some(&pipe),
         Some(pane),
         &["hook", "claude"],
@@ -205,7 +204,7 @@ fn claude_events_map_to_states() {
 fn codex_turn_complete_payload() {
     let (pipe, pane, mut wait) = server_with_pane();
     let payload = r#"{"type":"agent-turn-complete","turn-id":"1","input-messages":["hi"],"last-assistant-message":"All tests pass."}"#;
-    let (out, _) = wr_hook(Some(&pipe), Some(pane), &["hook", "codex", payload], "");
+    let (out, _) = br_hook(Some(&pipe), Some(pane), &["hook", "codex", payload], "");
     assert!(out.status.success() && out.stdout.is_empty());
     assert!(wait(Duration::from_secs(5), &|s| s
         .pane(pane)
@@ -218,7 +217,7 @@ fn codex_turn_complete_payload() {
 #[test]
 fn generic_hook() {
     let (pipe, pane, mut wait) = server_with_pane();
-    wr_hook(
+    br_hook(
         Some(&pipe),
         Some(pane),
         &[

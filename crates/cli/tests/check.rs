@@ -14,7 +14,7 @@ fn temp() -> PathBuf {
     d
 }
 
-fn wr(appdata: &std::path::Path, args: &[&str]) -> Output {
+fn cli(appdata: &std::path::Path, args: &[&str]) -> Output {
     std::process::Command::new(env!("CARGO_BIN_EXE_bratan-cli"))
         .args(args)
         .env("APPDATA", appdata)
@@ -31,7 +31,7 @@ fn config_check_clean_file_exits_0() {
     let d = temp();
     let f = d.join("config");
     std::fs::write(&f, "font-size = 13\n").unwrap();
-    let o = wr(&d, &["config", "check", f.to_str().unwrap()]);
+    let o = cli(&d, &["config", "check", f.to_str().unwrap()]);
     assert!(o.status.success(), "{o:?}");
     // Success is not an error: PowerShell shows a program's stderr in red.
     assert!(
@@ -46,7 +46,7 @@ fn config_check_bad_key_exits_1() {
     let d = temp();
     let f = d.join("config");
     std::fs::write(&f, "font-size = huge\n").unwrap();
-    let o = wr(&d, &["config", "check", f.to_str().unwrap()]);
+    let o = cli(&d, &["config", "check", f.to_str().unwrap()]);
     assert_eq!(o.status.code(), Some(1), "{o:?}");
     assert!(
         stderr(&o).contains(&format!("{}:1:", f.display())),
@@ -58,7 +58,7 @@ fn config_check_bad_key_exits_1() {
 #[test]
 fn config_check_missing_file_is_ok() {
     let d = temp();
-    let o = wr(&d, &["config", "check", d.join("nope").to_str().unwrap()]);
+    let o = cli(&d, &["config", "check", d.join("nope").to_str().unwrap()]);
     assert!(o.status.success(), "{o:?}");
 }
 
@@ -68,7 +68,7 @@ fn config_check_reports_include_errors() {
     let f = d.join("config");
     std::fs::write(&f, "config-file = inc\n").unwrap();
     std::fs::write(d.join("inc"), "cursor-style = triangle\n").unwrap();
-    let o = wr(&d, &["config", "check", f.to_str().unwrap()]);
+    let o = cli(&d, &["config", "check", f.to_str().unwrap()]);
     assert_eq!(o.status.code(), Some(1), "{o:?}");
     assert!(stderr(&o).contains("inc:1:"), "{}", stderr(&o));
 }
@@ -78,7 +78,7 @@ fn config_check_default_path() {
     let d = temp();
     std::fs::create_dir_all(d.join("bratan")).unwrap();
     std::fs::write(d.join("bratan").join("config"), "font-size = huge\n").unwrap();
-    let o = wr(&d, &["config", "check"]);
+    let o = cli(&d, &["config", "check"]);
     assert_eq!(o.status.code(), Some(1), "{o:?}");
 }
 
@@ -104,9 +104,9 @@ fn migration_keeps_includes_profiles_and_themes_without_importing_local_state() 
         std::fs::write(old.join(file), b"local").unwrap();
     }
     // Checking another path never initiates migration.
-    let out = wr(&d, &["config", "check", "absent"]);
+    let out = cli(&d, &["config", "check", "absent"]);
     assert!(out.status.success() && !new.exists());
-    let out = wr(&d, &["config", "check"]);
+    let out = cli(&d, &["config", "check"]);
     assert!(out.status.success(), "{}", stderr(&out));
     assert_eq!(std::fs::read_to_string(new.join("config")).unwrap(), config);
     assert_eq!(
@@ -118,7 +118,7 @@ fn migration_keeps_includes_profiles_and_themes_without_importing_local_state() 
         assert!(!new.join(file).exists());
     }
     std::fs::remove_file(new.join("config")).unwrap();
-    assert!(wr(&d, &["config", "check"]).status.success());
+    assert!(cli(&d, &["config", "check"]).status.success());
     assert!(!new.join("config").exists(), "a deletion must persist");
 }
 
@@ -132,7 +132,7 @@ fn migration_never_overwrites_bratan_files() {
         std::fs::write(root.join("themes/Common"), color).unwrap();
     }
     std::fs::write(d.join("wraith/themes/Extra"), b"extra").unwrap();
-    let out = wr(&d, &["config", "check"]);
+    let out = cli(&d, &["config", "check"]);
     assert!(out.status.success(), "{}", stderr(&out));
     assert_eq!(
         std::fs::read(d.join("bratan/config")).unwrap(),

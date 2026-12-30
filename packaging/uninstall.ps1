@@ -12,7 +12,7 @@ if ($setup -and $setup.InstallLocation.TrimEnd('\') -eq $prefix) {
 Assert-BratanStopped $prefix
 
 $payload = Import-PowerShellDataFile -LiteralPath "$prefix\payload.psd1"
-$installed = $payload.Binaries + $payload.Support + @($payload.Assets.Keys) + @('bratan-cli.exe.old', 'wr.exe.old')
+$installed = $payload.Binaries + $payload.Support + @($payload.Assets.Keys) + @('bratan-cli.exe.old', 'br.exe.old', 'wr.exe.old')
 $remove = @($installed | ForEach-Object { Join-Path $prefix $_ } | Where-Object { Test-Path $_ })
 $key = $script:ZipKey
 $registration = Get-BratanRegistrationValues $key

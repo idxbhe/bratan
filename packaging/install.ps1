@@ -1,7 +1,7 @@
 # Install Bratan for the current user (no admin): run from the unpacked release folder, or remotely:
 #   irm https://idxbhe.github.io/xraith/install.ps1 | iex
 #   install.ps1 [-Prefix <dir>] [-TerminalPackage <signed.msix>] [-DryRun]
-# Copies the files to <Prefix> (default %LOCALAPPDATA%\Programs\Bratan), puts bratan-cli.exe and wr.exe on the user PATH,
+# Copies the files to <Prefix> (default %LOCALAPPDATA%\Programs\Bratan), puts bratan-cli.exe and br.exe on the user PATH,
 # creates the Start Menu shortcut (with the app id toasts need) and an "Apps & features" entry.
 # -DryRun copies the files but changes nothing else (PATH, Start Menu, registry) and says what it would do.
 param([string]$Prefix = (Join-Path $env:LOCALAPPDATA 'Programs\Bratan'), [switch]$DryRun, [string]$TerminalPackage)
@@ -80,6 +80,7 @@ Assert-BratanStopped $Prefix
 
 New-Item -ItemType Directory -Force $Prefix | Out-Null
 foreach ($f in $files) { Copy-Item -LiteralPath "$src\$f" -Destination $Prefix -Recurse -Force }
+Remove-BratanLegacyAlias $Prefix
 "installed to $Prefix"
 
 $version = (Get-Item (Join-Path $Prefix 'bratan.exe')).VersionInfo.ProductVersion

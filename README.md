@@ -56,7 +56,7 @@ Download **Bratan-Setup-&lt;version&gt;-x64.exe** from the
 [latest release](https://github.com/idxbhe/xraith/releases/latest). Setup installs
 for your Windows account in `%LOCALAPPDATA%\Programs\Bratan` without elevation.
 It adds a Start Menu shortcut for notifications. Leave **Add Bratan, bratan-cli
-and wr to my PATH** checked to use those commands in a new terminal.
+and br to my PATH** checked to use those commands in a new terminal.
 
 For a portable copy, extract the entire ZIP and run `bratan.exe` directly.
 Keep the themes and ConPTY files next to it. The portable copy uses the same
@@ -97,9 +97,9 @@ Running processes and unsaved shell state cannot be transferred.
   elevated sessions (`admin\`) migrate independently. An existing session or
   an explicit `BRATAN_LAYOUT_PATH` skips session import. The originals stay in place.
 - Bratan uses its own server pipe and `BRATAN_*` environment variables. Its
-  `wr.exe` alias accepts the same commands as `bratan-cli.exe`. If both products
-  are on PATH, use `bratan-cli` to select Bratan. Re-run `bratan-cli install-hooks`
-  for each harness that has an absolute path to the old executable.
+  `br.exe` alias accepts the same commands as `bratan-cli.exe`. Change scripts
+  that called Bratan as `wr` to use `br` and re-run `bratan-cli install-hooks`
+  for each harness that still calls `wr.exe`.
 
 ### Configuration
 
@@ -291,7 +291,7 @@ Bratan needs Rust stable with the MSVC toolchain, the x64 Windows SDK including 
 the vendored `libghostty-vt`; `scripts\check-zig.ps1` checks the version).
 
 ```powershell
-cargo build                # target\debug\bratan.exe, bratan-cli.exe and wr.exe
+cargo build                # target\debug\bratan.exe, bratan-cli.exe and br.exe
 cargo test --workspace --no-fail-fast -- --test-threads=1
 scripts\dist.ps1 -Profile debug              # portable ZIP only
 scripts\build-installer.ps1 -Profile debug   # ZIP and Setup, requires Inno Setup 7

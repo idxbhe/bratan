@@ -30,7 +30,7 @@ Ours | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction Silent
 # Either CLI name may be in use. Windows allows renaming a running executable.
 $moved = @()
 try {
-    foreach ($name in 'bratan-cli.exe', 'wr.exe') {
+    foreach ($name in 'bratan-cli.exe', 'br.exe') {
         $path = Join-Path $prefix $name
         if (Test-Path -LiteralPath $path) {
             Remove-Item -LiteralPath "$path.old" -ErrorAction SilentlyContinue
