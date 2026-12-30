@@ -891,6 +891,191 @@ fn clicking_and_dragging() {
 }
 
 #[test]
+fn cancelling_a_drag_clears_the_selection_anchor() {
+    let mut v = view();
+    v.on_snapshot(snap(10), &ctx());
+    let t = Instant::now();
+    let press = pointer(MouseAction::Press, 20., 0);
+    let movement = pointer(MouseAction::Motion, 100., 0);
+    let release = pointer(MouseAction::Release, 100., 0);
+    assert_eq!(
+        v.pane_mouse(1, press, t, true),
+        Some(cmd(1, PaneCmd::SetSelection(None)))
+    );
+    assert!(v.pane_mouse(1, movement, t, true).is_some());
+    assert!(v.cancel_drag().is_empty());
+    assert_eq!(v.drag_pane(), None);
+    assert_eq!(v.panes.get_mut(&1).unwrap().sel.drag((1, 1)), None);
+    assert_eq!(v.pane_mouse(1, movement, t, true), None);
+    assert_eq!(v.pane_mouse(1, release, t, true), None);
+    assert_eq!(
+        v.pane_mouse(1, press, t, true),
+        Some(cmd(1, PaneCmd::SetSelection(None)))
+    );
+    v.on_snapshot(snap(11), &ctx());
+    assert_eq!(v.drag_pane(), None);
+    assert_eq!(v.pane_mouse(3, release, t, true), None);
+}
+
+#[test]
+fn cancelled_divider_stays_put_and_can_be_grabbed_again() {
+    let mut v = view();
+    v.on_snapshot(snap(10), &ctx());
+    v.start_divider_drag(0);
+    assert!(!v.drag_divider(300, 120).is_empty());
+    let before = v.visible();
+    assert!(v.cancel_drag().is_empty());
+    assert!(v.drag_divider(600, 120).is_empty());
+    assert_eq!(v.visible(), before);
+    v.start_divider_drag(0);
+    assert!(!v.drag_divider(600, 120).is_empty());
+}
+
+use bratan_proto::{MouseAction, MouseButton, MouseEvent};
+
+fn pointer(action: MouseAction, x: f32, mods: u8) -> MouseEvent {
+    MouseEvent {
+        action,
+        x_px: x,
+        y_px: 60.,
+        button: (action != MouseAction::Motion).then_some(MouseButton::Left),
+        mods: Mods(mods),
+    }
+}
+
+#[test]
+fn tracked_drag_keeps_its_pane_button_and_modifiers() {
+    use MouseAction::{Motion, Press, Release};
+    for button in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
+        let mut v = view();
+        v.on_snapshot(snap(10), &ctx());
+        for pane in v.panes.values_mut() {
+            pane.mouse_tracking = true;
+        }
+        let t = Instant::now();
+        let press = MouseEvent {
+            button: Some(button),
+            ..pointer(Press, 18., Mods::CTRL)
+        };
+        let release = MouseEvent {
+            button: Some(button),
+            ..pointer(Release, 800., 0)
+        };
+        let motion = pointer(Motion, 800., Mods::ALT);
+        for (pane, ev) in [(1, press), (2, motion), (2, release)] {
+            let Some(ClientMsg::Cmd {
+                pane,
+                cmd: PaneCmd::Mouse(report),
+            }) = v.pane_mouse(pane, ev, t, true)
+            else {
+                panic!("missing {ev:?}");
+            };
+            assert_eq!(pane, 1);
+            assert_eq!(
+                (report.action, report.button, report.mods),
+                (ev.action, Some(button), ev.mods)
+            );
+            assert!(report.x_px >= 0. && report.x_px < f32::from(v.panes[&1].cells.0) * 8.);
+        }
+        assert_eq!(v.drag_pane(), None);
+        assert!(matches!(
+            v.pane_mouse(2, motion, t, true),
+            Some(ClientMsg::Cmd {
+                pane: 2,
+                cmd: PaneCmd::Mouse(MouseEvent { button: None, .. })
+            })
+        ));
+        v.pane_mouse(1, press, t, true);
+        let cancel = v.cancel_drag();
+        assert!(matches!(&cancel[..], [ClientMsg::Cmd { pane: 1,
+            cmd: PaneCmd::Mouse(MouseEvent { action: Release, button: Some(b), .. })
+        }] if *b == button));
+        assert_eq!(v.pane_mouse(2, release, t, true), None);
+    }
+}
+
+#[test]
+fn tracking_does_not_steal_a_shift_selection_or_capture_the_wheel() {
+    let mut v = view();
+    v.on_snapshot(snap(10), &ctx());
+    v.panes.get_mut(&1).unwrap().mouse_tracking = true;
+    let t = Instant::now();
+    let down = pointer(MouseAction::Press, 100., Mods::SHIFT);
+    assert_eq!(
+        v.pane_mouse(1, down, t, true),
+        Some(cmd(1, PaneCmd::SetSelection(None)))
+    );
+    assert!(matches!(
+        v.pane_mouse(1, pointer(MouseAction::Motion, 150., 0), t, true),
+        Some(ClientMsg::Cmd {
+            cmd: PaneCmd::SetSelection(Some(_)),
+            ..
+        })
+    ));
+    assert_eq!(
+        v.pane_mouse(1, pointer(MouseAction::Release, 150., 0), t, true),
+        Some(cmd(1, PaneCmd::CopySelection))
+    );
+    let wheel = MouseEvent {
+        button: Some(MouseButton::WheelDown),
+        ..pointer(MouseAction::Press, 100., Mods::CTRL | Mods::ALT)
+    };
+    for pane in [1, 2] {
+        assert!(matches!(v.pane_mouse(pane, wheel, t, false),
+            Some(ClientMsg::Cmd { cmd: PaneCmd::Mouse(m), .. }) if m.mods == wheel.mods && m.button == wheel.button));
+        assert_eq!(v.drag_pane(), None);
+    }
+}
+
+#[test]
+fn copy_on_select_fires_once_per_completed_gesture() {
+    for copy in [false, true] {
+        let mut v = view();
+        v.on_snapshot(snap(10), &ctx());
+        let t = Instant::now();
+        let press = pointer(MouseAction::Press, 20., 0);
+        let release = pointer(MouseAction::Release, 20., 0);
+        let expected = copy.then_some(cmd(1, PaneCmd::CopySelection));
+        for n in 1..=3 {
+            let msg = v.pane_mouse(1, press, t, copy).unwrap();
+            match n {
+                1 => assert_eq!(msg, cmd(1, PaneCmd::SetSelection(None))),
+                2 => assert!(matches!(
+                    msg,
+                    ClientMsg::Cmd {
+                        cmd: PaneCmd::SelectWord { .. },
+                        ..
+                    }
+                )),
+                _ => assert!(matches!(
+                    msg,
+                    ClientMsg::Cmd {
+                        cmd: PaneCmd::SelectLine { .. },
+                        ..
+                    }
+                )),
+            }
+            assert_eq!(
+                v.pane_mouse(1, release, t, copy),
+                if n == 1 { None } else { expected.clone() }
+            );
+            assert_eq!(v.pane_mouse(1, release, t, copy), None);
+        }
+        for mods in [0, Mods::ALT] {
+            let press = pointer(MouseAction::Press, 100. + f32::from(mods) * 10., mods);
+            v.pane_mouse(1, press, t, copy);
+            let motion = pointer(MouseAction::Motion, 800., 0);
+            let msg = v.pane_mouse(2, motion, t, copy);
+            assert!(
+                matches!(msg, Some(ClientMsg::Cmd { pane: 1, cmd: PaneCmd::SetSelection(Some(r)) })
+                if r.rectangle == (mods == Mods::ALT) && r.end.0 == v.panes[&1].cells.0 - 1)
+            );
+            assert_eq!(v.pane_mouse(2, release, t, copy), expected);
+        }
+    }
+}
+
+#[test]
 fn dragging_a_nested_split_sends_the_ratio_drawn_on_screen() {
     let mut v = view();
     let mut g = geom();
@@ -1736,7 +1921,7 @@ fn escape_cancels_a_tab_drag_and_restores_the_order() {
     let (tabs, _) = v.tab_layout();
     v.start_tab_drag(10);
     v.drag_tab(tabs[1].1.x + tabs[1].1.w / 2, tabs[1].1.y + 3);
-    assert_eq!(v.cancel_tab_drag(), mv(10, 1, Some(0)));
+    assert_eq!(v.cancel_drag(), mv(10, 1, Some(0)));
     assert!(!v.dragging_tab());
     assert!(v.drop_tab().is_empty());
 }

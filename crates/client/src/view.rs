@@ -28,6 +28,8 @@ use crate::selection::Selection;
 use crate::settings::{SettingsLayout, SettingsView};
 use crate::titlebar::Caption;
 
+mod pointer;
+
 /// Pixel space of the window: its client size, the font's cell, pane padding and chrome heights.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Geometry {
@@ -308,6 +310,7 @@ pub struct WindowView {
     /// The last press on a sidebar workspace row, for double-click to rename.
     last_ws_press: Option<(WorkspaceId, Instant)>,
     drag: Option<Drag>,
+    pane_drag: Option<pointer::PaneDrag>,
     /// The tab being dragged: along the tab bar (reorder) or over the sidebar (move tab).
     tab_drag: Option<TabDrag>,
     /// First visible slot in the combined terminal and Settings order.
@@ -364,6 +367,7 @@ impl WindowView {
             double_click,
             last_ws_press: None,
             drag: None,
+            pane_drag: None,
             tab_drag: None,
             first_tab: 0,
             last_tab_layout: None,
@@ -1745,6 +1749,14 @@ impl WindowView {
             return msgs; // minimized: leave every shell at its size
         }
         let rects = self.visible();
+        if let Some(pane) = self.drag_pane()
+            && !rects.iter().any(|(p, _)| *p == pane)
+        {
+            let release = self.cancel_drag();
+            if self.snap.pane(pane).is_some_and(|p| p.exit.is_none()) {
+                msgs.extend(release);
+            }
+        }
         self.panes
             .retain(|id, _| rects.iter().any(|(p, _)| p == id));
         for (id, rect) in rects {

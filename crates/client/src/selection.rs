@@ -86,6 +86,17 @@ impl Selection {
         self.anchor = None;
         self.current.take()
     }
+
+    /// Word and line selections are already on the server when the button comes up.
+    pub(crate) fn finish(&mut self) -> bool {
+        let multi_click = self.anchor.is_some() && self.clicks > 1;
+        self.release().is_some() || multi_click
+    }
+
+    pub(crate) fn cancel(&mut self) {
+        self.release();
+        self.last_press = None;
+    }
 }
 
 pub fn set_clipboard(hwnd: HWND, text: &str) {

@@ -1,6 +1,6 @@
 # Bratan 0.6.10 — Perbaikan input terminal
 
-**11 temuan berhasil direproduksi.** Fase 1–3 selesai. Empat temuan fungsional masih terbuka pada fase 4–5. Selidiki latensi secara terpisah pada fase 6. Riwayat pekerjaan sebelumnya tersedia lewat `git show 6cdd678:TODO.md`.
+**11 temuan berhasil direproduksi.** Seluruh temuan fungsional pada fase 1–5 sudah diperbaiki. Latensi dan verifikasi akhir dicatat pada fase 6. Riwayat pekerjaan sebelumnya tersedia lewat `git show 6cdd678:TODO.md`.
 
 ## Hasil validasi ulang
 
@@ -45,17 +45,21 @@ Nomor temuan mengikuti laporan audit. Untuk setiap butir, tambahkan tes regresi 
 
 [App::mouse dan App::on_msg](crates/client/src/app.rs) · [Selection](crates/client/src/selection.rs) · [Drag panel](crates/client/src/view.rs)
 
-- [ ] **#8 Seleksi tersangkut.** Setelah `WM_MOUSELEAVE` tanpa pelepasan yang diterima jendela, gerakan tanpa tombol masih mengirim `SetSelection`. Perilaku sama muncul setelah fokus hilang dan kembali. Tangkap mouse selama drag, periksa status tombol dan bersihkan `mouse_down` serta titik awal seleksi saat batal. Uji pelepasan di luar jendela dan penutupan panel asal. Gerakan berikutnya tidak boleh mengubah seleksi atau clipboard.
-- [ ] **#9 Pembatas panel tersangkut.** Setelah `WM_CAPTURECHANGED`, gerakan tanpa tombol masih mengirim `SetRatio`. Akhiri drag pembatas saat capture atau fokus hilang. Uji bahwa rasio tetap, drag berikutnya berfungsi dan pembatalan drag tab tetap mengembalikan urutannya.
-- [ ] **#11 Copy on select.** Klik ganda dan tiga kali menghasilkan `SelectWord` dan `SelectLine` tanpa `CopySelection`. Drag biasa menyalin dengan benar. Saat opsi aktif, salin sekali setelah seleksi kata, baris, karakter atau persegi panjang berhasil. Uji opsi mati, klik tunggal, seleksi kosong dan drag batal agar teks lama tidak ikut tersalin.
+- [x] **#8 Seleksi tersangkut.** Setelah `WM_MOUSELEAVE` tanpa pelepasan yang diterima jendela, gerakan tanpa tombol masih mengirim `SetSelection`. Perilaku sama muncul setelah fokus hilang dan kembali. Tangkap mouse selama drag, periksa status tombol dan bersihkan `mouse_down` serta titik awal seleksi saat batal. Uji pelepasan di luar jendela dan penutupan panel asal. Gerakan berikutnya tidak boleh mengubah seleksi atau clipboard.
+- [x] **#9 Pembatas panel tersangkut.** Setelah `WM_CAPTURECHANGED`, gerakan tanpa tombol masih mengirim `SetRatio`. Akhiri drag pembatas saat capture atau fokus hilang. Uji bahwa rasio tetap, drag berikutnya berfungsi dan pembatalan drag tab tetap mengembalikan urutannya.
+- [x] **#11 Copy on select.** Klik ganda dan tiga kali menghasilkan `SelectWord` dan `SelectLine` tanpa `CopySelection`. Drag biasa menyalin dengan benar. Saat opsi aktif, salin sekali setelah seleksi kata, baris, karakter atau persegi panjang berhasil. Uji opsi mati, klik tunggal, seleksi kosong dan drag batal agar teks lama tidak ikut tersalin.
+
+**Verifikasi fase 4.** Jendela tersembunyi menerima pesan Windows sintetis. Melepas tombol di luar jendela menyalin sekali. Kehilangan fokus, capture atau status tombol menghentikan drag tanpa menyalin. Penutupan panel melepaskan capture. Setelah pembatalan, pembatas bisa digeser lagi dan tab kembali ke urutan semula. Tes panel juga memastikan seleksi gagal atau kosong tidak menyalin teks lama.
 
 ## Fase 5 — Teruskan mouse ke aplikasi terminal
 
 [Pengiriman mouse klien](crates/client/src/app.rs) · [MouseEvent](crates/proto/src/input.rs) · [Encoder panel](crates/server/src/pane.rs)
 
-- [ ] **#7 Drag dan modifier pada TUI.** Saat Ctrl atau Alt ditahan, klien mengirim `Mods(0)`. Saat drag, gerakan kehilangan identitas tombol. Pada mode 1002 + SGR, ukuran pesan tekan/gerak/lepas adalah 9/0/9 byte. Dengan status tombol lengkap hasilnya 9/10/9 byte.
+- [x] **#7 Drag dan modifier pada TUI.** Saat Ctrl atau Alt ditahan, klien mengirim `Mods(0)`. Saat drag, gerakan kehilangan identitas tombol. Pada mode 1002 + SGR, ukuran pesan tekan/gerak/lepas adalah 9/0/9 byte. Dengan status tombol lengkap hasilnya 9/10/9 byte.
   - Pertahankan panel dan tombol asal sampai pelepasan, teruskan modifier pada klik dan roda, lalu sinkronkan `set_any_button_pressed` dengan status drag. Gunakan penanganan pembatalan fase 4.
   - Uji mode 1000, 1002 dan 1003. Periksa isi laporan SGR saat bergerak dengan dan tanpa tombol, termasuk lintas panel. Pertahankan Shift untuk seleksi lokal, Ctrl+klik tautan dan scroll normal ketika pelacakan mati.
+
+**Verifikasi fase 5.** Tes klien memeriksa tombol kiri, tengah, kanan, Ctrl, Alt, roda, seleksi Shift, perpindahan lintas panel dan pembatalan. Di jendela tersembunyi, Ctrl+drag kanan melewati pembatas tetap mengirim tiga event dengan Ctrl dan tombol kanan ke panel awal. Encoder diuji dengan isi laporan SGR. Mode 1000 hanya melaporkan klik dan roda, 1002 juga melaporkan drag dan 1003 juga melaporkan gerakan tanpa tombol. Identitas tombol pada gerakan sudah cukup untuk menghasilkan laporan drag pada versi libghostty ini. Status tombol juga diselaraskan pada setiap event.
 
 ## Fase 6 — Selidiki latensi dan verifikasi akhir
 

@@ -12,9 +12,9 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Direct3D11::ID3D11ShaderResourceView;
 use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetDoubleClickTime, GetKeyState, GetKeyboardLayout, GetKeyboardState, ReleaseCapture,
-    SetCapture, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent, VK_CONTROL, VK_ESCAPE,
-    VK_F4, VK_MENU, VK_SHIFT, VK_SPACE,
+    GetCapture, GetDoubleClickTime, GetKeyState, GetKeyboardLayout, GetKeyboardState,
+    ReleaseCapture, SetCapture, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent,
+    VK_ESCAPE, VK_F4, VK_MENU, VK_SPACE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DefWindowProcW, DestroyMenu, DestroyWindow, GetCursorPos,
@@ -23,12 +23,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MF_STRING, MessageBoxW, PostMessageW, SC_CLOSE, SC_KEYMENU, SC_MAXIMIZE, SC_MINIMIZE,
     SC_RESTORE, SWP_NOACTIVATE, SWP_NOZORDER, SetCursor, SetWindowPos, SetWindowTextW,
     TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WA_INACTIVE, WM_ACTIVATE, WM_APP,
-    WM_CAPTURECHANGED, WM_DISPLAYCHANGE, WM_HOTKEY, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
-    WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_NCHITTEST,
-    WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSEMOVE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR,
-    WM_SETFOCUS, WM_SETTINGCHANGE, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    WM_CANCELMODE, WM_CAPTURECHANGED, WM_DISPLAYCHANGE, WM_HOTKEY, WM_IME_COMPOSITION,
+    WM_IME_ENDCOMPOSITION, WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP,
+    WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSEMOVE,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETTINGCHANGE, WM_SYSCOMMAND,
+    WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 use windows::core::{PCWSTR, Result};
 use bratan_config::{Action, Config, RightClick};
@@ -354,8 +354,8 @@ pub(crate) struct App {
     next_spin: Instant,
     /// When chrome motion (or `agent-tab-pulse` breathing) next wants a frame.
     next_frame: Instant,
-    /// The pane a selection drag started in.
-    mouse_down: Option<PaneId>,
+    /// This window requested mouse capture for the current drag.
+    captured: bool,
     /// Consume repeats and releases even after the key press dismissed the dialog.
     paste_keys: HashSet<KeyCode>,
     wheel_acc: i32,
@@ -496,6 +496,7 @@ impl App {
             }
         }
         self.sync_visibility();
+        self.sync_drag();
     }
 
     fn sync_visibility(&mut self) {
@@ -1152,19 +1153,39 @@ impl App {
         }
     }
 
-    /// Close one tab, asking first if a shell in it is still running.
-    /// Esc or a lost capture during a tab drag: the tab goes back where it started.
-    fn cancel_tab_drag(&mut self) {
-        let msgs = self.view.cancel_tab_drag();
-        self.send_all(msgs);
-        self.view.end_drag();
-        self.view.release();
+    fn cancel_drag(&mut self) {
+        let msgs = self.view.cancel_drag();
+        self.release_capture();
+        if !msgs.is_empty() {
+            self.send_all(msgs);
+        }
         self.dirty = true;
-        unsafe {
-            let _ = ReleaseCapture();
+    }
+
+    fn release_capture(&mut self) {
+        if std::mem::take(&mut self.captured) && unsafe { GetCapture() } == self.win.hwnd() {
+            unsafe {
+                let _ = ReleaseCapture();
+            }
         }
     }
 
+    fn sync_drag(&mut self) {
+        if self.captured && self.view.drag_button().is_none() {
+            self.release_capture();
+        } else if self.view.drag_pane().is_some_and(|p| {
+            !self.view.panes.contains_key(&p)
+                || self.closing.contains(&p)
+                || self.view.settings().is_some()
+                || self.view.palette().is_some()
+                || self.view.menu().is_some()
+                || self.view.paste_dialog.is_some()
+        }) {
+            self.cancel_drag();
+        }
+    }
+
+    /// Close one tab, asking first if a shell in it is still running.
     fn close_tab(&mut self, tab: TabId) {
         let out = self.view.request_tab_close(tab, &self.spawn_ctx);
         self.run_out(out);
@@ -1198,6 +1219,7 @@ impl App {
     }
 
     fn reconnect(&mut self) {
+        self.cancel_drag();
         self.matcher.reset();
         match attach_with_restart(self.win.hwnd(), &self.pipe_name) {
             Some(link) => {
@@ -1230,9 +1252,22 @@ impl App {
     }
 
     fn mouse(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) {
-        let mut x = i32::from((lparam.0 & 0xffff) as i16);
-        let mut y = i32::from(((lparam.0 >> 16) & 0xffff) as i16);
+        let x = i32::from((lparam.0 & 0xffff) as i16);
+        let y = i32::from(((lparam.0 >> 16) & 0xffff) as i16);
         if msg == WM_MOUSEMOVE {
+            // A missed button-up must not turn later hover into a drag.
+            if let Some(button) = self.view.drag_button() {
+                let held = match button {
+                    MouseButton::Left => wparam.0 & 1 != 0,
+                    MouseButton::Right => wparam.0 & 2 != 0,
+                    MouseButton::Middle => wparam.0 & 16 != 0,
+                    _ => false,
+                };
+                if !held || unsafe { GetCapture() } != self.win.hwnd() {
+                    self.cancel_drag();
+                    return;
+                }
+            }
             // Clear hover on exit even when a modal dialog owns the pointer.
             let mut track = TRACKMOUSEEVENT {
                 cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
@@ -1299,8 +1334,16 @@ impl App {
             }
             return;
         }
-        let shift = unsafe { GetKeyState(i32::from(VK_SHIFT.0)) } < 0;
+        // MK_SHIFT and MK_CONTROL travel with each message, including wheel
+        // notches. Windows has no MK_ALT flag.
+        let shift = wparam.0 & 4 != 0;
+        let ctrl = wparam.0 & 8 != 0;
         let alt = unsafe { GetKeyState(i32::from(VK_MENU.0)) } < 0;
+        let mods = Mods(
+            (u8::from(shift) * Mods::SHIFT)
+                | (u8::from(ctrl) * Mods::CTRL)
+                | (u8::from(alt) * Mods::ALT),
+        );
         if msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL {
             let delta = ((wparam.0 >> 16) & 0xffff) as i16;
             // Wheel coordinates are screen-relative.
@@ -1355,26 +1398,23 @@ impl App {
                 Hit::Pane(p) => Some(p),
                 _ => self.view.focused(),
             };
-            let Some((pane, rect)) =
-                pane.and_then(|p| self.view.panes.get(&p).map(|v| (p, v.rect)))
-            else {
-                return;
-            };
+            let Some(pane) = pane else { return };
             let button = if n > 0 {
                 MouseButton::WheelUp
             } else {
                 MouseButton::WheelDown
             };
-            let pad = self.view.look(pane).pad;
+            let ev = MouseEvent {
+                x_px: pt.x as f32,
+                y_px: pt.y as f32,
+                button: Some(button),
+                action: MouseAction::Press,
+                mods,
+            };
             for _ in 0..n.unsigned_abs() {
-                let ev = MouseEvent {
-                    x_px: (pt.x - rect.x - pad.0) as f32,
-                    y_px: (pt.y - rect.y - pad.1) as f32,
-                    button: Some(button),
-                    action: MouseAction::Press,
-                    mods: Mods(0),
-                };
-                self.send_pane(pane, PaneCmd::Mouse(ev));
+                if let Some(msg) = self.view.pane_mouse(pane, ev, Instant::now(), false) {
+                    self.link.send(msg);
+                }
             }
             return;
         }
@@ -1398,12 +1438,14 @@ impl App {
                     self.view.end_drag();
                     self.view.release();
                     self.dirty = true;
-                    unsafe {
-                        let _ = ReleaseCapture();
-                    }
                 }
                 _ => {}
             }
+            return;
+        }
+        if self.view.drag_pane().is_some()
+            && matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN)
+        {
             return;
         }
         if msg == WM_MOUSEMOVE {
@@ -1420,6 +1462,7 @@ impl App {
         let button = match msg {
             WM_LBUTTONDOWN | WM_LBUTTONUP => Some(MouseButton::Left),
             WM_RBUTTONDOWN | WM_RBUTTONUP => Some(MouseButton::Right),
+            WM_MBUTTONDOWN | WM_MBUTTONUP => Some(MouseButton::Middle),
             _ => None,
         };
         if let Some(button) = button
@@ -1529,11 +1572,6 @@ impl App {
                     self.send_all(msgs);
                     // A press on one of this workspace's tabs may become a drag onto another workspace.
                     self.view.start_sidebar_tab_drag(t);
-                    if self.view.dragging_tab() {
-                        unsafe {
-                            SetCapture(self.win.hwnd());
-                        }
-                    }
                     return;
                 }
                 Hit::Agent(p) => {
@@ -1542,27 +1580,18 @@ impl App {
                 }
                 Hit::Divider(i) => {
                     self.view.start_divider_drag(i);
-                    unsafe {
-                        SetCapture(self.win.hwnd());
-                    }
                     return;
                 }
                 Hit::Tab(t) => {
                     self.send_all(self.view.tab_click(t));
                     // A press on a tab may become a drag along the bar (reorder).
                     self.view.grab_tab(t, x);
-                    unsafe {
-                        SetCapture(self.win.hwnd());
-                    }
                     return;
                 }
                 Hit::TabClose(t) => return self.close_tab(t),
                 Hit::SettingsTab => {
                     let msgs = self.view.grab_settings(x);
                     self.send_all(msgs);
-                    unsafe {
-                        SetCapture(self.win.hwnd());
-                    }
                     return;
                 }
                 Hit::SettingsTabClose => return self.close_settings(),
@@ -1574,96 +1603,50 @@ impl App {
                 _ => return,
             }
         }
-        let pane = self.mouse_down.or(if let Hit::Pane(p) = hit {
-            Some(p)
-        } else {
-            None
+        let pane = self.view.drag_pane().or(match hit {
+            Hit::Pane(p) => Some(p),
+            _ => None,
         });
         let Some(pane) = pane else { return };
-        let (copy_on_select, right_paste) = (
-            self.config.copy_on_select,
-            self.config.right_click_action == RightClick::Paste,
-        );
-        let right_menu = self.config.right_click_action == RightClick::Menu;
-        let (mut open_menu, mut paste) = (false, false);
-        let look = self.view.look(pane);
-        let (m, pad) = (self.fonts.get(look.font).metrics(), look.pad);
-        let Some(pv) = self.view.panes.get_mut(&pane) else {
+        let Some(pv) = self.view.panes.get(&pane) else {
             return;
         };
-        let (ox, oy) = (pv.rect.x + pad.0, pv.rect.y + pad.1);
-        // Ctrl+click on a URL opens it, even when the program in the pane tracks the mouse.
-        if msg == WM_LBUTTONDOWN && unsafe { GetKeyState(i32::from(VK_CONTROL.0)) } < 0 {
-            let (cx, cy) = pixel_to_cell(
-                x.max(ox) as f32,
-                y.max(oy) as f32,
-                (ox as f32, oy as f32),
-                &m,
+        // Ctrl+click on a URL takes priority over application mouse tracking.
+        if msg == WM_LBUTTONDOWN && ctrl {
+            let look = self.view.look(pane);
+            let origin = (
+                (pv.rect.x + look.pad.0) as f32,
+                (pv.rect.y + look.pad.1) as f32,
             );
+            let metrics = self.fonts.get(look.font).metrics();
+            let (cx, cy) = pixel_to_cell(x as f32, y as f32, origin, &metrics);
             if let Some(url) = self.grids.get(&pane).and_then(|g| g.url_at(cx, cy)) {
                 return open_url(&url);
             }
         }
-        if pv.mouse_tracking && !shift {
-            let (button, action) = match msg {
-                WM_LBUTTONDOWN => (Some(MouseButton::Left), MouseAction::Press),
-                WM_LBUTTONUP => (Some(MouseButton::Left), MouseAction::Release),
-                WM_RBUTTONDOWN => (Some(MouseButton::Right), MouseAction::Press),
-                WM_RBUTTONUP => (Some(MouseButton::Right), MouseAction::Release),
-                WM_MBUTTONDOWN => (Some(MouseButton::Middle), MouseAction::Press),
-                WM_MBUTTONUP => (Some(MouseButton::Middle), MouseAction::Release),
-                _ => (None, MouseAction::Motion),
-            };
-            let ev = MouseEvent {
-                x_px: (x - ox) as f32,
-                y_px: (y - oy) as f32,
-                button,
-                action,
-                mods: Mods(0),
-            };
-            return self.send_pane(pane, PaneCmd::Mouse(ev));
-        }
-        x = x.max(ox);
-        y = y.max(oy);
-        let cell = pixel_to_cell(x as f32, y as f32, (ox as f32, oy as f32), &m);
-        let cell = (
-            cell.0.min(pv.cells.0.saturating_sub(1)),
-            cell.1.min(pv.cells.1.saturating_sub(1)),
-        );
-        let mut out = Vec::new();
-        match msg {
-            WM_LBUTTONDOWN => {
-                self.mouse_down = Some(pane);
-                out.push(match pv.sel.press(cell, Instant::now(), alt) {
-                    SelAction::Start => PaneCmd::SetSelection(None),
-                    SelAction::Word { x, y } => PaneCmd::SelectWord { x, y },
-                    SelAction::Line { y } => PaneCmd::SelectLine { y },
-                });
+        if msg == WM_RBUTTONDOWN && (!pv.mouse_tracking || shift) {
+            match self.config.right_click_action {
+                RightClick::Paste => self.paste_into(pane),
+                RightClick::Menu => self.context_menu(pane, x, y),
             }
-            WM_MOUSEMOVE if self.mouse_down.is_some() => {
-                if let Some(r) = pv.sel.drag(cell) {
-                    out.push(PaneCmd::SetSelection(Some(r)));
-                }
-            }
-            WM_LBUTTONUP => {
-                self.mouse_down = None;
-                if pv.sel.release().is_some() && copy_on_select {
-                    out.push(PaneCmd::CopySelection);
-                }
-            }
-            WM_RBUTTONDOWN if right_paste => paste = true,
-            // Only reached without mouse tracking: a program that tracks the mouse got the click above.
-            WM_RBUTTONDOWN if right_menu => open_menu = true,
-            _ => {}
+            return;
         }
-        for c in out {
-            self.send_pane(pane, c);
-        }
-        if paste {
-            self.paste_into(pane);
-        }
-        if open_menu {
-            self.context_menu(pane, x, y);
+        let event = MouseEvent {
+            x_px: x as f32,
+            y_px: y as f32,
+            button,
+            mods,
+            action: match msg {
+                WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => MouseAction::Press,
+                WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP => MouseAction::Release,
+                _ => MouseAction::Motion,
+            },
+        };
+        if let Some(m) =
+            self.view
+                .pane_mouse(pane, event, Instant::now(), self.config.copy_on_select)
+        {
+            self.link.send(m);
         }
     }
 
@@ -1779,7 +1762,7 @@ impl App {
                         let _ = GetKeyboardState(&mut state);
                     }
                     if vk == VK_ESCAPE.0 && self.view.dragging_tab() {
-                        self.cancel_tab_drag();
+                        self.cancel_drag();
                         return Some(LRESULT(0));
                     }
                     if msg == WM_SYSKEYDOWN
@@ -1813,6 +1796,7 @@ impl App {
                         }
                         crate::reload::note_input(self);
                         self.on_key(ev);
+                        self.sync_drag();
                     }
                     return Some(LRESULT(0));
                 }
@@ -1894,6 +1878,9 @@ impl App {
                     }
                 }
                 WM_MOUSELEAVE => {
+                    if self.view.drag_button().is_some() && unsafe { GetCapture() } != hwnd {
+                        self.cancel_drag();
+                    }
                     if let Some(dialog) = &mut self.view.paste_dialog {
                         dialog.hovered = None;
                         dialog.pressed = None;
@@ -1980,15 +1967,7 @@ impl App {
                 WM_SETTINGCHANGE => {
                     self.refresh_animations();
                 }
-                WM_CAPTURECHANGED => {
-                    if self.view.dragging_tab() {
-                        self.cancel_tab_drag();
-                    }
-                    if self.view.pressed().is_some() {
-                        self.view.release();
-                        self.dirty = true;
-                    }
-                }
+                WM_CAPTURECHANGED | WM_CANCELMODE => self.cancel_drag(),
                 WM_SETFOCUS | WM_KILLFOCUS => {
                     if msg == WM_KILLFOCUS {
                         self.matcher.reset();
@@ -1997,7 +1976,7 @@ impl App {
                             dialog.pressed = None;
                         }
                         self.dismiss_settings_list();
-                        self.view.release();
+                        self.cancel_drag();
                         self.ime.end();
                     }
                     self.focused = msg == WM_SETFOCUS;
@@ -2007,6 +1986,16 @@ impl App {
                 | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MBUTTONDOWN | WM_MBUTTONUP => {
                     self.dirty |= self.view.set_caption_hover(None);
                     self.mouse(msg, wparam, lparam);
+                    self.sync_drag();
+                    if !self.captured && self.view.drag_button().is_some() {
+                        unsafe {
+                            SetCapture(hwnd);
+                        }
+                        self.captured = unsafe { GetCapture() } == hwnd;
+                        if !self.captured {
+                            self.cancel_drag();
+                        }
+                    }
                     self.matcher.sync_target(&self.view);
                     return Some(LRESULT(0));
                 }
@@ -2034,6 +2023,7 @@ impl App {
                 }
                 WM_ACTIVATE if (wparam.0 & 0xffff) as u32 == WA_INACTIVE => {
                     self.matcher.reset();
+                    self.cancel_drag();
                     crate::quick::on_deactivate(self, HWND(lparam.0 as *mut _));
                 }
                 WM_DISPLAYCHANGE => crate::quick::replace(self),
@@ -2072,6 +2062,7 @@ impl App {
     fn on_server_msg(&mut self, m: ServerMsg) {
         match m {
             ServerMsg::WindowAttached { workspace } => {
+                self.cancel_drag();
                 self.matcher.reset();
                 self.view.set_workspace(workspace);
                 // Zooms were cleared with the workspace; so go their fonts.
@@ -2131,6 +2122,7 @@ impl App {
             ServerMsg::Welcome { .. } | ServerMsg::VersionMismatch { .. } | ServerMsg::Panes(_) => {
             }
         }
+        self.sync_drag();
         self.matcher.sync_target(&self.view);
     }
 
@@ -2173,16 +2165,15 @@ impl App {
                 if !self.closing.contains(&pane) && self.view.begin_paste(pane, t) {
                     self.matcher.reset();
                     self.ime.end();
-                    self.mouse_down = None;
                     self.caption_down = None;
-                    if self.view.dragging() || self.view.dragging_tab() {
-                        self.cancel_tab_drag();
-                    }
-                    self.view.release();
+                    self.cancel_drag();
                     self.request_redraw();
                 }
             }
             PaneEvent::Exited(code) => {
+                if self.view.drag_pane() == Some(pane) {
+                    self.cancel_drag();
+                }
                 if self.view.focused() == Some(pane) {
                     self.matcher.reset();
                 }
@@ -2434,7 +2425,7 @@ impl App {
             unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetFocus() } == self.win.hwnd();
         if self.focused && !focused {
             self.matcher.reset();
-            self.view.release();
+            self.cancel_drag();
             self.ime.end();
         }
         self.focused = focused;
@@ -5050,7 +5041,7 @@ pub(crate) fn run_with_handoff(quick: bool, handoff: Option<crate::handoff::Sess
         started: Instant::now(),
         next_spin: Instant::now(),
         next_frame: Instant::now(),
-        mouse_down: None,
+        captured: false,
         paste_keys: HashSet::new(),
         wheel_acc: 0,
         tab_wheel_acc: 0,

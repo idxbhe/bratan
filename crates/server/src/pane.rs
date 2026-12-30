@@ -521,6 +521,8 @@ impl Pane {
                 self.selection_changed();
             }
             PaneCmd::SelectWord { x, y } => {
+                // A failed selection must not leave stale text for CopySelection.
+                let _ = self.term.set_selection(None);
                 if let Ok(g) = self.term.grid_ref(viewport(x, y))
                     && let Ok(Some(sel)) = self.term.select_word(SelectWordOptions::new(g))
                 {
@@ -529,6 +531,7 @@ impl Pane {
                 self.selection_changed();
             }
             PaneCmd::SelectLine { y } => {
+                let _ = self.term.set_selection(None);
                 if let Ok(g) = self.term.grid_ref(viewport(0, y))
                     && let Ok(Some(sel)) = self.term.select_line(SelectLineOptions::new(g))
                 {
@@ -539,6 +542,7 @@ impl Pane {
             PaneCmd::CopySelection => {
                 if let Ok(Some(bytes)) =
                     self.term.format_selection_alloc(None, FormatOptions::new())
+                    && !bytes.is_empty()
                 {
                     let _ = self.events.send(PaneEvent::Copied(
                         String::from_utf8_lossy(&bytes).into_owned(),
@@ -672,43 +676,8 @@ impl Pane {
         if !self.mouse_tracking {
             return;
         }
-        let (cols, rows, cw, ch) = self.size;
-        self.mice
-            .set_options_from_terminal(&self.term)
-            .set_size(mouse::EncoderSize {
-                screen_width: u32::from(cols) * cw,
-                screen_height: u32::from(rows) * ch,
-                cell_width: cw,
-                cell_height: ch,
-                padding_top: 0,
-                padding_bottom: 0,
-                padding_right: 0,
-                padding_left: 0,
-            });
-        self.mouse_ev
-            .set_action(match m.action {
-                MouseAction::Press => mouse::Action::Press,
-                MouseAction::Release => mouse::Action::Release,
-                MouseAction::Motion => mouse::Action::Motion,
-            })
-            .set_button(m.button.map(|b| match b {
-                MouseButton::Left => mouse::Button::Left,
-                MouseButton::Middle => mouse::Button::Middle,
-                MouseButton::Right => mouse::Button::Right,
-                MouseButton::WheelUp => mouse::Button::Four,
-                MouseButton::WheelDown => mouse::Button::Five,
-                MouseButton::WheelLeft => mouse::Button::Six,
-                MouseButton::WheelRight => mouse::Button::Seven,
-                MouseButton::X1 => mouse::Button::Eight,
-                MouseButton::X2 => mouse::Button::Nine,
-            }))
-            .set_mods(keymap::mods(m.mods))
-            .set_position(mouse::Position {
-                x: m.x_px,
-                y: m.y_px,
-            });
-        let mut out = Vec::new();
-        if self.mice.encode_to_vec(&self.mouse_ev, &mut out).is_ok() && !out.is_empty() {
+        let out = encode_mouse(&self.term, self.size, &mut self.mice, &mut self.mouse_ev, m);
+        if !out.is_empty() {
             let _ = self.pty.write(&out);
             let _ = self.events.send(PaneEvent::InputWritten {
                 waited: sent.elapsed(),
@@ -728,17 +697,12 @@ impl Pane {
     }
 
     fn set_selection(&mut self, range: Option<SelRange>) {
-        let Some(r) = range else {
-            let _ = self.term.set_selection(None);
-            return;
-        };
-        if let (Ok(a), Ok(b)) = (
-            self.term.grid_ref(viewport(r.start.0, r.start.1)),
-            self.term.grid_ref(viewport(r.end.0, r.end.1)),
-        ) {
-            let sel = Selection::new(a, b, r.rectangle);
-            let _ = self.term.set_selection(Some(&sel));
-        }
+        let selection = range.and_then(|r| {
+            let a = self.term.grid_ref(viewport(r.start.0, r.start.1)).ok()?;
+            let b = self.term.grid_ref(viewport(r.end.0, r.end.1)).ok()?;
+            Some(Selection::new(a, b, r.rectangle))
+        });
+        let _ = self.term.set_selection(selection.as_ref());
     }
 
     fn set_colors(&mut self, fg: (u8, u8, u8), bg: (u8, u8, u8), palette: &[(u8, u8, u8)]) {
@@ -1141,5 +1105,105 @@ mod tests {
             assert_eq!(delay(1, 2, searching) + ms(2), deadline);
             assert!(delay(1, 40, searching).is_zero());
         }
+    }
+}
+
+fn encode_mouse(
+    term: &Terminal<'_, '_>,
+    size: (u16, u16, u32, u32),
+    mice: &mut mouse::Encoder<'_>,
+    mouse_ev: &mut mouse::Event<'_>,
+    m: MouseEvent,
+) -> Vec<u8> {
+    let (cols, rows, cw, ch) = size;
+    mice.set_options_from_terminal(term)
+        .set_any_button_pressed(
+            m.action != MouseAction::Release
+                && matches!(
+                    m.button,
+                    Some(
+                        MouseButton::Left
+                            | MouseButton::Middle
+                            | MouseButton::Right
+                            | MouseButton::X1
+                            | MouseButton::X2
+                    )
+                ),
+        )
+        .set_size(mouse::EncoderSize {
+            screen_width: u32::from(cols) * cw,
+            screen_height: u32::from(rows) * ch,
+            cell_width: cw,
+            cell_height: ch,
+            padding_top: 0,
+            padding_bottom: 0,
+            padding_right: 0,
+            padding_left: 0,
+        });
+    mouse_ev
+        .set_action(match m.action {
+            MouseAction::Press => mouse::Action::Press,
+            MouseAction::Release => mouse::Action::Release,
+            MouseAction::Motion => mouse::Action::Motion,
+        })
+        .set_button(m.button.map(|b| match b {
+            MouseButton::Left => mouse::Button::Left,
+            MouseButton::Middle => mouse::Button::Middle,
+            MouseButton::Right => mouse::Button::Right,
+            MouseButton::WheelUp => mouse::Button::Four,
+            MouseButton::WheelDown => mouse::Button::Five,
+            MouseButton::WheelLeft => mouse::Button::Six,
+            MouseButton::WheelRight => mouse::Button::Seven,
+            MouseButton::X1 => mouse::Button::Eight,
+            MouseButton::X2 => mouse::Button::Nine,
+        }))
+        .set_mods(keymap::mods(m.mods))
+        .set_position(mouse::Position {
+            x: m.x_px,
+            y: m.y_px,
+        });
+    let mut out = Vec::new();
+    if mice.encode_to_vec(mouse_ev, &mut out).is_err() {
+        out.clear();
+    }
+    out
+}
+
+#[test]
+fn sgr_mouse_reports_follow_tracking_mode_and_held_button() {
+    use MouseAction::{Motion, Press, Release};
+    use MouseButton::{Left, WheelUp};
+    for mode in [1000, 1002, 1003] {
+        let mut term = Terminal::new(80, 24).unwrap();
+        term.vt_write(format!("\x1b[?{mode}h\x1b[?1006h").as_bytes());
+        let mut enc = mouse::Encoder::new().unwrap();
+        let mut ev = mouse::Event::new().unwrap();
+        let mut report = |action, button, x, mods| {
+            let m = MouseEvent {
+                action,
+                button,
+                x_px: x,
+                y_px: 17.,
+                mods: Mods(mods),
+            };
+            let bytes = encode_mouse(&term, (80, 24, 8, 16), &mut enc, &mut ev, m);
+            String::from_utf8(bytes).unwrap()
+        };
+        assert_eq!(report(Press, Some(Left), 1., Mods::CTRL), "\x1b[<16;1;2M");
+        assert_eq!(
+            report(Motion, Some(Left), 9., Mods::ALT),
+            if mode == 1000 { "" } else { "\x1b[<40;2;2M" },
+            "mode {mode}"
+        );
+        assert_eq!(report(Release, Some(Left), 9., 0), "\x1b[<0;2;2m");
+        assert_eq!(
+            report(Press, Some(WheelUp), 9., Mods::CTRL | Mods::ALT),
+            "\x1b[<88;2;2M"
+        );
+        assert_eq!(
+            report(Motion, None, 17., 0),
+            if mode == 1003 { "\x1b[<35;3;2M" } else { "" },
+            "mode {mode}"
+        );
     }
 }

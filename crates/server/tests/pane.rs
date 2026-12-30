@@ -331,6 +331,44 @@ fn copy_selection_returns_text() {
 }
 
 #[test]
+fn empty_or_invalid_selection_never_copies_previous_text() {
+    let h = spawn_pane(opts(&emit("print hello"))).unwrap();
+    let mut m = Mirror::default();
+    assert!(pump(&h, &mut m, secs(5), |m, _| m.contains("hello")).0);
+    let y = *m.rows.iter().find(|(_, r)| r.contains("hello")).unwrap().0;
+    for selection in [
+        PaneCmd::SelectWord { x: u16::MAX, y },
+        PaneCmd::SelectLine { y: u16::MAX },
+        PaneCmd::SelectLine { y: y + 1 },
+        PaneCmd::SetSelection(Some(bratan_proto::SelRange {
+            start: (0, y),
+            end: (u16::MAX, y),
+            rectangle: false,
+        })),
+    ] {
+        h.send(PaneCmd::SelectWord { x: 1, y }).unwrap();
+        h.send(PaneCmd::CopySelection).unwrap();
+        h.send(selection).unwrap();
+        h.send(PaneCmd::CopySelection).unwrap();
+        // InputWritten is a barrier for the preceding commands.
+        h.send(PaneCmd::Text("x".into())).unwrap();
+        let (done, events) = pump(&h, &mut m, secs(3), |_, ev| {
+            ev.iter()
+                .any(|e| matches!(e, PaneEvent::InputWritten { .. }))
+        });
+        assert!(done);
+        let copies: Vec<_> = events
+            .into_iter()
+            .filter_map(|e| match e {
+                PaneEvent::Copied(t) => Some(t),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(copies, ["hello"]);
+    }
+}
+
+#[test]
 fn wheel_scrolls_viewport_on_primary_screen() {
     let h = spawn_pane(opts(&emit("flood 200"))).unwrap();
     let mut m = Mirror::default();
