@@ -289,7 +289,8 @@ fn imported_png_paths_support_environment_variables_and_filenames() {
         {"name":"B","commandline":"cmd.exe","icon":"other.PNG"}
     ]}}"#;
     let wt = parse(src, &[], &env).unwrap();
-    let (config, _, _) = bratan_config::wt::plan_import("", &wt, &themes());
+    let (config, _, _) =
+        bratan_config::wt::plan_import("", Path::new("config"), &wt, &themes()).unwrap();
     assert!(config.contains(r"profile-icon = A:C:\Users\u\icons\lab.png"));
     assert!(config.contains("profile-icon = B:other.PNG"));
 }

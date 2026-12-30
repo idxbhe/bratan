@@ -482,11 +482,13 @@ fn decode(bytes: &[u8]) -> (String, Option<(usize, String)>) {
 
 /// Parse `src` as if read from `file`. Bad lines keep their defaults and produce a diagnostic.
 pub fn parse_str(src: &str, file: &Path, themes_dir: &Path) -> (Config, Vec<Diagnostic>) {
-    let mut entries = Vec::new();
-    let mut diags = Vec::new();
-    let mut stack = vec![canon(file)];
-    collect(src, file, &mut stack, &mut entries, &mut diags);
+    parse_entries(collect(src, file), themes_dir)
+}
 
+fn parse_entries(source: Source, themes_dir: &Path) -> (Config, Vec<Diagnostic>) {
+    let Source {
+        entries, mut diags, ..
+    } = source;
     let mut c = Config::default();
     // Theme first, so explicit color keys win regardless of line order.
     if let Some(e) = entries.iter().rev().find(|e| e.key == "theme")
@@ -495,7 +497,6 @@ pub fn parse_str(src: &str, file: &Path, themes_dir: &Path) -> (Config, Vec<Diag
         match theme::apply(&mut c, themes_dir, &e.value) {
             Ok(()) => {
                 c.theme = Some(e.value.clone());
-                c.colors_set = true;
             }
             Err(message) => diags.push(Diagnostic {
                 file: e.file.clone(),
@@ -504,15 +505,24 @@ pub fn parse_str(src: &str, file: &Path, themes_dir: &Path) -> (Config, Vec<Diag
             }),
         }
     }
+    // A reset only releases its own colour override. Invalid lines keep the previous value.
+    let (mut foreground, mut background, mut palette) = (false, false, false);
     for e in entries.iter().filter(|e| e.key != "theme") {
-        if let Err(message) = keys::apply(&mut c, &e.key, &e.value) {
-            diags.push(Diagnostic {
+        match keys::apply(&mut c, &e.key, &e.value) {
+            Ok(()) => match e.key.as_str() {
+                "foreground" => foreground = !e.value.is_empty(),
+                "background" => background = !e.value.is_empty(),
+                "palette" => palette = !e.value.is_empty(),
+                _ => {}
+            },
+            Err(message) => diags.push(Diagnostic {
                 file: e.file.clone(),
                 line: e.line,
                 message,
-            });
+            }),
         }
     }
+    c.colors_set = c.theme.is_some() || foreground || background || palette;
     // After every line, so `quick-terminal = false` wins over a later `keybind = global:...`.
     if !c.quick_terminal {
         c.quick_terminal_hotkey = None;
@@ -520,27 +530,42 @@ pub fn parse_str(src: &str, file: &Path, themes_dir: &Path) -> (Config, Vec<Diag
     (c, diags)
 }
 
-pub(crate) struct Entry {
-    pub(crate) file: PathBuf,
-    pub(crate) line: usize,
-    pub(crate) key: String,
+struct Entry {
+    file: PathBuf,
+    line: usize,
+    key: String,
     value: String,
 }
 
 const MAX_INCLUDE_DEPTH: usize = 8;
 
-pub(crate) fn collect(
-    src: &str,
-    file: &Path,
-    stack: &mut Vec<PathBuf>,
-    out: &mut Vec<Entry>,
-    diags: &mut Vec<Diagnostic>,
-) {
+#[derive(Default)]
+struct Source {
+    entries: Vec<Entry>,
+    diags: Vec<Diagnostic>,
+    // Ordinary loads can use a partial config. Imports need the complete list of profiles.
+    include_error: Option<Diagnostic>,
+}
+
+impl Source {
+    fn report_include_error(&mut self, diagnostic: Diagnostic) {
+        self.include_error.get_or_insert_with(|| diagnostic.clone());
+        self.diags.push(diagnostic);
+    }
+}
+
+fn collect(src: &str, file: &Path) -> Source {
+    let mut source = Source::default();
+    collect_into(src, file, &mut vec![canon(file)], &mut source);
+    source
+}
+
+fn collect_into(src: &str, file: &Path, stack: &mut Vec<PathBuf>, out: &mut Source) {
     for line in parse::lines(src) {
         let line = match line {
             Ok(l) => l,
             Err((no, message)) => {
-                diags.push(Diagnostic {
+                out.diags.push(Diagnostic {
                     file: file.into(),
                     line: no,
                     message,
@@ -549,7 +574,7 @@ pub(crate) fn collect(
             }
         };
         if line.key != "config-file" {
-            out.push(Entry {
+            out.entries.push(Entry {
                 file: file.into(),
                 line: line.no,
                 key: line.key.into(),
@@ -562,26 +587,35 @@ pub(crate) fn collect(
             None => (false, line.value),
         };
         let inc = file.parent().unwrap_or(Path::new(".")).join(rel);
-        let mut report = |message: String| {
-            diags.push(Diagnostic {
-                file: file.into(),
-                line: line.no,
-                message,
-            })
+        let report = |message: String| Diagnostic {
+            file: file.into(),
+            line: line.no,
+            message,
         };
-        if stack.contains(&canon(&inc)) {
-            report(format!("config-file cycle: {}", inc.display()));
+        let canonical = canon(&inc);
+        if stack.contains(&canonical) {
+            out.report_include_error(report(format!("config-file cycle: {}", inc.display())));
         } else if stack.len() > MAX_INCLUDE_DEPTH {
-            report("config-file nesting too deep".into());
+            out.report_include_error(report("config-file nesting too deep".into()));
         } else {
-            match std::fs::read_to_string(&inc) {
-                Ok(s) => {
-                    stack.push(canon(&inc));
-                    collect(&s, &inc, stack, out, diags);
+            match std::fs::read(&inc) {
+                Ok(bytes) => {
+                    let (s, warning) = decode(&bytes);
+                    if let Some((line, message)) = warning {
+                        out.report_include_error(Diagnostic {
+                            file: inc.clone(),
+                            line,
+                            message,
+                        });
+                    }
+                    stack.push(canonical);
+                    collect_into(&s, &inc, stack, out);
                     stack.pop();
                 }
-                Err(_) if optional => {}
-                Err(e) => report(format!("config-file {}: {e}", inc.display())),
+                Err(e) if optional && e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    out.report_include_error(report(format!("config-file {}: {e}", inc.display())))
+                }
             }
         }
     }

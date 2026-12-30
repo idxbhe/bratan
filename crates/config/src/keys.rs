@@ -49,14 +49,8 @@ pub fn apply(c: &mut Config, key: &str, value: &str) -> Result<(), String> {
         "ui-font-size" => set!(ui_font_size, |v: &str| num(v)
             .filter(|n| *n > 0.0)
             .ok_or_else(|| bad(v))),
-        "background" => {
-            set!(background, rgb);
-            c.colors_set = !value.is_empty();
-        }
-        "foreground" => {
-            set!(foreground, rgb);
-            c.colors_set = !value.is_empty();
-        }
+        "background" => set!(background, rgb),
+        "foreground" => set!(foreground, rgb),
         "cursor-color" => set!(cursor_color, |v| rgb(v).map(Some)),
         "cursor-text" => set!(cursor_text, |v| rgb(v).map(Some)),
         "selection-background" => set!(selection_background, |v| rgb(v).map(Some)),
@@ -68,7 +62,6 @@ pub fn apply(c: &mut Config, key: &str, value: &str) -> Result<(), String> {
                 let (i, col) = value.split_once('=').ok_or_else(|| bad(value))?;
                 let i: u8 = i.trim().parse().map_err(|_| bad(value))?;
                 c.palette[i as usize] = rgb(col.trim())?;
-                c.colors_set = true;
             }
         }
         "background-opacity" => {

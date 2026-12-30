@@ -82,8 +82,7 @@ pub fn unset(src: &str, key: &str) -> String {
 pub fn origins(path: &Path, keys: &[(&str, Which)]) -> Vec<Origin> {
     let mut entries = Vec::new();
     if let Ok(src) = read(path) {
-        let mut stack = vec![crate::canon(path)];
-        crate::collect(&src, path, &mut stack, &mut entries, &mut Vec::new());
+        entries = crate::collect(&src, path).entries;
     }
     let me = crate::canon(path);
     keys.iter()
@@ -188,6 +187,14 @@ fn lock_writer(path: &Path) -> Result<File> {
 
 /// Read the file fresh, apply `edit`, and replace the file atomically in its own encoding.
 pub fn write(path: &Path, edit: impl FnOnce(&str) -> String) -> Result<()> {
+    try_write(path, |src| Ok((edit(src), ())))
+}
+
+/// Plan an edit under the writer lock. On failure leave the original file untouched.
+pub(crate) fn try_write<T>(
+    path: &Path,
+    edit: impl FnOnce(&str) -> Result<(String, T)>,
+) -> Result<T> {
     // Write through a symlinked config (dotfiles) rather than replacing the link with a file.
     let resolved = fs::canonicalize(path).ok();
     let path = resolved.as_deref().unwrap_or(path);
@@ -204,7 +211,7 @@ pub fn write(path: &Path, edit: impl FnOnce(&str) -> String) -> Result<()> {
     }
     let original = read_bytes(path)?;
     let (src, enc) = decode(original.as_deref())?;
-    let text = edit(&src);
+    let (text, result) = edit(&src)?;
     let bytes: Vec<u8> = match enc {
         Encoding::Utf8 => text.into_bytes(),
         Encoding::Utf16Le => [0xFF, 0xFE]
@@ -232,5 +239,5 @@ pub fn write(path: &Path, edit: impl FnOnce(&str) -> String) -> Result<()> {
     if r.is_err() {
         let _ = fs::remove_file(&tmp);
     }
-    r
+    r.map(|()| result)
 }

@@ -344,6 +344,28 @@ fn global_background_opacity_overrides_wt_profile_opacity() {
 }
 
 #[test]
+fn resetting_the_background_does_not_restore_a_wt_scheme_over_an_explicit_foreground() {
+    let wt = wt();
+    let config = PathBuf::from("config");
+    let themes = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/themes");
+    for text in [
+        "foreground = #112233\nbackground =\n",
+        "background =\nforeground = #112233\n",
+        "theme = Dracula\nforeground = #112233\nbackground =\n",
+    ] {
+        let (c, d) = bratan_config::parse_str(text, &config, &themes);
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(c.foreground, Rgb(0x11, 0x22, 0x33));
+        let merged = merge(Some(&wt), Vec::new, &c);
+        assert!(merged.profiles.iter().all(|p| p.scheme.is_none()));
+        let reset = format!("{text}theme =\nforeground =\n");
+        let (c, _) = bratan_config::parse_str(&reset, &config, &themes);
+        let merged = merge(Some(&wt), Vec::new, &c);
+        assert!(merged.profiles.iter().any(|p| p.scheme.as_deref() == Some("Mine")));
+    }
+}
+
+#[test]
 fn global_theme_overrides_wt_profile_scheme() {
     let mut s = wt().unwrap();
     for p in &mut s.profiles {

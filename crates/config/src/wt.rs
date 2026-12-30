@@ -598,15 +598,26 @@ fn theme_text(s: &Scheme) -> String {
     out
 }
 
-/// The config `src` with `wt`'s profiles added (wt-profiles spec §4), the report, and the theme files
-/// (name, text) for schemes only WT has. Running it on its own output changes nothing.
+/// Updated config, import report, and theme files (name, text) for schemes only WT has.
+pub type ImportPlan = (String, ImportReport, Vec<(String, String)>);
+
+/// Resolve includes relative to the config being edited. A partial profile list cannot
+/// safely tell us whether importing a profile or setting the default would override one.
 pub fn plan_import(
     src: &str,
+    config: &Path,
     wt: &WtSettings,
     themes_dir: &Path,
-) -> (String, ImportReport, Vec<(String, String)>) {
+) -> std::io::Result<ImportPlan> {
     use crate::edit::{Which, append, set};
-    let (cfg, _) = crate::parse_str(src, Path::new("config"), themes_dir);
+    let source = crate::collect(src, config);
+    if let Some(d) = source.include_error {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("{}:{}: {}", d.file.display(), d.line, d.message),
+        ));
+    }
+    let (cfg, _) = crate::parse_entries(source, themes_dir);
     let mut out = src.to_string();
     let mut report = ImportReport::default();
     let mut themes: Vec<(String, String)> = Vec::new();
@@ -679,19 +690,16 @@ pub fn plan_import(
     // The imported list replaces both sources it came from: WT's settings and Bratan's own detection.
     out = set(&out, "profile-detect", "false", Which::Last);
     out = set(&out, "windows-terminal-profiles", "false", Which::Last);
-    (out, report, themes)
+    Ok((out, report, themes))
 }
 
 /// Import `wt` into the config at `config`, writing new theme files to the `themes` folder beside it.
 /// An existing theme file is never replaced.
 pub fn import(config: &Path, themes_dir: &Path, wt: &WtSettings) -> std::io::Result<ImportReport> {
-    let mut result = None;
-    crate::edit::write(config, |src| {
-        let (out, report, themes) = plan_import(src, wt, themes_dir);
-        result = Some((report, themes));
-        out
+    let (mut report, themes) = crate::edit::try_write(config, |src| {
+        let (out, report, themes) = plan_import(src, config, wt, themes_dir)?;
+        Ok((out, (report, themes)))
     })?;
-    let (mut report, themes) = result.expect("write calls the edit");
     let dir = config.parent().unwrap_or(Path::new(".")).join("themes");
     for (name, text) in themes {
         let path = dir.join(&name);

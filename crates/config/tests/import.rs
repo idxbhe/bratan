@@ -2,7 +2,11 @@
 use std::path::{Path, PathBuf};
 
 use bratan_config::Rgb;
-use bratan_config::wt::{ImportOutcome, Scheme, WtProfile, WtSettings, import, plan_import};
+use bratan_config::wt::{ImportOutcome, ImportPlan, Scheme, WtProfile, WtSettings, import};
+
+fn plan_import(src: &str, wt: &WtSettings, themes_dir: &Path) -> ImportPlan {
+    bratan_config::wt::plan_import(src, Path::new("config"), wt, themes_dir).unwrap()
+}
 
 fn themes() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/themes")
@@ -155,6 +159,60 @@ fn tmp(name: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
+}
+
+#[test]
+fn import_respects_profiles_and_defaults_in_relative_includes() {
+    let dir = tmp("relative");
+    let config = dir.join("config");
+    assert_ne!(dir, std::env::current_dir().unwrap());
+    let include = dir.join("work.inc");
+    let original = "profile = Work:mine.exe\ndefault-profile = Work\n";
+    std::fs::write(&include, original).unwrap();
+    std::fs::write(&config, "config-file = work.inc\nconfig-file = ?absent.inc\n").unwrap();
+    let settings = WtSettings {
+        profiles: vec![prof("Work", "wt.exe"), prof("Extra", "extra.exe")],
+        default: Some("Extra".into()),
+        ..WtSettings::default()
+    };
+    let report = import(&config, &themes(), &settings).unwrap();
+    assert_eq!(report.imported(), 1);
+    assert_eq!(outcome(&report, "Work"), &ImportOutcome::Exists);
+    assert_eq!(outcome(&report, "Extra"), &ImportOutcome::Imported);
+    let (cfg, diagnostics) = bratan_config::load(&config, &themes());
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(cfg.default_profile.as_deref(), Some("Work"));
+    assert_eq!(
+        cfg.profiles,
+        [("Work".into(), "mine.exe".into()), ("Extra".into(), "extra.exe".into())]
+    );
+    let once = std::fs::read(&config).unwrap();
+    assert_eq!(import(&config, &themes(), &settings).unwrap().imported(), 0);
+    assert_eq!(std::fs::read(&config).unwrap(), once);
+    assert_eq!(std::fs::read_to_string(&include).unwrap(), original);
+    for bytes in [
+        format!("\u{feff}{original}").encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>(),
+        format!("\u{feff}{original}").encode_utf16().flat_map(u16::to_be_bytes).collect(),
+    ] {
+        std::fs::write(&include, &bytes).unwrap();
+        assert_eq!(import(&config, &themes(), &settings).unwrap().imported(), 0);
+        assert_eq!(std::fs::read(&config).unwrap(), once);
+        assert_eq!(std::fs::read(&include).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn a_broken_required_include_aborts_import_before_writing_config_or_themes() {
+    let dir = tmp("required");
+    let config = dir.join("config");
+    let original = "# keep this\nconfig-file = nested.inc\n";
+    std::fs::write(&config, original).unwrap();
+    std::fs::write(dir.join("nested.inc"), "config-file = missing.inc\n").unwrap();
+    let error = import(&config, &themes(), &wt()).unwrap_err().to_string();
+    assert!(error.contains("nested.inc") && error.contains("missing.inc"), "{error}");
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), original);
+    assert!(!dir.join("themes").exists());
+    assert!(!dir.join("config.tmp").exists());
 }
 
 #[test]

@@ -722,6 +722,7 @@ fn paste_warning_mouse_and_keyboard_edits_survive_reopening_the_config() {
         cfg = loaded;
     }
     std::fs::remove_file(path).unwrap();
+    std::fs::remove_file(dir.join("config.bratan.lock")).unwrap();
     std::fs::remove_dir(dir).unwrap();
 }
 

@@ -240,6 +240,42 @@ fn tmp(name: &str, bytes: &[u8]) -> PathBuf {
 }
 
 #[test]
+fn included_files_use_the_same_decoding_and_override_order_as_main_files() {
+    let text = "font-size = 19\n";
+    for bytes in [
+        text.as_bytes().to_vec(),
+        format!("\u{feff}{text}").into_bytes(),
+        format!("\u{feff}{text}").encode_utf16().flat_map(u16::to_le_bytes).collect(),
+        format!("\u{feff}{text}").encode_utf16().flat_map(u16::to_be_bytes).collect(),
+    ] {
+        let included = tmp("included", &bytes);
+        let parent = included.with_file_name("parent");
+        std::fs::write(&parent, "font-size = 12\nconfig-file = config\n").unwrap();
+        for path in [&included, &parent] {
+            let (cfg, d) = load(path, &themes());
+            assert!(d.is_empty(), "{d:?}");
+            assert_eq!(cfg.font_size, 19.0);
+        }
+        std::fs::write(&parent, "config-file = config\nfont-size = 14\n").unwrap();
+        assert_eq!(load(&parent, &themes()).0.font_size, 14.0);
+    }
+}
+
+#[test]
+fn optional_includes_report_read_and_encoding_errors_at_the_source() {
+    let included = tmp("bad-include", b"font-size = 19\nfont-family = Caf\xe9\n");
+    let parent = included.with_file_name("parent");
+    std::fs::write(&parent, "config-file = ?config\nconfig-file = ?.\n").unwrap();
+    let (cfg, d) = load(&parent, &themes());
+    assert_eq!(cfg.font_size, 19.0);
+    assert_eq!(d.len(), 2, "{d:?}");
+    assert_eq!((&d[0].file, d[0].line), (&included, 2));
+    assert!(d[0].message.contains("UTF-8"));
+    assert_eq!((&d[1].file, d[1].line), (&parent, 2));
+    assert!(d[1].message.contains("config-file"));
+}
+
+#[test]
 fn utf16_config_from_notepad_parses() {
     let mut bytes = vec![0xFF, 0xFE];
     for u in "font-size = 15
@@ -484,6 +520,31 @@ fn theme_or_colour_keys_mark_colours_set() {
             .0
             .colors_set
     );
+}
+
+#[test]
+fn resetting_one_colour_preserves_other_explicit_colours_and_the_theme() {
+    for theme in ["", "theme = Dracula\n"] {
+        for lines in [
+            "foreground = #112233\nbackground =\n",
+            "background =\nforeground = #112233\n",
+        ] {
+            let (c, d) = parse_str(&format!("{theme}{lines}"), p(), &themes());
+            assert!(d.is_empty(), "{d:?}");
+            assert_eq!(c.foreground, Rgb(0x11, 0x22, 0x33));
+            assert!(c.colors_set);
+        }
+    }
+    for lines in [
+        "theme = Dracula\nforeground =\nbackground =\npalette =\n",
+        "background = #112233\nforeground =\n",
+        "palette = 2=#112233\nforeground =\nbackground =\n",
+        "foreground = #ffffff\nforeground = bad\n",
+    ] {
+        assert!(parse_str(lines, p(), &themes()).0.colors_set, "{lines}");
+    }
+    let all_reset = "theme = Dracula\nforeground = #112233\nbackground = #112233\npalette = 2=#112233\ntheme =\nforeground =\nbackground =\npalette =\n";
+    assert!(!parse_str(all_reset, p(), &themes()).0.colors_set);
 }
 
 #[test]
