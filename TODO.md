@@ -79,5 +79,34 @@ Ulangi tes berikut tiga kali secara berurutan dengan pengaturan debug di [AGENTS
 cargo test --offline --locked --workspace --test session -- --test-threads=1 --exact --nocapture remote_input_round_trip_is_fast
 ```
 
-- [ ] **Cari sumber keterlambatan.** Pada sampel 13,1754 ms, waktu tunggu di panel hanya 0,0303 ms. Ukur antrean klien, pengiriman pipe, pemrosesan server dan penerimaan balasan pada sampel yang sama. Bandingkan kondisi diam dan output padat. Catat semua percobaan serta beban mesin sebelum menyimpulkan penyebab.
+- [x] **Cari sumber keterlambatan.** Pada sampel 13,1754 ms, waktu tunggu di panel hanya 0,0303 ms. Ukur antrean klien, pengiriman pipe, pemrosesan server dan penerimaan balasan pada sampel yang sama. Bandingkan kondisi diam dan output padat. Catat semua percobaan serta beban mesin sebelum menyimpulkan penyebab.
 - [ ] **Verifikasi akhir.** Jalankan `.\scripts\test.ps1 Functional` lalu `.\scripts\test.ps1 Performance` berurutan di target debug standar. Pertahankan ambang asli. Catat hasil, tes yang diabaikan dan kegagalan yang masih berulang. Uji manual perpindahan fokus saat mengetik dengan IME, pelepasan mouse di luar jendela dan drag pada TUI. Jalankan `git diff --check`.
+
+### Hasil fase 6 setelah `0f62d41`
+
+Tiga percobaan awal menggunakan perintah di atas. Selanjutnya, enam percobaan memakai pencatat waktu sementara dalam proses yang sama, dengan satu permintaan aktif dan 50 sampel per percobaan. Kondisi diam menjalankan `cmd.exe /d /q /k`, kondisi padat menjalankan `emit-seq flood`. CPU adalah rata-rata seluruh mesin (4 prosesor logis) selama perintah Cargo, termasuk kompilasi 7,74 detik pada percobaan pertama. Pencatat waktu sudah dilepas. Semua ambang pengujian tetap.
+
+| Percobaan | CPU | P99 (ms) | Maksimum (ms) | Hasil |
+| --- | ---: | ---: | ---: | --- |
+| Padat 1 | 28,2% | 9,5264 | 21,7874 | Gagal keduanya |
+| Padat 2 | 72,6% | 1,8144 | 1,8208 | Lulus |
+| Padat 3 | 79,7% | 1,4394 | 2,0160 | Lulus |
+| Ukur diam 1 | 45,7% | 2,7417 | 15,7671 | Gagal maksimum |
+| Ukur padat 1 | 73,7% | 1,9887 | 2,2928 | Lulus |
+| Ukur diam 2 | 29,7% | 0,7443 | 1,3376 | Lulus |
+| Ukur padat 2 | 69,7% | 0,8268 | 1,3192 | Lulus |
+| Ukur diam 3 | 17,4% | 4,0695 | 16,0260 | Gagal keduanya |
+| Ukur padat 3 | 66,8% | 3,2735 | 5,4103 | Gagal P99 |
+
+Rincian berikut dalam mikrodetik dan dibulatkan ke bawah. Setiap baris mengikuti satu permintaan. Klien tes menulis langsung tanpa antrean kirim. Durasi pipe mencakup serialisasi, penjadwalan dan pembacaan sampai pesan terurai. Kolom penerusan mencakup perjalanan dari penulisan PTY sampai `forward_event` di server. Kolom terakhir mencakup antrean penerima klien dan pemrosesan sampai `pump_until` kembali.
+
+| Sampel | Siapkan | Pipe masuk | Dispatch server | Antre panel | Tulis PTY | Penerusan | Antre penulis | Pipe keluar | Klien |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Diam 1 maks. | 5 | 78 | 30 | 27 | 11 | 3943 | 28 | 70 | 11573 |
+| Diam 3 maks. | 5 | 50 | 47 | 1001 | 75 | 14662 | 20 | 57 | 106 |
+| Padat 3 P99 | 6 | 81 | 41 | 28 | 12 | 2087 | 599 | 177 | 242 |
+| Padat 3 maks. | 6 | 69 | 42 | 34 | 11 | 1348 | 34 | 79 | 3786 |
+
+**Kesimpulan sementara.** Keterlambatan terbesar berpindah antara penerusan event dan penerimaan klien, termasuk saat diam. Pada percobaan awal padat 1, waktu panel sendiri mencapai 21,0605 ms pada sampel maksimum. Tidak ada satu penyebab yang konsisten. Untuk memisahkan waktu tunggu thread dan biaya pemrosesan, ukur waktu pengambilan event oleh thread penerus, pemrosesan `Ev::Pane` oleh loop server dan pengambilan balasan oleh klien.
+
+**Verifikasi akhir otomatis.** `.\scripts\test.ps1 Functional` meluluskan 861 tes dan melewati empat tes kinerja. Tujuh tes diabaikan, dua untuk delegasi COM dan lima untuk WSL. `.\scripts\test.ps1 Performance` meluluskan tiga dari empat tes. Tanpa pencarian, P99 panel 0,3433 ms dan maksimum 0,5140 ms. Dengan pencarian, hasilnya 0,3991 ms dan 3,9434 ms. `remote_input_round_trip_is_fast` gagal pada P99 6,3096 ms (waktu panel 0,0360 ms), maksimum 6,5993 ms (waktu panel 0,0720 ms). Clippy pada target terkait, rustfmt pada berkas yang diubah dan `git diff --check` lulus. Uji jendela tersembunyi memakai pesan sintetis, termasuk teks IME setelah perpindahan panel. Verifikasi manual dengan IME dan mouse fisik serta aplikasi TUI masih terbuka.
