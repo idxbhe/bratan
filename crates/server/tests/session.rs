@@ -262,6 +262,77 @@ fn attach_window_creates_workspace_and_snapshot() {
 }
 
 #[test]
+fn creating_a_workspace_attaches_only_the_requester_in_either_order() {
+    for b_first in [true, false] {
+        let pipe = unique();
+        let server = spawn_server_thread(&pipe).unwrap();
+        let mut a = Client::gui(&pipe);
+        let mut b = Client::gui(&pipe);
+        assert_eq!(a.attach_window(None), 1);
+        let create = ClientMsg::Model(ModelCmd::NewWorkspace {
+            attach: true,
+            name: Some("A".into()),
+            root_dir: None,
+            profile: "test".into(),
+            layout: "single".into(),
+            spawn: spawn("cmd.exe /k"),
+        });
+        // Leave B's snapshot queued on A's connection when B wins the race.
+        let (a_ws, b_ws) = if b_first {
+            assert_eq!(b.attach_window(None), 2);
+            assert_eq!(a.attach(create), 3);
+            (3, 2)
+        } else {
+            assert_eq!(a.attach(create), 2);
+            // A's old workspace is now detached and available to B.
+            assert_eq!(b.attach_window(None), 1);
+            (2, 1)
+        };
+        for client in [&mut a, &mut b] {
+            client.send(ClientMsg::List);
+            loop {
+                match client.next(secs(5)).expect("list barrier") {
+                    ServerMsg::Panes(_) => break,
+                    ServerMsg::Snapshot(_) => {}
+                    m => panic!("unexpected workspace change: {m:?}"),
+                }
+            }
+            let created = client.snap.workspace(a_ws).unwrap();
+            assert_eq!(created.name, "A");
+            assert!(created.attached && client.snap.workspace(b_ws).unwrap().attached);
+        }
+        assert_eq!((a.ws, b.ws), (a_ws, b_ws));
+        drop((a, b));
+        stop_and_join(&pipe, server);
+    }
+}
+
+#[test]
+fn failed_or_background_creation_leaves_the_window_on_its_workspace() {
+    let pipe = unique();
+    let server = spawn_server_thread(&pipe).unwrap();
+    let mut a = Client::gui(&pipe);
+    let home = a.attach_window(None);
+    let create = |attach, layout: &str| ModelCmd::NewWorkspace {
+        attach,
+        name: Some("configured".into()),
+        root_dir: None,
+        profile: "test".into(),
+        layout: layout.into(),
+        spawn: spawn("cmd.exe /k"),
+    };
+    assert!(a.model(create(true, "bad")).unwrap_err().contains("layout"));
+    assert_eq!(a.ws, home);
+    a.model(create(false, "single")).unwrap();
+    assert_eq!(a.ws, home);
+    assert!(a.snap.workspace(home).unwrap().attached);
+    assert_eq!(a.snap.workspaces.len(), 2);
+    assert!(!a.snap.workspaces[1].attached);
+    drop(a);
+    stop_and_join(&pipe, server);
+}
+
+#[test]
 fn snapshot_broadcast_preserves_handoff_order_for_windows_and_watchers() {
     let pipe = unique();
     let server = spawn_server_thread(&pipe).unwrap();
@@ -1078,6 +1149,7 @@ fn moving_the_last_tab_takes_the_window_with_it() {
     let (tab, _) = a.new_tab("cmd.exe /k");
     let new_ws = |a: &mut Client, name: &str| {
         a.model(ModelCmd::NewWorkspace {
+            attach: false,
             name: Some(name.into()),
             root_dir: None,
             profile: "test".into(),
@@ -1171,6 +1243,7 @@ fn layout_survives_server_restart() {
     })
     .unwrap();
     a.model(ModelCmd::NewWorkspace {
+        attach: false,
         name: Some("web".into()),
         root_dir: None,
         profile: "test".into(),
@@ -1527,6 +1600,7 @@ fn ask_notifies_last_focused_window_when_workspace_detached() {
     let ws1 = a.attach_window(None);
     let (_, pane) = a.new_tab("cmd.exe /k");
     a.model(ModelCmd::NewWorkspace {
+        attach: false,
         name: None,
         root_dir: None,
         profile: "x".into(),

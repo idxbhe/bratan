@@ -22,6 +22,7 @@ const COLORS: [u32; 8] = [
 pub enum Effect {
     Spawn { pane: PaneId, spawn: SpawnOpts },
     Kill(PaneId),
+    AttachWorkspace(WorkspaceId),
 }
 
 pub struct Model {
@@ -274,6 +275,7 @@ impl Model {
         let mut fx = Vec::new();
         match cmd {
             ModelCmd::NewWorkspace {
+                attach,
                 name,
                 root_dir,
                 profile,
@@ -308,6 +310,9 @@ impl Model {
                         grow(self, p2, Axis::Vertical, &mut fx);
                     }
                     _ => {}
+                }
+                if attach {
+                    fx.push(Effect::AttachWorkspace(ws));
                 }
             }
             ModelCmd::CloseWorkspace(id) => {

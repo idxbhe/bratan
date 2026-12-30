@@ -69,6 +69,7 @@ fn ws0(m: &Model) -> WorkspaceId {
 
 fn new_ws(m: &mut Model, name: &str, layout: &str) -> Vec<Effect> {
     m.apply(ModelCmd::NewWorkspace {
+        attach: false,
         name: Some(name.into()),
         root_dir: None,
         profile: "pwsh".into(),
@@ -230,6 +231,7 @@ fn close_last_workspace_leaves_empty_default() {
     fx.sort_by_key(|e| match e {
         Effect::Kill(p) => *p,
         Effect::Spawn { pane, .. } => *pane,
+        Effect::AttachWorkspace(_) => panic!("closing cannot attach a new workspace"),
     });
     assert_eq!(fx, vec![Effect::Kill(p1), Effect::Kill(p2)]);
     let s = m.snapshot();
@@ -289,6 +291,7 @@ fn new_workspace_applies_layout_presets() {
     for (layout, panes) in [("single", 1), ("cols", 2), ("rows", 2), ("grid", 4)] {
         let fx = m
             .apply(ModelCmd::NewWorkspace {
+                attach: true,
                 name: Some(layout.into()),
                 root_dir: Some("C:/src".into()),
                 profile: "pwsh".into(),
@@ -305,6 +308,7 @@ fn new_workspace_applies_layout_presets() {
         );
         let s = m.snapshot();
         let w = s.workspaces.iter().find(|w| w.name == layout).unwrap();
+        assert_eq!(fx.last(), Some(&Effect::AttachWorkspace(w.id)));
         let tab = s.tab(w.tabs[0]).unwrap();
         assert_eq!(tab.root.leaves().len(), panes, "{layout}");
         assert_eq!(w.root_dir.as_deref(), Some("C:/src"));
@@ -432,6 +436,7 @@ fn unknown_ids_are_errors_not_panics() {
         ModelCmd::Equalize(999),
         ModelCmd::ToggleZoom(999),
         ModelCmd::NewWorkspace {
+            attach: true,
             name: None,
             root_dir: None,
             profile: "p".into(),

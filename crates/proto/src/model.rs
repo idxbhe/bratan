@@ -413,6 +413,8 @@ impl ModelSnapshot {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ModelCmd {
     NewWorkspace {
+        /// Attach the requesting window on success. Background config entries stay detached.
+        attach: bool,
         name: Option<String>,
         root_dir: Option<String>,
         profile: String,

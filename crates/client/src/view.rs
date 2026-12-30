@@ -312,9 +312,6 @@ pub struct WindowView {
     last_tab_layout: Option<(Option<TabId>, usize, usize)>,
     sidebar_cols: u16,
     hover: Hover,
-    /// We asked for a new workspace and will attach it when it shows up.
-    awaiting_new_ws: bool,
-    known_ws: HashSet<WorkspaceId>,
     configured_done: bool,
     palette: Option<Palette>,
     pub(crate) paste_dialog: Option<PasteDialog>,
@@ -364,8 +361,6 @@ impl WindowView {
             last_tab_layout: None,
             sidebar_cols: geom.sidebar_cols.unwrap_or(24),
             hover: Hover::default(),
-            awaiting_new_ws: false,
-            known_ws: HashSet::new(),
             configured_done: false,
             palette: None,
             paste_dialog: None,
@@ -887,21 +882,27 @@ impl WindowView {
         }
     }
 
+    fn open_new_workspace(
+        &self,
+        ctx: &SpawnCtx,
+        name: Option<String>,
+        dir: Option<String>,
+        layout: String,
+    ) -> Out {
+        let prof = ctx.profile(None);
+        let cwd = dir.clone().or_else(|| std::env::var("USERPROFILE").ok());
+        let est = self.est_size(&prof.name);
+        Out::model(ModelCmd::NewWorkspace {
+            attach: true,
+            name,
+            root_dir: dir,
+            profile: prof.name.clone(),
+            layout,
+            spawn: ctx.spawn(prof, cwd.as_deref(), est.0, est.1),
+        })
+    }
+
     fn run_choice(&mut self, choice: Choice, mode: Mode, ctx: &SpawnCtx) -> Out {
-        let new_workspace =
-            |this: &mut WindowView, name: Option<String>, dir: Option<String>, layout: String| {
-                this.awaiting_new_ws = true;
-                let prof = ctx.profile(None);
-                let cwd = dir.clone().or_else(|| std::env::var("USERPROFILE").ok());
-                let est = this.est_size(&prof.name);
-                Out::model(ModelCmd::NewWorkspace {
-                    name,
-                    root_dir: dir,
-                    profile: prof.name.clone(),
-                    layout,
-                    spawn: ctx.spawn(prof, cwd.as_deref(), est.0, est.1),
-                })
-            };
         match choice {
             Choice::Action(a) => Out {
                 app: Some(a),
@@ -918,8 +919,8 @@ impl WindowView {
             },
             Choice::Workspace(id) => Out::msgs(self.workspace_click(id)),
             Choice::ConfiguredWorkspace(i) => match ctx.config.workspaces.get(i) {
-                Some(def) => new_workspace(
-                    self,
+                Some(def) => self.open_new_workspace(
+                    ctx,
                     Some(def.name.clone()),
                     def.dir.clone(),
                     def.layout.clone(),
@@ -932,7 +933,7 @@ impl WindowView {
                     .rsplit(['\\', '/'])
                     .next()
                     .map(str::to_string);
-                new_workspace(self, name, Some(path), "single".into())
+                self.open_new_workspace(ctx, name, Some(path), "single".into())
             }
         }
     }
@@ -1462,8 +1463,6 @@ impl WindowView {
         self.colored.clear();
         self.panes.clear();
         self.drag = None;
-        self.known_ws.clear();
-        self.awaiting_new_ws = false;
         self.configured_done = false;
     }
 
@@ -1722,15 +1721,6 @@ impl WindowView {
         self.zooms.retain(|p, _| live.contains(p));
         self.colored.retain(|p| live.contains(p));
         let mut msgs = Vec::new();
-        let ids: HashSet<WorkspaceId> = self.snap.workspaces.iter().map(|w| w.id).collect();
-        if self.awaiting_new_ws
-            && let Some(new) = ids.iter().filter(|i| !self.known_ws.contains(i)).max()
-        {
-            self.awaiting_new_ws = false;
-            msgs.push(ClientMsg::AttachWindow {
-                workspace: Some(*new),
-            });
-        }
         if !self.configured_done {
             self.configured_done = true;
             for def in &ctx.config.workspaces {
@@ -1738,6 +1728,7 @@ impl WindowView {
                     let prof = ctx.profile(None);
                     let est = self.est_size(&prof.name);
                     msgs.push(ClientMsg::Model(ModelCmd::NewWorkspace {
+                        attach: false,
                         name: Some(def.name.clone()),
                         root_dir: def.dir.clone(),
                         profile: prof.name.clone(),
@@ -1747,7 +1738,6 @@ impl WindowView {
                 }
             }
         }
-        self.known_ws = ids;
         if let Some(ws) = self.workspace.and_then(|w| self.snap.workspace(w))
             && ws.tabs.is_empty()
         {
@@ -1958,19 +1948,7 @@ impl WindowView {
                     }
                 }
             }
-            Action::NewWorkspace => {
-                self.awaiting_new_ws = true;
-                let prof = ctx.profile(None);
-                let home = std::env::var("USERPROFILE").ok();
-                let est = self.est_size(&prof.name);
-                Out::model(ModelCmd::NewWorkspace {
-                    name: None,
-                    root_dir: None,
-                    profile: prof.name.clone(),
-                    layout: "single".into(),
-                    spawn: ctx.spawn(prof, home.as_deref(), est.0, est.1),
-                })
-            }
+            Action::NewWorkspace => self.open_new_workspace(ctx, None, None, "single".into()),
             Action::CloseWorkspace => {
                 let running = self
                     .snap

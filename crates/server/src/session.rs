@@ -383,7 +383,8 @@ impl Server {
 
     fn restore(&mut self) {
         let fx = self.model.restore_effects();
-        self.run_effects(fx);
+        let attach = self.run_effects(fx);
+        debug_assert!(attach.is_none());
     }
 
     fn run(&mut self, rx: &Receiver<Ev>) {
@@ -895,8 +896,17 @@ impl Server {
         };
         match self.model.apply(cmd) {
             Ok(fx) => {
-                self.run_effects(fx);
-                self.after_model_change(follow);
+                if let Some(ws) = self.run_effects(fx)
+                    && self
+                        .clients
+                        .get(&id)
+                        .is_some_and(|c| c.kind == Some(ClientKind::Gui) && !c.quick)
+                {
+                    // Reply with WindowAttached before broadcasting the new workspace.
+                    self.take_workspace(id, ws);
+                } else {
+                    self.after_model_change(follow);
+                }
             }
             Err(e) => self.send(id, ServerMsg::Error(e)),
         }
@@ -929,9 +939,11 @@ impl Server {
         self.push_snapshot();
     }
 
-    fn run_effects(&mut self, fx: Vec<Effect>) {
+    fn run_effects(&mut self, fx: Vec<Effect>) -> Option<WorkspaceId> {
+        let mut attach = None;
         for e in fx {
             match e {
+                Effect::AttachWorkspace(ws) => attach = Some(ws),
                 Effect::Spawn { pane, spawn } => self.start_pane(pane, spawn, None),
                 Effect::Kill(pane) => {
                     // Dropping the handle shuts the pane down; its Job Object kills the shell tree.
@@ -944,6 +956,7 @@ impl Server {
                 }
             }
         }
+        attach
     }
 
     fn start_pane(&mut self, pane: PaneId, spawn: SpawnOpts, adopted: Option<Pty>) {

@@ -146,6 +146,7 @@ fn model_cmd_round_trips() {
     use bratan_proto::model::{Axis, Dir};
     for c in [
         ModelCmd::NewWorkspace {
+            attach: true,
             name: Some("api".into()),
             root_dir: None,
             profile: "pwsh".into(),

@@ -1287,12 +1287,13 @@ fn workspace_taken_attaches_another_without_closing_window() {
 }
 
 #[test]
-fn new_workspace_is_attached_when_it_appears() {
+fn new_workspace_waits_for_window_attached_instead_of_guessing_from_snapshots() {
     let mut v = view();
     v.on_snapshot(three_workspaces(), &ctx());
     let out = v.action(Action::NewWorkspace, &ctx());
     let [
         ClientMsg::Model(ModelCmd::NewWorkspace {
+            attach: true,
             name,
             root_dir,
             profile,
@@ -1313,19 +1314,27 @@ fn new_workspace_is_attached_when_it_appears() {
         (None, None, "pwsh", "single")
     );
     let mut s = three_workspaces();
-    s.workspaces.push(ws(4, "Workspace 4", false));
-    let msgs = v.on_snapshot(s.clone(), &ctx());
-    assert!(
-        msgs.contains(&ClientMsg::AttachWindow { workspace: Some(4) }),
-        "{msgs:?}"
-    );
-    s.workspaces.push(ws(5, "someone else's", false));
-    assert!(
-        !v.on_snapshot(s, &ctx())
-            .iter()
-            .any(|m| matches!(m, ClientMsg::AttachWindow { .. })),
-        "only the workspace we asked for"
-    );
+    s.workspaces.push(ws(4, "someone else's", true));
+    let no_attach = |msgs: Vec<ClientMsg>| {
+        assert!(
+            !msgs.iter().any(|m| matches!(m, ClientMsg::AttachWindow { .. })),
+            "{msgs:?}"
+        );
+    };
+    no_attach(v.on_snapshot(s.clone(), &ctx()));
+    assert_eq!(v.workspace(), Some(1));
+    v.set_workspace(5);
+    s.workspaces.push(ws(5, "Workspace 5", true));
+    no_attach(v.on_snapshot(s, &ctx()));
+    assert_eq!(v.workspace(), Some(5));
+
+    v.action(Action::NewWorkspace, &ctx());
+    v.on_reconnect();
+    v.set_workspace(1);
+    let mut s = three_workspaces();
+    s.workspaces.push(ws(6, "unrelated", true));
+    no_attach(v.on_snapshot(s, &ctx()));
+    assert_eq!(v.workspace(), Some(1));
 }
 
 #[test]
@@ -1349,6 +1358,7 @@ fn configured_workspaces_missing_from_snapshot_are_created_once() {
         .iter()
         .filter_map(|m| match m {
             ClientMsg::Model(ModelCmd::NewWorkspace {
+                attach: false,
                 name,
                 root_dir,
                 layout,
@@ -1379,6 +1389,18 @@ fn configured_workspaces_missing_from_snapshot_are_created_once() {
             .any(|m| matches!(m, ClientMsg::Model(ModelCmd::NewWorkspace { .. }))),
         "created once per window"
     );
+    assert_eq!(v.workspace(), Some(1));
+
+    // The same definition explicitly picked by the user should switch windows.
+    v.open_palette(Mode::Picker, &c);
+    type_all(&mut v, "api");
+    let out = v.palette_key(&key(KeyCode::Enter), &c).unwrap();
+    assert!(matches!(
+        out.msgs.as_slice(),
+        [ClientMsg::Model(ModelCmd::NewWorkspace {
+            attach: true, name: Some(name), ..
+        })] if name == "api"
+    ));
 }
 
 #[test]
@@ -1758,6 +1780,7 @@ fn picker_attaches_a_workspace_or_creates_one_for_a_directory() {
     let out = v.palette_key(&key(KeyCode::Enter), &ctx()).unwrap();
     let [
         ClientMsg::Model(ModelCmd::NewWorkspace {
+            attach: true,
             name,
             root_dir,
             spawn,
@@ -1874,6 +1897,7 @@ fn attention_dots_match_badges_in_all_mixed_layout_states() {
     }
     for layout in ["grid", "cols", "rows"] {
         m.apply(ModelCmd::NewWorkspace {
+            attach: false,
             name: None,
             root_dir: None,
             profile: "cmd".into(),
