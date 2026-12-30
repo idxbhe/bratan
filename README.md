@@ -21,6 +21,9 @@ a workspace, split a tab to watch a command while you work, and jump back to a
 coding agent when it needs your input. Tools such as `kitten icat` can display
 images directly in a pane using the Kitty graphics protocol.
 
+Bratan is a fork of [Wraith](https://github.com/tigwyk/wraith). Thank you
+to tigwyk and the Wraith contributors for building the original terminal.
+
 ## Install on Windows
 
 Bratan runs on **Windows 10 version 1809 or later and Windows 11, x64**.
