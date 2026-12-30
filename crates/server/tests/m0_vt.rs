@@ -91,6 +91,70 @@ fn on_pty_write_receives_dsr_reply() {
 }
 
 #[test]
+fn coalesced_keys_keep_vt_and_kitty_event_counts() {
+    use bratan_proto::{KeyAction, KeyCode, KeyEvent, Mods, Win32Key};
+    use bratan_server::keymap::encode_vt_key;
+
+    let mut enc = key::Encoder::new().unwrap();
+    let mut ev = key::Event::new().unwrap();
+    for kitty in [false, true] {
+        let mut t = term(80, 24);
+        if kitty {
+            t.vt_write(b"\x1b[>31u");
+        }
+        enc.set_options_from_terminal(&t);
+        for (code, text, vk, scan) in [
+            (KeyCode::KeyA, Some('a'), 65, 30),
+            (KeyCode::ArrowUp, None, 38, 72),
+        ] {
+            let mut e = KeyEvent {
+                code,
+                mods: Mods(0),
+                text: text.map(String::from),
+                action: KeyAction::Press,
+                composing: false,
+                unshifted: text,
+                win32: Some(Win32Key {
+                    vk,
+                    scan,
+                    control_state: 0,
+                    repeat_count: 1,
+                    units: text.into_iter().map(|c| c as u16).collect(),
+                }),
+            };
+            // Compare a coalesced message with separate physical events.
+            let mut single = |action| {
+                e.action = action;
+                let mut bytes = Vec::new();
+                bratan_server::keymap::to_ghostty_key(&e, &mut ev);
+                enc.encode_to_vec(&ev, &mut bytes).unwrap();
+                bytes
+            };
+            let press = single(KeyAction::Press);
+            let repeat = single(KeyAction::Repeat);
+            let release = single(KeyAction::Release);
+            assert!(!press.is_empty() && !repeat.is_empty());
+            assert_eq!(press != repeat, kitty);
+            assert_eq!(!release.is_empty(), kitty);
+            for n in [1, 4] {
+                e.win32.as_mut().unwrap().repeat_count = n;
+                for (action, first) in [(KeyAction::Press, &press), (KeyAction::Repeat, &repeat)] {
+                    e.action = action;
+                    let expected = [first.as_slice(), &repeat.repeat(usize::from(n - 1))].concat();
+                    assert_eq!(
+                        encode_vt_key(&mut enc, &mut ev, &e).unwrap(),
+                        expected,
+                        "{code:?} {action:?}, {n}, kitty={kitty}"
+                    );
+                }
+                e.action = KeyAction::Release;
+                assert_eq!(encode_vt_key(&mut enc, &mut ev, &e).unwrap(), release);
+            }
+        }
+    }
+}
+
+#[test]
 fn alt_letter_sends_esc_prefix() {
     use bratan_proto::{KeyAction, KeyCode, KeyEvent, Mods};
     let t = term(80, 24);

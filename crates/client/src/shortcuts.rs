@@ -207,22 +207,7 @@ fn repeatable(action: Action) -> bool {
 }
 
 fn is_trigger(ev: &KeyEvent) -> bool {
-    ev.action == KeyAction::Press && !is_modifier(ev.code)
-}
-
-fn is_modifier(c: KeyCode) -> bool {
-    use KeyCode as K;
-    matches!(
-        c,
-        K::ShiftLeft
-            | K::ShiftRight
-            | K::ControlLeft
-            | K::ControlRight
-            | K::AltLeft
-            | K::AltRight
-            | K::MetaLeft
-            | K::MetaRight
-    )
+    ev.action == KeyAction::Press && !ev.code.is_modifier()
 }
 
 fn trigger_matches(t: &Trigger, e: &KeyEvent) -> bool {

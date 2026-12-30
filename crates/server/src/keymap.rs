@@ -59,7 +59,7 @@ impl InputMode {
                 && e.mods.0 & !(Mods::CAPS | Mods::NUM) == Mods::SHIFT
                 && e.action != KeyAction::Release
                 && !self.modify_other_keys_2)
-                .then(|| vec![b'\r']);
+                .then(|| vec![b'\r'; repeat_count(e)]);
         }
         let r = e.win32.as_ref()?;
         let down = u8::from(e.action != KeyAction::Release);
@@ -80,12 +80,48 @@ impl InputMode {
                 unit,
                 down,
                 r.control_state,
-                r.repeat_count.max(1)
+                repeat_count(e)
             )
             .unwrap();
         }
         Some(bytes)
     }
+}
+
+fn repeat_count(e: &KeyEvent) -> usize {
+    if e.action == KeyAction::Release || e.composing {
+        return 1;
+    }
+    e.win32
+        .as_ref()
+        .map_or(1, |r| usize::from(r.repeat_count.max(1)))
+}
+
+/// Encode a Windows key message using the current VT or Kitty options.
+pub fn encode_vt_key(
+    keys: &mut key::Encoder<'_>,
+    ev: &mut key::Event<'_>,
+    e: &KeyEvent,
+) -> Option<Vec<u8>> {
+    to_ghostty_key(e, ev);
+    let mut out = Vec::new();
+    keys.encode_to_vec(ev, &mut out).ok()?;
+    let count = repeat_count(e);
+    if count > 1 {
+        // Kitty can report distinct press and repeat events. Encode each kind
+        // once and send the whole message in one PTY write.
+        if e.action == KeyAction::Repeat {
+            return Some(out.repeat(count));
+        }
+        let mut repeat = Vec::new();
+        keys.encode_to_vec(ev.set_action(key::Action::Repeat), &mut repeat)
+            .ok()?;
+        out.reserve(repeat.len() * (count - 1));
+        for _ in 1..count {
+            out.extend_from_slice(&repeat);
+        }
+    }
+    Some(out)
 }
 
 /// Fill `ev` (a reusable libghostty event) from `e`.
@@ -247,6 +283,44 @@ pub fn code(c: KeyCode) -> Key {
 }
 
 #[test]
+fn win32_records_carry_the_count_once_and_release_once() {
+    let t = libghostty_vt::Terminal::new(80, 24).unwrap();
+    let mut mode = InputMode::default();
+    vte::Parser::new().advance(&mut mode, b"\x1b[?9001h");
+    for (code, vk, scan, unit, state) in [
+        (KeyCode::KeyA, 65, 30, 97, 0),
+        (KeyCode::ArrowUp, 38, 72, 0, 256),
+    ] {
+        for count in [1, 4] {
+            let mut e = KeyEvent {
+                code,
+                mods: Mods(0),
+                text: (unit != 0).then(|| "a".into()),
+                action: KeyAction::Press,
+                composing: false,
+                unshifted: (unit != 0).then_some('a'),
+                win32: Some(bratan_proto::Win32Key {
+                    vk,
+                    scan,
+                    control_state: state,
+                    repeat_count: count,
+                    units: if unit == 0 { vec![] } else { vec![unit] },
+                }),
+            };
+            for action in [KeyAction::Press, KeyAction::Repeat, KeyAction::Release] {
+                e.action = action;
+                let down = u8::from(action != KeyAction::Release);
+                let n = if down == 1 { count } else { 1 };
+                assert_eq!(
+                    mode.encode(&t, &e).unwrap(),
+                    format!("\x1b[{vk};{scan};{unit};{down};{state};{n}_").as_bytes()
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn negotiated_keyboard_mode() {
     let mut t = libghostty_vt::Terminal::new(80, 24).unwrap();
     let mut mode = InputMode::default();
@@ -281,5 +355,5 @@ fn negotiated_keyboard_mode() {
     e.win32.as_mut().unwrap().repeat_count = 3;
     assert_eq!(mode.encode(&t, &e).unwrap(), b"\x1b[13;28;13;1;16;3_");
     parser.advance(&mut mode, b"\x1b[?9001l\x1b[>4;0m");
-    assert_eq!(mode.encode(&t, &e).unwrap(), b"\r");
+    assert_eq!(mode.encode(&t, &e).unwrap(), b"\r\r\r");
 }

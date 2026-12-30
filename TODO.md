@@ -1,6 +1,6 @@
 # Bratan 0.6.10 — Perbaikan input terminal
 
-**11 temuan berhasil direproduksi.** Fase 1 dan 2 selesai. Enam temuan fungsional masih terbuka pada fase 3–5. Selidiki latensi secara terpisah pada fase 6. Riwayat pekerjaan sebelumnya tersedia lewat `git show 6cdd678:TODO.md`.
+**11 temuan berhasil direproduksi.** Fase 1–3 selesai. Empat temuan fungsional masih terbuka pada fase 4–5. Selidiki latensi secara terpisah pada fase 6. Riwayat pekerjaan sebelumnya tersedia lewat `git show 6cdd678:TODO.md`.
 
 ## Hasil validasi ulang
 
@@ -34,10 +34,12 @@ Nomor temuan mengikuti laporan audit. Untuk setiap butir, tambahkan tes regresi 
 
 [InputMode dan to_ghostty_key](crates/server/src/keymap.rs) · [Penanganan input panel](crates/server/src/pane.rs) · [Tes pane](crates/server/tests/pane.rs) · [Tes VT](crates/server/tests/m0_vt.rs)
 
-- [ ] **#5 Scrollback kembali ke bawah.** Klien mengirim `Scroll(PageUp)` lalu `PageUp/Release`. Pada ConPTY bawaan posisi berubah 128 → 104 → 128 setelah gambar ulang. Tanpa pelepasan posisi tetap 104. Setelah fase 2, pisahkan penulisan event ke PTY dari keputusan menggulir ke bawah.
+- [x] **#5 Scrollback kembali ke bawah.** Klien mengirim `Scroll(PageUp)` lalu `PageUp/Release`. Pada ConPTY bawaan posisi berubah 128 → 104 → 128 setelah gambar ulang. Tanpa pelepasan posisi tetap 104. Setelah fase 2, pisahkan penulisan event ke PTY dari keputusan menggulir ke bawah.
   - Uji `Shift+PageUp` berulang, `Shift+PageDown`, pelepasan modifier dan gambar ulang. Pertahankan posisi setelah pelepasan, teruskan pelepasan yang dibutuhkan aplikasi dan pastikan pengetikan biasa kembali ke baris terbaru.
-- [ ] **#10 Pengulangan pada VT dan Kitty.** Klien mempertahankan `repeat_count = 4` dari `WM_KEYDOWN`. Encoder VT menghasilkan satu `a` dan Kitty dengan pelaporan lengkap menghasilkan satu event. Terapkan jumlah pengulangan di jalur encoder yang memerlukannya tanpa menggandakan hitungan Win32.
+- [x] **#10 Pengulangan pada VT dan Kitty.** Klien mempertahankan `repeat_count = 4` dari `WM_KEYDOWN`. Encoder VT menghasilkan satu `a` dan Kitty dengan pelaporan lengkap menghasilkan satu event. Terapkan jumlah pengulangan di jalur encoder yang memerlukannya tanpa menggandakan hitungan Win32.
   - Uji hitungan 1 dan 4 untuk karakter dan panah. Empat ketikan menghasilkan empat karakter atau event setara, diikuti satu pelepasan. Mode 9001 tetap membawa hitungan 4 sekali. Periksa kembali AltGr, dead key, IME dan Shift+Enter.
+
+**Verifikasi fase 3.** Setelah dua PageUp, pelepasan Shift tetap dikirim ke ConPTY dan gambar ulang mempertahankan posisi 79. PageDown kembali ke 103 dan mengetik kembali ke 127 tanpa menunggu echo. Untuk A dan panah atas, hitungan 1 dan 4 sesuai dengan rangkaian event terpisah pada VT dan Kitty. Mode 9001 membawa hitungan sekali. Dari 102 tes yang dijalankan, 101 langsung lulus dan dua tes tambahan untuk delegasi COM diabaikan. Tes pencarian saat output padat gagal sekali (P99 2,8996 ms, maksimum 17,0317 ms), lalu lulus saat diulang (1,9656 ms dan 2,2397 ms). Tanpa pencarian, uji ulang mencatat 0,3603 ms dan 0,3798 ms.
 
 ## Fase 4 — Akhiri drag dan salin seleksi dengan benar
 

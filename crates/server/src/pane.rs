@@ -8,6 +8,10 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+pub use bratan_proto::pane::{AgentSignal, PaneCmd, PaneEvent, ScrollTo, SearchCmd};
+use bratan_proto::{
+    KeyAction, KeyCode, KeyEvent, Mods, MouseAction, MouseButton, MouseEvent, SelRange,
+};
 use crossbeam_channel::{Receiver, Sender, bounded, select_biased, unbounded};
 use libghostty_vt::key;
 use libghostty_vt::mouse;
@@ -21,13 +25,9 @@ use libghostty_vt::terminal::{
     PointCoordinate, PrimaryDeviceAttributes, ProgramStatusState, ProgressState, ScrollViewport,
     SecondaryDeviceAttributes, SemanticPromptKind, Terminal,
 };
-pub use bratan_proto::pane::{AgentSignal, PaneCmd, PaneEvent, ScrollTo, SearchCmd};
-use bratan_proto::{
-    KeyAction, KeyCode, KeyEvent, Mods, MouseAction, MouseButton, MouseEvent, SelRange,
-};
 
 use crate::frame_build::build_frame;
-use crate::keymap::{self, to_ghostty_key};
+use crate::keymap;
 use crate::pty::{Pty, clamp_size};
 
 #[derive(Clone)]
@@ -461,19 +461,21 @@ impl Pane {
     fn handle(&mut self, sent: Instant, cmd: PaneCmd) -> bool {
         match cmd {
             PaneCmd::Key(e) => {
-                if let Some(bytes) = self.input_mode.encode(&self.term, &e) {
-                    self.write_input(sent, &bytes);
-                    return true;
-                }
-                self.keys.set_options_from_terminal(&self.term);
-                to_ghostty_key(&e, &mut self.key_ev);
-                let mut out = Vec::new();
-                if self.keys.encode_to_vec(&self.key_ev, &mut out).is_ok() && !out.is_empty() {
-                    self.write_input(sent, &out);
+                let bytes = self.input_mode.encode(&self.term, &e).or_else(|| {
+                    self.keys.set_options_from_terminal(&self.term);
+                    keymap::encode_vt_key(&mut self.keys, &mut self.key_ev, &e)
+                });
+                if let Some(bytes) = bytes.filter(|b| !b.is_empty()) {
+                    // Win32 and Kitty may need the Shift events around local paging.
+                    if e.action == KeyAction::Release || e.code.is_modifier() {
+                        self.write_input(sent, &bytes);
+                    } else {
+                        self.write_typing(sent, &bytes);
+                    }
                 }
             }
             PaneCmd::Text(t) => {
-                self.write_input(sent, t.as_bytes());
+                self.write_typing(sent, t.as_bytes());
             }
             PaneCmd::Paste(t) => {
                 if paste::is_safe(&t) {
@@ -593,9 +595,19 @@ impl Pane {
         true
     }
 
+    fn write_typing(&mut self, sent: Instant, bytes: &[u8]) -> bool {
+        // Send a frame even if the application doesn't echo the input.
+        if self
+            .term
+            .scrollbar()
+            .is_ok_and(|s| s.offset + s.len < s.total)
+        {
+            self.scroll(ScrollViewport::Bottom);
+        }
+        self.write_input(sent, bytes)
+    }
+
     fn write_input(&mut self, sent: Instant, bytes: &[u8]) -> bool {
-        // Typing returns the viewport to the live screen.
-        self.term.scroll_viewport(ScrollViewport::Bottom);
         let written = self.pty.write(bytes).is_ok();
         if written && bytes.contains(&b'\r') {
             let mut state = self.activity.lock().unwrap();
@@ -618,7 +630,7 @@ impl Pane {
         let mut buf = vec![0u8; data.len() + 16];
         if let Ok(n) = paste::encode(&mut data, bracketed, &mut buf)
             && n > 0
-            && self.write_input(sent, &buf[..n])
+            && self.write_typing(sent, &buf[..n])
         {
             let _ = self.events.send(PaneEvent::PasteWritten);
         }

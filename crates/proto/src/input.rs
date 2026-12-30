@@ -152,6 +152,22 @@ pub enum KeyCode {
     Unidentified,
 }
 
+impl KeyCode {
+    pub fn is_modifier(self) -> bool {
+        matches!(
+            self,
+            Self::ShiftLeft
+                | Self::ShiftRight
+                | Self::ControlLeft
+                | Self::ControlRight
+                | Self::AltLeft
+                | Self::AltRight
+                | Self::MetaLeft
+                | Self::MetaRight
+        )
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Mods(pub u8);
 

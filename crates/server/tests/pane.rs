@@ -355,6 +355,62 @@ fn wheel_scrolls_viewport_on_primary_screen() {
 }
 
 #[test]
+fn paging_survives_key_releases_and_redraw_until_typing() {
+    let h = spawn_pane(opts(&emit("flood 150"))).unwrap();
+    let mut m = Mirror::default();
+    assert!(pump(&h, &mut m, secs(5), |m, _| m.max_line() == 150).0);
+    let frame = m.last.as_ref().unwrap();
+    let bottom = frame.scrollbar.offset;
+    let page = u64::from(frame.rows);
+    assert!(bottom >= 2 * page);
+
+    let mut check = |cmd, expected| {
+        let seq = m.last.as_ref().unwrap().seq;
+        h.send(cmd).unwrap();
+        let (arrived, events) = pump(&h, &mut m, secs(3), |m, _| {
+            m.last.as_ref().unwrap().seq > seq
+        });
+        assert!(arrived);
+        assert_eq!(m.last.as_ref().unwrap().scrollbar.offset, expected);
+        waits(events).count()
+    };
+    let send_key = |code, vk, scan, action, state| {
+        h.send(PaneCmd::Key(KeyEvent {
+            action,
+            mods: Mods(if state & 16 != 0 { Mods::SHIFT } else { 0 }),
+            win32: Some(bratan_proto::Win32Key {
+                vk,
+                scan,
+                control_state: state,
+                repeat_count: 1,
+                units: vec![],
+            }),
+            ..key(code, None)
+        }))
+        .unwrap();
+    };
+    // The client consumes the paging shortcut but forwards Shift itself.
+    send_key(KeyCode::ShiftLeft, 16, 42, KeyAction::Press, 16);
+    check(PaneCmd::Scroll(ScrollTo::PageUp), bottom - page);
+    check(PaneCmd::Scroll(ScrollTo::PageUp), bottom - 2 * page);
+    send_key(KeyCode::ShiftLeft, 16, 42, KeyAction::Release, 0);
+    let writes = check(PaneCmd::Redraw, bottom - 2 * page);
+    if matches!(
+        bratan_server::pty::default_backend(),
+        bratan_server::pty::Backend::Bundled(_)
+    ) {
+        assert_eq!(writes, 1, "Shift release still reaches mode 9001");
+    }
+    send_key(KeyCode::ShiftLeft, 16, 42, KeyAction::Press, 16);
+    check(PaneCmd::Scroll(ScrollTo::PageDown), bottom - page);
+    // A stray release (e.g. from an older client) must also be harmless.
+    send_key(KeyCode::PageDown, 34, 81, KeyAction::Release, 0x110);
+    send_key(KeyCode::ShiftLeft, 16, 42, KeyAction::Release, 0);
+    check(PaneCmd::Redraw, bottom - page);
+    check(PaneCmd::Key(key(KeyCode::KeyA, Some("a"))), bottom);
+}
+
+#[test]
 fn wheel_action_rules() {
     // (alt_screen, mouse_tracking, up)
     assert_eq!(wheel_action(false, false, true), WheelAction::Scroll(-3));
