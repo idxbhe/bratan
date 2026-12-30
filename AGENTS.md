@@ -11,16 +11,6 @@ Follow these six rules when working with Codex CLI on free.pirten.com, from assi
 5. **Protect keys, credentials and private code.** Keep real API keys, tokens, PEM private keys, sensitive personal information, code from private company repositories and confidential company or client materials out of prompts, terminal output, logs, unit tests and handoff files. Use the [isolation scripts](https://free.pirten.com/isolation?lang=en) to share only the current project directory.
 6. **Hand off early and withdraw sessions carefully.** At about 78–80 turns or 180K–200K tokens of context, follow the steps below to write `HANDOFF.md` and remind the user to open a new session before the 100-call limit. Withdrawing a passed or pending session on the quality page counts as a failure and lowers the pass rate.
 
-## CPU usage
-
-Limit compilation, linking, Clippy, parallel tests and similar CPU-intensive work to at most 50% of the machine's physical cores in total. Count physical cores before starting and round half down. Set `CARGO_BUILD_JOBS` and the equivalent worker limits for other tools, including nested builds. Use CPU affinity when a tool creates additional workers. Run jobs sequentially when they would exceed the shared limit.
-
-## Automatic commits
-
-Create a local Git commit without asking when a coherent change is complete, the relevant checks pass, and the diff is ready for review. Use a concise message describing the outcome. Commit each independent milestone when it is ready.
-
-Check the working tree before editing and review the staged diff before committing. Stage only the files or hunks belonging to the task. Preserve existing work and staged changes. If the change depends on unrelated uncommitted work that cannot be safely separated, leave it uncommitted and explain why. Do not push unless the user asks.
-
 ## Automatic handoff at 78–80 turns
 
 Each session has a limit of 100 calls and 250K input tokens. Context compaction is disabled on this site. Use the following procedure for long tasks.
@@ -47,3 +37,16 @@ Each session has a limit of 100 calls and 250K input tokens. Context compaction 
 4. **Resume in the next session.**
    - When the user asks to continue, read `HANDOFF.md` and the key files it references. Start with the first remaining action and avoid repeating completed work.
    - After all acceptance checks pass, update or clean up `HANDOFF.md` as appropriate.
+
+## Build & Compilation Rules
+- **No Isolated Builds/Tests (Run Sequentially):** Never create separate or isolated `target/` directories, worktrees, or temp build clones for experiments, benchmarks, or multiple tests. Always reuse the standard project `target/` in-place and if multiple tests required, run **sequentially one by one**, never in parallel.
+- **No `C:\` Drive Usage:** Never write, cache, or point `CARGO_TARGET_DIR` or temp files to `C:\` or system `$env:TEMP`. If temporary storage is needed, create and use `.temp` inside the project root (`TEMP`, `TMP`, `TMPDIR` = `./.temp`).
+- **Wait on File Lock:** If `target/` or any build directory is locked by another process (e.g., `rust-analyzer`), **wait** for the lock to release—never bypass it by creating a new `CARGO_TARGET_DIR` in temp or changing target paths.
+- **Rust Linker:** For any Rust project on Windows (`x86_64-pc-windows-msvc`), always configure Cargo to use `rust-lld` instead of the default MSVC `link.exe` (via `.cargo/config.toml` or `RUSTFLAGS`) to speed up linking.
+- **Rust Debug Info:** In `Cargo.toml` (`[profile.dev]`) or via `CARGO_PROFILE_DEV_DEBUG`, always cap `debug` at `"line-tables-only"` or `0` (and `0` for external dependencies via `[profile.dev.package."*"]`) to minimize disk I/O, RAM usage, and linking time.
+- **CPU Limit (Max 50%):** Cap parallel build jobs to half of total logical CPU cores.
+- **Incremental First:** Always preserve build caches. Never run clean compile unless explicitly requested.
+- **Debug/Dev Profile Only:** Always build in debug mode. Never run release / production builds unless explicitly requested by the user.
+
+## Automatic Git commits
+Commit completed work locally whenever it reaches a meaningful checkpoint. Use your judgment and commit without waiting for a reminder or confirmation.
