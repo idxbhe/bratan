@@ -2,7 +2,8 @@
 # path and process checks below. Windows owns the terminal selection.
 param(
     [ValidateSet('Offer', 'Check', 'Finish', 'Remove')][string]$Action,
-    [string]$Location, [string]$Package, [switch]$AddPath
+    [string]$Location, [string]$Package, [switch]$AddPath,
+    [string]$DesktopLink, [switch]$DesktopIcon, [switch]$StartMenuIcon
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\terminal.ps1"
@@ -30,12 +31,25 @@ function Remove-BratanLegacyAlias([string]$Directory) {
     }
 }
 
-function Remove-BratanShortcut([string]$Directory) {
-    $lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Bratan.lnk'
+function Remove-BratanShortcut(
+    [string]$Directory,
+    [string]$lnk = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Bratan.lnk"
+) {
     if ((Test-Path -LiteralPath $lnk) -and
         (New-Object -ComObject WScript.Shell).CreateShortcut($lnk).TargetPath -eq "$Directory\bratan.exe") {
         Remove-Item -LiteralPath $lnk
     }
+}
+
+function Set-BratanShortcuts([string]$Directory, [string]$Desktop, [bool]$KeepDesktop, [bool]$KeepStartMenu) {
+    $marker = "$Directory\bratan.no-start-menu"
+    if ($KeepStartMenu) {
+        if (Test-Path -LiteralPath $marker -PathType Leaf) { Remove-Item -LiteralPath $marker }
+    } else {
+        [IO.File]::WriteAllText($marker, '')
+        Remove-BratanShortcut $Directory
+    }
+    if (!$KeepDesktop) { Remove-BratanShortcut $Directory $Desktop }
 }
 
 function Set-BratanUserPath([string]$Directory, [string]$Key, [bool]$Enabled) {
@@ -96,6 +110,7 @@ try {
         Unregister-BratanTerminal $Location $state
         Set-BratanUserPath $Location $script:StateKey $false
         Remove-BratanShortcut $Location
+        Remove-BratanShortcut $Location $DesktopLink
         Remove-Item -LiteralPath $script:StateKey -Force
         return
     }
@@ -113,6 +128,7 @@ try {
         }
         Remove-Item -LiteralPath $script:ZipKey -Force
     }
+    Set-BratanShortcuts $Location $DesktopLink $DesktopIcon $StartMenuIcon
     Remove-BratanLegacyAlias $Location
     Set-BratanUserPath $Location $script:StateKey $AddPath
     if ($Package) { Register-BratanTerminal $Package $Location $script:StateKey }

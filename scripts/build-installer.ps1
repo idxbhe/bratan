@@ -13,7 +13,9 @@ if (!(Test-Path -LiteralPath $Iscc) -or (& $Iscc --version) -notmatch '^7\.') {
 $dist = & "$PSScriptRoot\dist.ps1" -Profile $Profile -NoBuild:$NoBuild -PassThru
 $out = Split-Path -Parent $dist.Zip
 $setup = "$out\Bratan-Setup-$($dist.Version)-x64.exe"
-& $Iscc --quiet --no-ide-signtools "--output-dir=$out" `
+$defines = @()
+if ($Profile -eq 'debug') { $defines += '--define=DebugSetup=1' }
+& $Iscc @defines --quiet --no-ide-signtools "--output-dir=$out" `
     "--define=AppVersion=$($dist.Version)" "--define=Payload=$($dist.Stage)" "$root\packaging\bratan.iss"
 if ($LASTEXITCODE -or !(Test-Path -LiteralPath $setup)) { throw "ISCC failed ($LASTEXITCODE)" }
 $hashes = Get-FileHash -LiteralPath $dist.Zip, $setup -Algorithm SHA256

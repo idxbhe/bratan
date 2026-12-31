@@ -3,6 +3,12 @@
   #error Inno Setup 7 is required
 #endif
 
+#ifdef DebugSetup
+  #define DesktopDir "{%BRATAN_TEST_DESKTOP|{userdesktop}}"
+#else
+  #define DesktopDir "{userdesktop}"
+#endif
+
 [Setup]
 AppId=Bratan
 AppName=Bratan
@@ -27,6 +33,8 @@ CloseApplications=no
 WizardStyle=modern dynamic
 
 [Tasks]
+Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
+Name: "startmenuicon"; Description: "Create a Start Menu shortcut"
 Name: "path"; Description: "Add Bratan, bratan-cli and br to my PATH"
 Name: "terminal"; Description: "Register Bratan as a terminal option in Windows (choose the default separately)"; Flags: unchecked checkedonce; Check: CanRegister
 
@@ -38,9 +46,11 @@ Source: "{#Payload}\*"; Excludes: "setup.ps1,terminal.ps1"; DestDir: "{app}"; Fl
 
 [Icons]
 ; Use the same path and toast identity as notify::default_shortcut.
-Name: "{%APPDATA}\Microsoft\Windows\Start Menu\Programs\Bratan"; Filename: "{app}\bratan.exe"; WorkingDir: "{%USERPROFILE}"; AppUserModelID: "Bratan.Terminal"; Flags: uninsneveruninstall
+Name: "{%APPDATA}\Microsoft\Windows\Start Menu\Programs\Bratan"; Filename: "{app}\bratan.exe"; WorkingDir: "{%USERPROFILE}"; AppUserModelID: "Bratan.Terminal"; Tasks: startmenuicon; Flags: uninsneveruninstall
+Name: "{#DesktopDir}\Bratan"; Filename: "{app}\bratan.exe"; WorkingDir: "{%USERPROFILE}"; AppUserModelID: "Bratan.Terminal"; Tasks: desktopicon; Flags: uninsneveruninstall
 
 [UninstallDelete]
+Type: files; Name: "{app}\bratan.no-start-menu"
 Type: files; Name: "{app}\bratan-cli.exe.old"
 Type: files; Name: "{app}\br.exe.old"
 Type: files; Name: "{app}\wr.exe.old"
@@ -58,7 +68,8 @@ begin
   if IsUninstaller then Dir := ExpandConstant('{app}')
   else Dir := ExpandConstant('{tmp}');
   Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
-    Dir + '\setup.ps1" -Action ' + Action + Arguments;
+    Dir + '\setup.ps1" -Action ' + Action + Arguments +
+    ' -DesktopLink "' + ExpandConstant('{#DesktopDir}\Bratan.lnk') + '"';
   Result := '';
   if not ExecAndCaptureOutput(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
     Params, Dir, SW_HIDE, ewWaitUntilTerminated, Code, Output) then
@@ -91,6 +102,8 @@ end;
 function InstallArguments: String;
 begin
   Result := ' -Location "' + ExpandConstant('{app}') + '"';
+  if WizardIsTaskSelected('desktopicon') then Result := Result + ' -DesktopIcon';
+  if WizardIsTaskSelected('startmenuicon') then Result := Result + ' -StartMenuIcon';
   if WizardIsTaskSelected('path') then Result := Result + ' -AddPath';
   if PackageAvailable and WizardIsTaskSelected('terminal') then
     Result := Result + PackageArgument;

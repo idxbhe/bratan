@@ -22,7 +22,7 @@ See [Publishing](#publishing) for the GitHub release workflow.
 
 Run these commands one at a time from the repository root. Use a test account
 with no Bratan installation. The smoke test temporarily registers a real
-per-user installation and PATH entry. It redirects the app, Start Menu link,
+per-user installation and PATH entry. It redirects the app, both shortcuts,
 profile and server pipe to a unique fixture under `.temp` and removes the
 installation on exit. The fixture retains the Setup logs.
 
@@ -54,11 +54,20 @@ ownership to `HKCU\Software\Bratan\Installer` before removing the older
 `Bratan` entry. Inno recreates its own Apps entry on upgrade. The online installer used
 by `bratan-cli update` chooses the Setup asset for a Setup-managed copy.
 
+Setup selects **Create a Start Menu shortcut** by default. **Create a desktop
+shortcut** is optional and uses the current user's Desktop, including redirected
+folders. Upgrades remember both choices. Deselecting a shortcut or uninstalling
+removes the link only if it points to this installation. Without the Start Menu
+shortcut, toast notifications may be unavailable. Setup records that choice in
+`bratan.no-start-menu` beside the executable so launch respects it. Explicit
+`bratan.exe --register` still creates the Start Menu shortcut.
+
 The PATH checkbox starts enabled and follows the previous Setup choice on
 upgrade. Unchecking it removes an entry added by the installer. If a matching
 directory was already on PATH, Setup leaves it there. For unattended installs
-use `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART` with `/TASKS="path"` for CLI
-access or `/TASKS=""` for neither integration. Open a new terminal afterwards.
+use `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART` with `/TASKS="path,startmenuicon,desktopicon"`
+for CLI access and both shortcuts. List only the tasks you want, or pass
+`/TASKS=""` for none. Open a new terminal afterwards.
 
 Normal builds contain no MSIX. Place a separately signed `Bratan.Terminal.msix`
 beside Setup to offer the optional `terminal` task. The system and signature

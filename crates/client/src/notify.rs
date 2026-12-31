@@ -110,7 +110,15 @@ pub fn default_shortcut() -> Option<std::path::PathBuf> {
 /// `Bratan.lnk` once (first run, spec §5.4); an existing one is left alone.
 fn ensure_shortcut() -> Result<()> {
     match default_shortcut() {
-        Some(lnk) if !lnk.exists() => register_shortcut(&lnk),
+        Some(lnk) if !lnk.exists() => {
+            // Setup records opt-out per installation. Explicit --register bypasses this.
+            if std::env::current_exe()
+                .is_ok_and(|exe| exe.with_file_name("bratan.no-start-menu").exists())
+            {
+                return Ok(());
+            }
+            register_shortcut(&lnk)
+        }
         _ => Ok(()),
     }
 }

@@ -23,7 +23,9 @@ $env:BRATAN_PIPE_NAME = "\\.\pipe\bratan-setup-$id"
 $env:BRATAN_LAYOUT_PATH = "$env:LOCALAPPDATA\bratan\layout.json"
 $config = "$env:APPDATA\bratan\config"
 $link = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Bratan.lnk"
-New-Item -ItemType Directory -Force -Path (Split-Path $link), (Split-Path $config) | Out-Null
+$env:BRATAN_TEST_DESKTOP = "$base\Redirected Desktop"
+$desktop = "$env:BRATAN_TEST_DESKTOP\Bratan.lnk"
+New-Item -ItemType Directory -Force -Path $env:BRATAN_TEST_DESKTOP, (Split-Path $link), (Split-Path $config) | Out-Null
 [IO.File]::WriteAllText($config, "command = cmd.exe /d`nwindows-terminal-profiles = false`nkeybind = global:super+backquote=unbind`n")
 $settings = (Get-FileHash -LiteralPath $config).Hash
 function Read-PathValue {
@@ -84,7 +86,19 @@ function Test-TerminalScript([string]$Folder) {
         throw "Expected make-default-term.ps1 alongside bratan.exe in $Folder"
     }
 }
+function Test-Shortcut([string]$Path) {
+    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($Path)
+    $folder = (New-Object -ComObject Shell.Application).Namespace((Split-Path $Path))
+    $item = $folder.ParseName('Bratan.lnk')
+    if ($shortcut.TargetPath -ne "$dir\bratan.exe" -or $shortcut.WorkingDirectory -ne $env:USERPROFILE -or
+        $item.ExtendedProperty('System.AppUserModel.ID') -cne 'Bratan.Terminal') {
+        throw "Incorrect shortcut at $Path"
+    }
+}
 function Test-Removed {
+    if ((Test-Path -LiteralPath $desktop) -or (Test-Path -LiteralPath "$dir\bratan.no-start-menu")) {
+        throw 'Shortcut or opt-out marker left behind'
+    }
     if ((Test-Path -LiteralPath $state) -or (Test-Path -LiteralPath $key) -or (Test-Path -LiteralPath $link) -or
         (Test-Path -LiteralPath "$dir\make-default-term.ps1") -or
         (Test-Path -LiteralPath "$dir\bratan.exe") -or (Read-PathValue) -cne $original) { throw 'Incomplete uninstall' }
@@ -97,7 +111,12 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 Test-TerminalScript $portable
 $destination = "/DIR=`"$dir`""
 try {
-    Invoke-Setup $(if ($PreviousSetup) { $PreviousSetup } else { $setup }) 'install' "$destination /TASKS=path"
+    if ($PreviousSetup) {
+        Invoke-Setup $PreviousSetup 'install' "$destination /TASKS=path"
+    } else {
+        Invoke-Setup $setup 'install' "$destination /TASKS=path,startmenuicon,desktopicon"
+        Test-Shortcut $desktop
+    }
     if (((Read-PathValue) -split ';') -notcontains $dir) { throw 'Missing PATH entry' }
     if ((New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath -ne "$dir\bratan.exe") {
         throw 'Incorrect shortcut'
@@ -111,7 +130,9 @@ try {
     # Exercise the real upgrade and removal guard without deploying a package.
     New-ItemProperty -LiteralPath $state -Name TerminalLocation -Value $dir | Out-Null
     try {
-        Invoke-Setup $setup 'upgrade'
+        Invoke-Setup $setup 'upgrade' '/TASKS=path,startmenuicon,desktopicon'
+        Test-Shortcut $link
+        Test-Shortcut $desktop
         Test-TerminalScript $dir
         if (Test-Path -LiteralPath "$dir\wr.exe") { throw 'Upgrade left the old CLI alias installed' }
         if ((Get-ItemProperty -LiteralPath $state).TerminalLocation -ne $dir) { throw 'Upgrade lost terminal owner' }
@@ -139,11 +160,24 @@ try {
     Test-TerminalScript $dir
     Test-Preserved
     if ((Read-PathValue) -cne $original) { throw 'PATH opt-out ignored' }
+    Invoke-Setup $setup 'remember-opt-out'
+    Test-Launch $dir "$dir\bratan.exe"
+    $session = (Get-FileHash -LiteralPath $env:BRATAN_LAYOUT_PATH).Hash
+    if ((Test-Path -LiteralPath $desktop) -or (Test-Path -LiteralPath $link)) { throw 'Shortcut opt-out ignored' }
+    Invoke-Setup $setup 'desktop-only' '/TASKS=desktopicon'
+    Test-Shortcut $desktop
+    if (Test-Path -LiteralPath $link) { throw 'Unexpected Start Menu shortcut' }
+    Invoke-Setup $setup 'start-only' '/TASKS=startmenuicon'
+    Test-Shortcut $link
+    if ((Test-Path -LiteralPath $desktop) -or (Test-Path -LiteralPath "$dir\bratan.no-start-menu")) {
+        throw 'Shortcut selection did not change on upgrade'
+    }
     Invoke-Setup "$dir\unins000.exe" 'remove-again'
     Test-Removed
     if (Test-Path -LiteralPath "$portable\wr.exe") { throw 'Portable ZIP contains the old CLI alias' }
     Test-Launch $portable "$portable\bratan.exe"
     if ((Read-Selection) -ne $selection) { throw 'Portable launch changed terminal choice' }
+    if (!(Test-Path -LiteralPath $link)) { throw 'Portable launch did not create Start Menu shortcut' }
     'Installer and portable checks passed'
 } finally {
     if ((Test-Path -LiteralPath "$dir\unins000.exe") -and

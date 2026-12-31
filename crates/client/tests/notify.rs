@@ -23,10 +23,13 @@ fn taskbar_window_matches_the_installer_shortcut_before_show() -> windows::core:
     let id = window_app_id(false)?;
     assert_eq!(id.vt(), VT_LPWSTR);
     assert_eq!(id.to_string(), bratan_client::notify::AUMID);
-    assert!(
-        include_str!("../../../packaging/bratan.iss")
-            .contains(&format!(r#"AppUserModelID: "{id}""#))
-    );
+    let setup = include_str!("../../../packaging/bratan.iss");
+    for task in ["desktopicon", "startmenuicon"] {
+        assert!(setup.lines().any(|line| {
+            line.contains(&format!("Tasks: {task}"))
+                && line.contains(&format!(r#"AppUserModelID: "{id}""#))
+        }));
+    }
     Ok(())
 }
 
