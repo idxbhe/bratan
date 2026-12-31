@@ -33,7 +33,7 @@ CloseApplications=no
 WizardStyle=modern dynamic
 
 [Tasks]
-Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
+Name: "desktopicon"; Description: "Create a desktop shortcut"
 Name: "startmenuicon"; Description: "Create a Start Menu shortcut"
 Name: "path"; Description: "Add Bratan, bratan-cli and br to my PATH"
 Name: "terminal"; Description: "Register Bratan as a terminal option in Windows (choose the default separately)"; Flags: unchecked checkedonce; Check: CanRegister

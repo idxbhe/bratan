@@ -54,8 +54,8 @@ ownership to `HKCU\Software\Bratan\Installer` before removing the older
 `Bratan` entry. Inno recreates its own Apps entry on upgrade. The online installer used
 by `bratan-cli update` chooses the Setup asset for a Setup-managed copy.
 
-Setup selects **Create a Start Menu shortcut** by default. **Create a desktop
-shortcut** is optional and uses the current user's Desktop, including redirected
+Setup selects both **Create a desktop shortcut** and **Create a Start Menu
+shortcut** by default. The desktop shortcut uses the current user's Desktop, including redirected
 folders. Upgrades remember both choices. Deselecting a shortcut or uninstalling
 removes the link only if it points to this installation. Without the Start Menu
 shortcut, toast notifications may be unavailable. Setup records that choice in

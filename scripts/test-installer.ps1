@@ -114,7 +114,8 @@ try {
     if ($PreviousSetup) {
         Invoke-Setup $PreviousSetup 'install' "$destination /TASKS=path"
     } else {
-        Invoke-Setup $setup 'install' "$destination /TASKS=path,startmenuicon,desktopicon"
+        Invoke-Setup $setup 'install' $destination
+        Test-Shortcut $link
         Test-Shortcut $desktop
     }
     if (((Read-PathValue) -split ';') -notcontains $dir) { throw 'Missing PATH entry' }
