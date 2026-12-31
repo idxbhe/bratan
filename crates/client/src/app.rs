@@ -1408,6 +1408,17 @@ impl App {
                 _ => self.view.focused(),
             };
             let Some(pane) = pane else { return };
+            if self.config.smooth_scroll
+                && self.motion.on
+                && self
+                    .view
+                    .panes
+                    .get(&pane)
+                    .is_some_and(|p| !p.mouse_tracking)
+                && let Some(grid) = self.grids.get_mut(&pane)
+            {
+                grid.note_wheel(n > 0, Instant::now());
+            }
             let button = if n > 0 {
                 MouseButton::WheelUp
             } else {
@@ -1620,6 +1631,11 @@ impl App {
         let Some(pv) = self.view.panes.get(&pane) else {
             return;
         };
+        if matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN)
+            && let Some(grid) = self.grids.get_mut(&pane)
+        {
+            self.dirty |= grid.stop_scroll();
+        }
         // Ctrl+click on a URL takes priority over application mouse tracking.
         if msg == WM_LBUTTONDOWN && ctrl {
             let look = self.view.look(pane);
@@ -2626,6 +2642,7 @@ impl App {
             };
             match self.grids.get_mut(&id) {
                 Some(g) => {
+                    self.dirty |= g.tick_scroll(now, c.smooth_scroll && self.motion.on);
                     g.set_overlay(Overlay::Exit, exit.as_deref(), fonts);
                     let origin = ((rect.x + look.pad.0) as f32, (rect.y + look.pad.1) as f32);
                     g.push_layers(

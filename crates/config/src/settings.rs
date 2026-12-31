@@ -243,6 +243,14 @@ static SETTINGS: &[Setting] = &[
         |c| c.animations.map_or_else(|| "system".into(), on_off),
     ),
     row(
+        "smooth-scroll",
+        "Smooth scrolling",
+        "Animate terminal scrollback with the mouse wheel or touchpad when animations are on.",
+        Animations,
+        Kind::Toggle,
+        |c| on_off(c.smooth_scroll),
+    ),
+    row(
         "tab-transition-duration",
         "Tab fade (s)",
         "Set how long a tab fades in, in seconds. Use 0 to switch instantly.",

@@ -2,6 +2,10 @@
 //! Only dirty rows are re-shaped (spec §6.3); drawing is O(visible cells).
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Instant;
+
+mod scroll;
+use scroll::Scroll;
 
 use bratan_proto::model::Rect;
 use bratan_proto::wire::PaneId;
@@ -217,6 +221,7 @@ struct CachedGlyph {
 pub struct GridRenderer {
     pipe: Rc<Pipeline>,
     rows: Vec<CachedRow>,
+    scroll: Scroll,
     cols: u16,
     fg: Rgb,
     bg: Rgb,
@@ -486,6 +491,7 @@ impl GridRenderer {
         GridRenderer {
             pipe,
             rows: Vec::new(),
+            scroll: Scroll::default(),
             cols: 0,
             fg: (255, 255, 255),
             bg: (0, 0, 0),
@@ -581,6 +587,12 @@ impl GridRenderer {
     }
 
     pub(crate) fn apply_owned(&mut self, frame: FrameDelta, fonts: &FontStack) {
+        // Image textures are separate batches. Keep those changes and resizes atomic.
+        let compatible = self.grid_size() == (frame.cols, frame.rows)
+            && self.images.is_empty()
+            && frame.images.is_empty();
+        self.scroll
+            .update(&self.rows, frame.scrollbar, compatible, Instant::now());
         let mut previous = Vec::new();
         if frame.full {
             if self.grid_size() == (frame.cols, frame.rows)
@@ -808,7 +820,7 @@ impl GridRenderer {
         fill: Option<Rect>,
     ) {
         let (cw, ch) = (m.w as f32, m.h as f32);
-        let cell_xy = |x: u16, y: usize| (origin.0 + f32::from(x) * cw, origin.1 + y as f32 * ch);
+        let cell_xy = |x: u16, y: i32| (origin.0 + f32::from(x) * cw, origin.1 + y as f32 * ch);
         let solid = |q: &mut Vec<Quad>, x: f32, y: f32, w: f32, h: f32, c: Rgb| {
             q.push(Quad {
                 pos: [x, y],
@@ -828,20 +840,21 @@ impl GridRenderer {
                 kind: 0,
             });
         }
-        for (y, row) in self.rows.iter().enumerate() {
+        let start = q.len();
+        for (y, row) in self.scroll.rows(&self.rows) {
             for &(x, n, c) in &row.bgs {
                 let (px, py) = cell_xy(x, y);
                 solid(q, px, py, cw * f32::from(n), ch, c);
             }
         }
-        for (y, row) in self.rows.iter().enumerate() {
+        for (y, row) in self.scroll.rows(&self.rows) {
             for &(x, n) in &row.sels {
                 let (px, py) = cell_xy(x, y);
                 solid(q, px, py, cw * f32::from(n), ch, opts.selection_color);
             }
         }
         for h in self.search.iter().flat_map(|s| &s.hits) {
-            let (px, py) = cell_xy(h.x0, h.y as usize);
+            let (px, py) = cell_xy(h.x0, h.y as i32);
             solid(
                 q,
                 px,
@@ -857,7 +870,7 @@ impl GridRenderer {
         }
         if let Some(sel) = opts.selection {
             for (y, x0, x1) in selection_spans(sel, self.cols) {
-                let (px, py) = cell_xy(x0, y as usize);
+                let (px, py) = cell_xy(x0, y as i32);
                 solid(
                     q,
                     px,
@@ -869,7 +882,7 @@ impl GridRenderer {
             }
         }
         if let Some((x, y)) = self.block_cursor(opts) {
-            let (px, py) = cell_xy(x, y as usize);
+            let (px, py) = cell_xy(x, y as i32);
             solid(
                 q,
                 px,
@@ -879,6 +892,8 @@ impl GridRenderer {
                 opts.cursor.color.or(self.cursor_color).unwrap_or(self.fg),
             );
         }
+        self.scroll
+            .shift_and_clip(&mut q[start..], origin.1, ch, self.rows.len());
     }
 
     fn block_cursor(&self, opts: &DrawOpts) -> Option<(u16, u16)> {
@@ -908,7 +923,7 @@ impl GridRenderer {
         opts: &DrawOpts,
     ) {
         let (cw, ch) = (m.w as f32, m.h as f32);
-        let cell_xy = |x: u16, y: usize| (origin.0 + f32::from(x) * cw, origin.1 + y as f32 * ch);
+        let cell_xy = |x: u16, y: i32| (origin.0 + f32::from(x) * cw, origin.1 + y as f32 * ch);
         let solid = |q: &mut Vec<Quad>, x: f32, y: f32, w: f32, h: f32, c: Rgb| {
             q.push(Quad {
                 pos: [x, y],
@@ -922,7 +937,8 @@ impl GridRenderer {
         let cursor_rgb = opts.cursor.color.or(self.cursor_color).unwrap_or(self.fg);
         let cursor_text = opts.cursor.text.unwrap_or(self.bg);
         let block_at = self.block_cursor(opts);
-        for (y, row) in self.rows.iter().enumerate() {
+        let start = q.len();
+        for (y, row) in self.scroll.rows(&self.rows) {
             for g in &row.glyphs {
                 let e = atlas.get(
                     gpu,
@@ -991,7 +1007,7 @@ impl GridRenderer {
             }
         }
         if let Some(c) = cursor.filter(|_| block_at.is_none()) {
-            let (px, py) = cell_xy(c.x, c.y as usize);
+            let (px, py) = cell_xy(c.x, c.y as i32);
             let t = (m.w as f32 / 8.0).round().max(1.0);
             match (opts.focused, opts.cursor.shape.unwrap_or(c.style)) {
                 (true, CursorShape::Bar) => solid(q, px, py, t * 2.0, ch, cursor_rgb),
@@ -1006,6 +1022,8 @@ impl GridRenderer {
                 }
             }
         }
+        self.scroll
+            .shift_and_clip(&mut q[start..], origin.1, ch, self.rows.len());
         let rows = self.rows.len() as u16;
         for (i, o) in self.overlays.iter().enumerate() {
             let Some((width, row)) = o else { continue };
@@ -1019,7 +1037,7 @@ impl GridRenderer {
             } else {
                 rows.saturating_sub(1)
             };
-            let (px, py) = cell_xy(x, y as usize);
+            let (px, py) = cell_xy(x, y as i32);
             solid(q, px, py, cw * f32::from(*width), ch, self.fg);
             for g in &row.glyphs {
                 let e = atlas.get(

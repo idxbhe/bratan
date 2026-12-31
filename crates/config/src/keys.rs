@@ -261,6 +261,7 @@ pub fn apply(c: &mut Config, key: &str, value: &str) -> Result<(), String> {
             .map_err(|_| bad(v))),
         "tab-profile-icons" => set!(tab_profile_icons, boolean),
         "agent-tab-pulse" => set!(agent_tab_pulse, boolean),
+        "smooth-scroll" => set!(smooth_scroll, boolean),
         "animations" => set!(animations, |v| if v == "system" {
             Ok(None)
         } else {

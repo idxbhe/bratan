@@ -155,6 +155,7 @@ pub struct Config {
     pub agent_tab_pulse: bool,
     /// None follows the Windows animation preference.
     pub animations: Option<bool>,
+    pub smooth_scroll: bool,
     pub tab_transition_duration: f32,
     /// Cells.
     pub sidebar_width: u16,
@@ -347,6 +348,7 @@ impl Default for Config {
             tab_profile_icons: true,
             agent_tab_pulse: false,
             animations: Some(true),
+            smooth_scroll: true,
             tab_transition_duration: 0.15,
             sidebar_width: 24,
             unfocused_split_opacity: 0.85,

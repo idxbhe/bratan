@@ -80,11 +80,15 @@ fn every_setting_has_help() {
 
 #[test]
 fn pages_hold_the_spec_rows() {
-    assert_eq!(all().len(), 61);
+    assert_eq!(all().len(), 62);
     for page in bratan_config::settings::PAGES {
         assert!(!on_page(page).is_empty());
     }
-    assert_eq!(on_page(Page::Animations).len(), 4);
+    assert_eq!(on_page(Page::Animations).len(), 5);
+    let smooth = all().iter().find(|s| s.key == "smooth-scroll").unwrap();
+    assert_eq!(smooth.page, Page::Animations);
+    assert_eq!(smooth.kind, Kind::Toggle);
+    assert!(Config::default().smooth_scroll);
     assert_eq!(all()[on_page(Page::Agents)[0]].key, "agent-notify");
 }
 

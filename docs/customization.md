@@ -97,6 +97,10 @@ quick-terminal-size = 50%,800px
   tab and in the sidebar. Turning it off keeps notification bells visible.
 - **Animations** can follow Windows or stay on or off. Set
   `tab-transition-duration = 0` to disable just the tab fade.
+- **Animations → Smooth scrolling** eases wheel and touchpad steps through
+  terminal history. It defaults to on when animations are enabled. Set
+  `smooth-scroll = false` to move immediately. Programs that handle their own
+  mouse input keep their own scrolling behavior.
 
 **Duplicate Tab** starts a fresh shell with the focused pane's profile and,
 when available, its working directory. **Split Tab** divides the focused
