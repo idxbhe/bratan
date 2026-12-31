@@ -130,6 +130,9 @@ impl Window {
                 Some(hinst.into()),
                 None,
             )?;
+            if !quick && let Err(e) = crate::notify::set_window_app_id(hwnd) {
+                tracing::warn!("taskbar app id: {e}");
+            }
             let dark: i32 = 1;
             let _ = DwmSetWindowAttribute(
                 hwnd,
@@ -383,6 +386,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
             WM_CLOSE => Some(WinMsg::Close),
             WM_DESTROY => {
+                crate::notify::clear_window_app_id(hwnd);
                 PostQuitMessage(0);
                 None
             }

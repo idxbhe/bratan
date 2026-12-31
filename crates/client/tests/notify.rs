@@ -1,6 +1,40 @@
 //! When an agent notification shows, and how (spec §5.4).
 use bratan_client::notify::{Ways, notify_ways};
+use bratan_client::window::Window;
 use bratan_config::AgentNotify;
+use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
+use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+use windows::Win32::System::Variant::VT_LPWSTR;
+use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
+use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
+
+fn window_app_id(quick: bool) -> windows::core::Result<PROPVARIANT> {
+    let window = Window::create_ex("Bratan", 320, 200, quick)?;
+    unsafe {
+        let store: IPropertyStore = SHGetPropertyStoreForWindow(window.hwnd())?;
+        let id = store.GetValue(&PKEY_AppUserModel_ID);
+        DestroyWindow(window.hwnd())?;
+        id
+    }
+}
+
+#[test]
+fn taskbar_window_matches_the_installer_shortcut_before_show() -> windows::core::Result<()> {
+    let id = window_app_id(false)?;
+    assert_eq!(id.vt(), VT_LPWSTR);
+    assert_eq!(id.to_string(), bratan_client::notify::AUMID);
+    assert!(
+        include_str!("../../../packaging/bratan.iss")
+            .contains(&format!(r#"AppUserModelID: "{id}""#))
+    );
+    Ok(())
+}
+
+#[test]
+fn quick_terminal_has_no_explicit_taskbar_id() -> windows::core::Result<()> {
+    assert!(window_app_id(true)?.is_empty());
+    Ok(())
+}
 
 fn cfg() -> AgentNotify {
     AgentNotify::default()

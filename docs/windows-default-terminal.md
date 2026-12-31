@@ -122,6 +122,13 @@ pengaturan penutupan pane tetap berlaku.
 
 ## Verifikasi
 
+- Dengan paket MSIX terdaftar, sematkan Bratan dari Start Menu ke taskbar.
+  Tutup semua jendela Bratan lalu klik ikon yang disematkan. Indikator aktif
+  harus muncul pada ikon itu tanpa membuat tombol kedua. Ulangi setelah
+  upgrade dengan pin yang sama.
+  `cargo test -p bratan-client --test notify -- --test-threads=1`
+  memeriksa bahwa sebelum tampil, jendela biasa memakai AppUserModelID
+  `Bratan.Terminal` yang sama dengan pintasan installer.
 - `cargo test -p bratan-client --lib -- --include-ignored --test-threads=1`
   menjalankan `cmd.exe` di OpenConsole bawaan Bratan sebelum serah terima
   melalui COM dengan CLSID uji. Uji memeriksa balasan status, satu pane dengan

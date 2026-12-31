@@ -39,20 +39,19 @@ use windows::UI::Notifications::{ToastNotification, ToastNotificationManager, To
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
-use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemAlloc, IPersistFile,
-};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Variant::VT_LPWSTR;
-use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
+use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::Shell::{
-    IShellLinkW, ITaskbarList3, SetCurrentProcessExplicitAppUserModelID, ShellLink, TaskbarList,
+    IShellLinkW, ITaskbarList3, SHStrDupW, SetCurrentProcessExplicitAppUserModelID, ShellLink,
+    TaskbarList,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     FLASHW_ALL, FLASHW_TIMERNOFG, FLASHWINFO, FlashWindowEx, GetSystemMetrics, HICON, IMAGE_ICON,
     LR_SHARED, LoadImageW, PostMessageW, SM_CXSMICON, SM_CYSMICON, WM_APP,
 };
-use windows::core::{HSTRING, Interface, PCWSTR, PWSTR, Result};
+use windows::core::{HSTRING, Interface, PCWSTR, Result};
 
 /// The app's identity for toasts and taskbar grouping (spec §5.4).
 pub const AUMID: &str = "Bratan.Terminal";
@@ -68,6 +67,34 @@ pub fn set_app_id() {
     let id = HSTRING::from(AUMID);
     if let Err(e) = unsafe { SetCurrentProcessExplicitAppUserModelID(&id) } {
         tracing::warn!("app id: {e}");
+    }
+}
+
+/// Both the Start Menu link and the taskbar window need the same VT_LPWSTR.
+fn write_app_id(store: &IPropertyStore) -> Result<()> {
+    unsafe {
+        // SHStrDupW uses the COM allocator, so PROPVARIANT frees the string on drop.
+        let id = SHStrDupW(&HSTRING::from(AUMID))?;
+        let mut pv = PROPVARIANT::default();
+        (*pv.Anonymous.Anonymous).vt = VT_LPWSTR;
+        (*pv.Anonymous.Anonymous).Anonymous.pwszVal = id;
+        store.SetValue(&PKEY_AppUserModel_ID, &pv)
+    }
+}
+
+/// With the terminal MSIX registered, Explorer can use the package identity despite
+/// the process-level AppUserModelID. A window property takes precedence and matches the pin.
+pub(crate) fn set_window_app_id(hwnd: HWND) -> Result<()> {
+    let store = unsafe { SHGetPropertyStoreForWindow(hwnd)? };
+    write_app_id(&store)
+}
+
+/// Window properties must be removed with VT_EMPTY while the HWND is still valid.
+pub(crate) fn clear_window_app_id(hwnd: HWND) {
+    unsafe {
+        if let Ok(store) = SHGetPropertyStoreForWindow::<IPropertyStore>(hwnd) {
+            let _ = store.SetValue(&PKEY_AppUserModel_ID, &PROPVARIANT::default());
+        }
     }
 }
 
@@ -101,17 +128,7 @@ pub fn register_shortcut(lnk: &std::path::Path) -> Result<()> {
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
         link.SetPath(PCWSTR(wide(exe.as_os_str()).as_ptr()))?;
         let store: IPropertyStore = link.cast()?;
-        // The id must be a VT_LPWSTR (CoTaskMem string, freed by PROPVARIANT's drop).
-        let id: Vec<u16> = AUMID.encode_utf16().chain([0]).collect();
-        let buf = CoTaskMemAlloc(id.len() * 2) as *mut u16;
-        if buf.is_null() {
-            return Ok(());
-        }
-        std::ptr::copy_nonoverlapping(id.as_ptr(), buf, id.len());
-        let mut pv = PROPVARIANT::default();
-        (*pv.Anonymous.Anonymous).vt = VT_LPWSTR;
-        (*pv.Anonymous.Anonymous).Anonymous.pwszVal = PWSTR(buf);
-        store.SetValue(&PKEY_AppUserModel_ID, &pv)?;
+        write_app_id(&store)?;
         store.Commit()?;
         let file: IPersistFile = link.cast()?;
         file.Save(PCWSTR(wide(lnk.as_os_str()).as_ptr()), true)?;
