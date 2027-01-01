@@ -369,6 +369,91 @@ fn empty_or_invalid_selection_never_copies_previous_text() {
 }
 
 #[test]
+fn dragging_across_scrollback_keeps_the_original_text() {
+    let h = spawn_pane(opts(&emit("flood 200"))).unwrap();
+    let mut m = Mirror::default();
+    assert!(pump(&h, &mut m, secs(5), |m, _| m.max_line() == 200).0);
+    let bottom = m.last.as_ref().unwrap().scrollbar.offset;
+    assert!(bottom > 48);
+    let select = |y, rectangle| {
+        h.send(PaneCmd::SetSelection(Some(bratan_proto::SelRange {
+            start: (7, 10),
+            end: (0, y),
+            rectangle,
+        })))
+        .unwrap();
+    };
+    h.send(PaneCmd::SetSelection(None)).unwrap();
+    select(5, false);
+    for delta in [-3, -48, 3] {
+        h.send(PaneCmd::Scroll(ScrollTo::Delta(delta))).unwrap();
+        select(5, false);
+    }
+    // The anchor is now below the viewport. Every visible row from the
+    // pointer to the bottom must still show the selection.
+    let (highlighted, _) = pump(&h, &mut m, secs(3), |m, _| {
+        let frame = m.last.as_ref().unwrap();
+        frame.full
+            && frame.scrollbar.offset == bottom - 48
+            && frame.dirty_rows.iter().all(|row| {
+                row.runs
+                    .iter()
+                    .any(|s| s.flags.has(bratan_proto::StyleFlags::SELECTED))
+                    == (row.y >= 5)
+            })
+    });
+    assert!(highlighted);
+
+    let mut copied = || {
+        h.send(PaneCmd::CopySelection).unwrap();
+        let (_, events) = pump(&h, &mut m, secs(3), |_, events| {
+            events.iter().any(|e| matches!(e, PaneEvent::Copied(_)))
+        });
+        events
+            .into_iter()
+            .find_map(|e| match e {
+                PaneEvent::Copied(text) => Some(text),
+                _ => None,
+            })
+            .expect("copied selection")
+    };
+    let text = copied();
+    assert_eq!(text.lines().count(), 54);
+    assert!(text.starts_with(&format!("line-{} ", bottom - 48 + 6)));
+    assert!(text.trim_end().ends_with(&format!("line-{}", bottom + 11)));
+
+    // A new drag can begin at the same pixel on a different row of history.
+    h.send(PaneCmd::SetSelection(None)).unwrap();
+    select(11, true);
+    h.send(PaneCmd::Scroll(ScrollTo::Bottom)).unwrap();
+    select(12, true);
+    let expected: Vec<_> = (bottom - 48 + 11..=bottom + 13)
+        .map(|i| format!("line-{i}"))
+        .collect();
+    assert_eq!(copied().lines().collect::<Vec<_>>(), expected);
+
+    // The wheel can turn before the first motion. A blocked notch at the
+    // bottom must not turn a click into a one-character copy.
+    let stationary = bratan_proto::SelRange {
+        start: (0, 10),
+        end: (0, 10),
+        rectangle: false,
+    };
+    h.send(PaneCmd::SetSelection(None)).unwrap();
+    h.send(PaneCmd::Scroll(ScrollTo::Delta(3))).unwrap();
+    h.send(PaneCmd::SetSelection(Some(stationary))).unwrap();
+    h.send(PaneCmd::CopySelection).unwrap();
+    h.send(PaneCmd::Scroll(ScrollTo::Delta(-3))).unwrap();
+    h.send(PaneCmd::SetSelection(Some(stationary))).unwrap();
+    let text = copied();
+    assert_eq!(text.lines().count(), 4);
+    assert!(text.starts_with(&format!("line-{} ", bottom + 8)));
+    // After release, plain scrolling must not extend the finished selection.
+    h.send(PaneCmd::Scroll(ScrollTo::Top)).unwrap();
+    assert_eq!(copied(), text);
+}
+
+#[test]
 fn wheel_scrolls_viewport_on_primary_screen() {
     let h = spawn_pane(opts(&emit("flood 200"))).unwrap();
     let mut m = Mirror::default();

@@ -97,6 +97,10 @@ open in a separate workspace. Change its position, size and monitor in
 | Copy or paste | `Ctrl+Shift+C` or `Ctrl+Shift+V` |
 | Increase, decrease or reset text size | `Ctrl+=`, `Ctrl+-` or `Ctrl+0` |
 
+To select more than one screen of text, hold the left mouse button and turn
+the wheel, or drag past the top or bottom of the pane to scroll automatically.
+If the program handles mouse input, hold `Shift` when you start dragging.
+
 ## Settings
 
 Press `Ctrl+,` or click the gear in the tab bar.

@@ -1221,7 +1221,11 @@ impl WindowView {
             .settings()
             .and_then(SettingsView::list)
             .and_then(|l| l.scrollbar_until());
-        tip.into_iter().chain(grace).chain(scrollbar).min()
+        tip.into_iter()
+            .chain(grace)
+            .chain(scrollbar)
+            .chain(self.selection_deadline())
+            .min()
     }
 
     /// A tab's badge prioritizes attention over every other agent state. Any waiting
@@ -1540,6 +1544,7 @@ impl WindowView {
         self.zooms.clear();
         self.colored.clear();
         self.panes.clear();
+        self.pane_drag = None;
         self.drag = None;
         self.configured_done = false;
     }

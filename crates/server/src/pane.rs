@@ -17,13 +17,13 @@ use libghostty_vt::key;
 use libghostty_vt::mouse;
 use libghostty_vt::paste;
 use libghostty_vt::render::RenderState;
-use libghostty_vt::screen::Screen;
+use libghostty_vt::screen::{Screen, TrackedGridRef};
 use libghostty_vt::selection::{FormatOptions, SelectLineOptions, SelectWordOptions, Selection};
 use libghostty_vt::style::{Palette, RgbColor};
 use libghostty_vt::terminal::{
     ConformanceLevel, DeviceAttributeFeature, DeviceAttributes, DeviceType, Mode, Point,
-    PointCoordinate, PrimaryDeviceAttributes, ProgramStatusState, ProgressState, ScrollViewport,
-    SecondaryDeviceAttributes, SemanticPromptKind, Terminal,
+    PointCoordinate, PointSpace, PrimaryDeviceAttributes, ProgramStatusState, ProgressState,
+    ScrollViewport, SecondaryDeviceAttributes, SemanticPromptKind, Terminal,
 };
 
 use crate::frame_build::build_frame;
@@ -117,17 +117,21 @@ pub enum WheelAction {
     Report,
 }
 
+pub const WHEEL_LINES: u8 = 3;
+
 pub fn wheel_action(alt_screen: bool, mouse_tracking: bool, up: bool) -> WheelAction {
-    const NOTCH: u8 = 3;
     if mouse_tracking {
         WheelAction::Report
     } else if alt_screen {
-        WheelAction::Arrows { up, count: NOTCH }
+        WheelAction::Arrows {
+            up,
+            count: WHEEL_LINES,
+        }
     } else {
         WheelAction::Scroll(if up {
-            -(NOTCH as isize)
+            -(WHEEL_LINES as isize)
         } else {
-            NOTCH as isize
+            WHEEL_LINES as isize
         })
     }
 }
@@ -226,6 +230,13 @@ struct Outbox {
 /// A program that never ends its synchronized-output hold must not freeze the pane (Ghostty's limit).
 const HOLD_MAX: Duration = Duration::from_secs(1);
 
+// A press clears the selection before the client knows whether it will be a drag.
+// Remember that viewport until the first range supplies the actual start cell.
+enum SelectionAnchor {
+    Pressed(Screen, TrackedGridRef),
+    Dragging((u16, u16)),
+}
+
 struct Pane {
     opts: Arc<PaneOptions>,
     activity: Arc<Mutex<PaneActivity>>,
@@ -248,6 +259,7 @@ struct Pane {
     force_full: bool,
     exited: bool,
     mouse_tracking: bool,
+    selection_anchor: Option<SelectionAnchor>,
     size: (u16, u16, u32, u32),
     /// The last working directory reported to the session (OSC 7).
     pwd: String,
@@ -351,6 +363,7 @@ impl Pane {
             force_full: true,
             exited: false,
             mouse_tracking: false,
+            selection_anchor: None,
             pwd: String::new(),
             images: crate::images::ImageSync::default(),
             next_scan: Instant::now(),
@@ -522,6 +535,7 @@ impl Pane {
             }
             PaneCmd::SelectWord { x, y } => {
                 // A failed selection must not leave stale text for CopySelection.
+                self.selection_anchor = None;
                 let _ = self.term.set_selection(None);
                 if let Ok(g) = self.term.grid_ref(viewport(x, y))
                     && let Ok(Some(sel)) = self.term.select_word(SelectWordOptions::new(g))
@@ -531,6 +545,7 @@ impl Pane {
                 self.selection_changed();
             }
             PaneCmd::SelectLine { y } => {
+                self.selection_anchor = None;
                 let _ = self.term.set_selection(None);
                 if let Ok(g) = self.term.grid_ref(viewport(0, y))
                     && let Ok(Some(sel)) = self.term.select_line(SelectLineOptions::new(g))
@@ -559,6 +574,7 @@ impl Pane {
                 self.changed = true;
             }
             PaneCmd::Reattach => {
+                self.selection_anchor = None;
                 self.images.reset();
                 self.outstanding = false;
                 self.force_full = true;
@@ -697,12 +713,52 @@ impl Pane {
     }
 
     fn set_selection(&mut self, range: Option<SelRange>) {
-        let selection = range.and_then(|r| {
-            let a = self.term.grid_ref(viewport(r.start.0, r.start.1)).ok()?;
-            let b = self.term.grid_ref(viewport(r.end.0, r.end.1)).ok()?;
-            Some(Selection::new(a, b, r.rectangle))
-        });
+        let Some(r) = range else {
+            let _ = self.term.set_selection(None);
+            self.selection_anchor = self
+                .term
+                .active_screen()
+                .ok()
+                .zip(self.term.track_grid_ref(viewport(0, 0)).ok())
+                .map(|(screen, top)| SelectionAnchor::Pressed(screen, top));
+            return;
+        };
+        // A wheel notch against the scroll limit can leave the pointer on
+        // the original cell. Keep this a plain click until the text moves.
+        if r.start == r.end
+            && let Some(SelectionAnchor::Pressed(_, top)) = &self.selection_anchor
+            && matches!(top.point(PointSpace::Viewport), Ok(Some(p)) if p.y == 0)
+        {
+            return;
+        }
+        let selection = self.drag_selection(r);
         let _ = self.term.set_selection(selection.as_ref());
+        self.selection_anchor = selection.map(|_| SelectionAnchor::Dragging(r.start));
+    }
+
+    fn drag_selection(&self, r: SelRange) -> Option<Selection<'_>> {
+        let a = match &self.selection_anchor {
+            Some(SelectionAnchor::Pressed(screen, top)) => {
+                if self.term.active_screen().ok()? != *screen || r.start.1 >= self.size.1 {
+                    return None;
+                }
+                let origin = top.point(PointSpace::Screen).ok()??;
+                self.term
+                    .grid_ref(Point::Screen(PointCoordinate {
+                        x: r.start.0,
+                        y: origin.y.checked_add(u32::from(r.start.1))?,
+                    }))
+                    .ok()?
+            }
+            // libghostty tracks the selection in history, including its direction.
+            // Fetch a fresh snapshot after each scroll or terminal update.
+            Some(SelectionAnchor::Dragging(start)) if *start == r.start => {
+                self.term.selection().ok()??.start()
+            }
+            _ => self.term.grid_ref(viewport(r.start.0, r.start.1)).ok()?,
+        };
+        let b = self.term.grid_ref(viewport(r.end.0, r.end.1)).ok()?;
+        Some(Selection::new(a, b, r.rectangle))
     }
 
     fn set_colors(&mut self, fg: (u8, u8, u8), bg: (u8, u8, u8), palette: &[(u8, u8, u8)]) {
@@ -729,6 +785,7 @@ impl Pane {
                 self.pty = pty;
                 self.chunks = chunks;
                 self.input_mode = keymap::InputMode::default();
+                self.selection_anchor = None;
                 self.term.reset();
                 self.exited = false;
                 self.agent_proc = None;

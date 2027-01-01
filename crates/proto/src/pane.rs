@@ -28,6 +28,8 @@ pub enum PaneCmd {
     },
     Scroll(ScrollTo),
     Ready(u64),
+    /// A press (`None`) clears the selection and records the viewport. During
+    /// a drag, `start` is relative to that viewport and `end` to the current one.
     SetSelection(Option<SelRange>),
     SelectWord {
         x: u16,

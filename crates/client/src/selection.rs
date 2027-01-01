@@ -68,12 +68,26 @@ impl Selection {
 
     /// New range while the button is held (only for character selections).
     pub fn drag(&mut self, cell: (u16, u16)) -> Option<SelRange> {
-        let anchor = self.anchor.filter(|_| self.clicks == 1)?;
-        if anchor == cell && self.current.is_none() {
+        if self.anchor == Some(cell) && self.current.is_none() {
             return None;
         }
+        self.extend(cell)
+    }
+
+    /// Scrolling moves the text under a stationary pointer, even before the first mouse move.
+    pub(crate) fn scroll(&mut self) -> Option<SelRange> {
+        let range = self.extend(self.current.map_or(self.anchor?, |r| r.end))?;
+        self.last_press = None;
+        Some(range)
+    }
+
+    pub(crate) fn selecting(&self) -> bool {
+        self.anchor.is_some() && self.clicks == 1
+    }
+
+    fn extend(&mut self, cell: (u16, u16)) -> Option<SelRange> {
         let r = SelRange {
-            start: anchor,
+            start: self.anchor.filter(|_| self.clicks == 1)?,
             end: cell,
             rectangle: self.rectangle,
         };

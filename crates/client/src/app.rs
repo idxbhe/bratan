@@ -1090,7 +1090,11 @@ impl App {
     }
 
     fn scroll(&mut self, s: ScrollTo) {
-        self.send_focused(PaneCmd::Scroll(s));
+        if let Some(msgs) = self.view.scroll_selection(s) {
+            self.send_all(msgs.into());
+        } else {
+            self.send_focused(PaneCmd::Scroll(s));
+        }
     }
 
     fn paste(&mut self) {
@@ -1351,6 +1355,17 @@ impl App {
         );
         if msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL {
             let delta = ((wparam.0 >> 16) & 0xffff) as i16;
+            // A captured selection owns vertical scrolling across splits and chrome.
+            // Keep the highlighted rows aligned with the pointer without wheel easing.
+            if msg == WM_MOUSEWHEEL && self.view.selecting() {
+                let n = wheel_notches(&mut self.wheel_acc, delta);
+                if n != 0 {
+                    self.scroll(ScrollTo::Delta(
+                        -n * i32::from(bratan_server::pane::WHEEL_LINES),
+                    ));
+                }
+                return;
+            }
             // Wheel coordinates are screen-relative.
             let mut pt = POINT { x, y };
             unsafe {
@@ -2157,6 +2172,7 @@ impl App {
                 // The UI has taken ownership of this delta. Let the pane prepare
                 // one successor while we shape these rows on the UI thread.
                 self.send_pane(pane, PaneCmd::Ready(f.seq));
+                self.view.selection_viewport(pane, f.scrollbar);
                 let t = Instant::now();
                 let pipe = self.pipe.clone();
                 let fonts = self.fonts.get(self.view.look(pane).font);
@@ -2366,6 +2382,9 @@ impl App {
         self.drain_server_msgs();
         let now = Instant::now();
         self.flush_shortcut(now);
+        if let Some(msgs) = self.view.auto_scroll_selection(now) {
+            self.send_all(msgs.into());
+        }
         if self.config.cursor_style_blink && now >= self.next_blink {
             self.blink_on = !self.blink_on;
             self.next_blink = now + Duration::from_millis(600);

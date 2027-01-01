@@ -1,13 +1,18 @@
 //! Mouse input in the terminal area. Positions enter in client pixels.
-use super::{ClientMsg, Instant, MouseButton, PaneCmd, PaneId, WindowView};
+use super::{ClientMsg, Duration, Instant, MouseButton, PaneCmd, PaneId, WindowView};
 use crate::selection::SelAction;
-use bratan_proto::{Mods, MouseAction, MouseEvent};
+use bratan_proto::pane::ScrollTo;
+use bratan_proto::{Mods, MouseAction, MouseEvent, Scrollbar};
+
+const SCROLL_INTERVAL: Duration = Duration::from_millis(50);
 
 #[derive(Clone, Copy)]
 pub(super) struct PaneDrag {
     pane: PaneId,
     /// Last report for an application drag. Local selections have no report.
     report: Option<MouseEvent>,
+    /// Next step and signed rows while a local drag is beyond the grid.
+    auto_scroll: Option<(Instant, i32)>,
 }
 
 impl PaneDrag {
@@ -21,6 +26,49 @@ impl PaneDrag {
 impl WindowView {
     pub fn drag_pane(&self) -> Option<PaneId> {
         self.pane_drag.map(|d| d.pane)
+    }
+
+    pub fn selecting(&self) -> bool {
+        self.drag_pane()
+            .and_then(|pane| self.panes.get(&pane))
+            .is_some_and(|pv| pv.sel.selecting())
+    }
+
+    /// Keep both commands on the captured pane. Resolve the endpoint after the
+    /// terminal has applied the scroll, including any clamping at either end.
+    pub fn scroll_selection(&mut self, scroll: ScrollTo) -> Option<[ClientMsg; 2]> {
+        let pane = self.drag_pane()?;
+        let range = self.panes.get_mut(&pane)?.sel.scroll()?;
+        Some(
+            [PaneCmd::Scroll(scroll), PaneCmd::SetSelection(Some(range))]
+                .map(|cmd| ClientMsg::Cmd { pane, cmd }),
+        )
+    }
+
+    pub(super) fn selection_deadline(&self) -> Option<Instant> {
+        self.pane_drag?.auto_scroll.map(|(due, _)| due)
+    }
+
+    /// Stop requesting full selection frames once there is no more history in this direction.
+    pub fn selection_viewport(&mut self, pane: PaneId, bar: Scrollbar) {
+        if let Some(drag) = &mut self.pane_drag
+            && drag.pane == pane
+            && let Some((_, delta)) = drag.auto_scroll
+            && ((delta < 0 && bar.offset == 0)
+                || (delta > 0 && bar.offset >= bar.total.saturating_sub(bar.len)))
+        {
+            drag.auto_scroll = None;
+        }
+    }
+
+    pub fn auto_scroll_selection(&mut self, now: Instant) -> Option<[ClientMsg; 2]> {
+        let (due, delta) = self.pane_drag.as_mut()?.auto_scroll.as_mut()?;
+        if now < *due {
+            return None;
+        }
+        *due = now + SCROLL_INTERVAL;
+        let delta = *delta;
+        self.scroll_selection(ScrollTo::Delta(delta))
     }
 
     pub fn drag_button(&self) -> Option<MouseButton> {
@@ -75,8 +123,9 @@ impl WindowView {
         let (cw, ch) = look.cell;
         event.x_px = (event.x_px - (pv.rect.x + look.pad.0) as f32)
             .clamp(0., (u32::from(pv.cells.0) * cw).saturating_sub(1) as f32);
-        event.y_px = (event.y_px - (pv.rect.y + look.pad.1) as f32)
-            .clamp(0., (u32::from(pv.cells.1) * ch).saturating_sub(1) as f32);
+        let y = event.y_px - (pv.rect.y + look.pad.1) as f32;
+        let height = u32::from(pv.cells.1) * ch;
+        event.y_px = y.clamp(0., height.saturating_sub(1) as f32);
         let report = |m| {
             Some(ClientMsg::Cmd {
                 pane,
@@ -101,6 +150,16 @@ impl WindowView {
                 }
                 return report(event);
             }
+            if event.action == MouseAction::Motion && pv.sel.selecting() {
+                let outside = y - event.y_px;
+                drag.auto_scroll = if outside == 0. {
+                    None
+                } else {
+                    let rows = (outside / ch as f32).abs().ceil().min(6.) as i32;
+                    let due = drag.auto_scroll.map_or(now + SCROLL_INTERVAL, |(t, _)| t);
+                    Some((due, if outside < 0. { -rows } else { rows }))
+                };
+            }
         } else if event.action == MouseAction::Release {
             return None; // A cancelled gesture or a click handled by the UI.
         } else if pv.mouse_tracking && !event.mods.has(Mods::SHIFT) {
@@ -108,6 +167,7 @@ impl WindowView {
                 self.pane_drag = Some(PaneDrag {
                     pane,
                     report: Some(event),
+                    auto_scroll: None,
                 });
             }
             return report(event);
@@ -118,7 +178,11 @@ impl WindowView {
         );
         let cmd = match (event.action, event.button) {
             (MouseAction::Press, Some(MouseButton::Left)) => {
-                self.pane_drag = Some(PaneDrag { pane, report: None });
+                self.pane_drag = Some(PaneDrag {
+                    pane,
+                    report: None,
+                    auto_scroll: None,
+                });
                 match pv.sel.press(cell, now, event.mods.has(Mods::ALT)) {
                     SelAction::Start => PaneCmd::SetSelection(None),
                     SelAction::Word { x, y } => PaneCmd::SelectWord { x, y },

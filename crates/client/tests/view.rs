@@ -8,7 +8,7 @@ use bratan_client::paste::PasteButton;
 use bratan_client::view::{Geometry, Out, SpawnCtx, Ui, WindowView};
 use bratan_config::{Action, Config, SplitTarget};
 use bratan_proto::model::*;
-use bratan_proto::pane::PaneCmd;
+use bratan_proto::pane::{PaneCmd, ScrollTo};
 use bratan_proto::wire::{ClientMsg, PaneId};
 use bratan_proto::{KeyAction, KeyCode, KeyEvent, Mods};
 use bratan_server::profile::{Profile, ShellKind};
@@ -944,6 +944,115 @@ fn pointer(action: MouseAction, x: f32, mods: u8) -> MouseEvent {
 }
 
 #[test]
+fn scrolling_extends_a_stationary_selection_in_its_original_pane() {
+    let mut v = view();
+    v.on_snapshot(snap(10), &ctx());
+    let t = Instant::now();
+    v.panes.get_mut(&1).unwrap().mouse_tracking = true;
+    let press = pointer(MouseAction::Press, 20., Mods::SHIFT | Mods::ALT);
+    v.pane_mouse(1, press, t, true);
+    assert!(v.selecting());
+    let scroll = ScrollTo::Delta(-3);
+    let [first, second] = v.scroll_selection(scroll).unwrap();
+    assert_eq!(first, cmd(1, PaneCmd::Scroll(scroll)));
+    let ClientMsg::Cmd {
+        pane: 1,
+        cmd: PaneCmd::SetSelection(Some(initial)),
+    } = second
+    else {
+        panic!("missing initial selection");
+    };
+    assert_eq!(initial.start, initial.end);
+    assert!(initial.rectangle);
+
+    let movement = pointer(MouseAction::Motion, 800., 0);
+    let range = v.pane_mouse(2, movement, t, true).unwrap();
+    assert_eq!(
+        v.scroll_selection(ScrollTo::PageDown).unwrap(),
+        [cmd(1, PaneCmd::Scroll(ScrollTo::PageDown)), range]
+    );
+    assert_eq!(
+        v.pane_mouse(2, pointer(MouseAction::Release, 800., 0), t, true),
+        Some(cmd(1, PaneCmd::CopySelection))
+    );
+    assert!(!v.selecting());
+    assert_eq!(v.scroll_selection(scroll), None);
+}
+
+#[test]
+fn dragging_beyond_the_grid_scrolls_until_reentry_release_or_cancel() {
+    let mut v = view();
+    v.on_snapshot(snap(10), &ctx());
+    let t = Instant::now();
+    let press = pointer(MouseAction::Press, 100., 0);
+    let motion = pointer(MouseAction::Motion, 100., 0);
+    let above = MouseEvent {
+        y_px: -100.,
+        ..motion
+    };
+    let below = MouseEvent {
+        y_px: 700.,
+        ..motion
+    };
+    v.pane_mouse(1, press, t, true);
+    let range = v.pane_mouse(1, above, t, true).unwrap();
+    let due = v.next_deadline().unwrap();
+    assert_eq!(v.auto_scroll_selection(t), None);
+    // More motion must not postpone the timer indefinitely.
+    v.pane_mouse(1, above, due, true);
+    let [scroll, selected] = v.auto_scroll_selection(due).unwrap();
+    assert!(
+        matches!(scroll, ClientMsg::Cmd { pane: 1, cmd: PaneCmd::Scroll(ScrollTo::Delta(d)) } if d < 0)
+    );
+    assert_eq!(selected, range);
+    let next = v.next_deadline().unwrap();
+    assert!(next > due);
+    assert!(v.auto_scroll_selection(next).is_some());
+    v.pane_mouse(1, motion, next, true);
+    assert_eq!(v.next_deadline(), None);
+    v.pane_mouse(1, below, next, true);
+    let due = v.next_deadline().unwrap();
+    let [scroll, _] = v.auto_scroll_selection(due).unwrap();
+    assert!(
+        matches!(scroll, ClientMsg::Cmd { pane: 1, cmd: PaneCmd::Scroll(ScrollTo::Delta(d)) } if d > 0)
+    );
+    v.pane_mouse(1, pointer(MouseAction::Release, 100., 0), due, true);
+    assert_eq!(v.next_deadline(), None);
+
+    let t = due + Duration::from_secs(2);
+    v.pane_mouse(1, press, t, true);
+    v.pane_mouse(1, above, t, true);
+    assert!(v.next_deadline().is_some());
+    v.cancel_drag();
+    assert_eq!(v.next_deadline(), None);
+    assert_eq!(v.auto_scroll_selection(t + Duration::from_secs(1)), None);
+}
+
+#[test]
+fn auto_scroll_stops_at_the_limit_of_the_dragged_pane_only() {
+    let mut v = view();
+    v.on_snapshot(snap(10), &ctx());
+    let t = Instant::now();
+    v.pane_mouse(1, pointer(MouseAction::Press, 100., 0), t, false);
+    let above = MouseEvent {
+        y_px: -1.,
+        ..pointer(MouseAction::Motion, 100., 0)
+    };
+    v.pane_mouse(1, above, t, false);
+    let top = bratan_proto::Scrollbar {
+        offset: 0,
+        len: 20,
+        total: 100,
+    };
+    v.selection_viewport(2, top);
+    v.selection_viewport(1, bratan_proto::Scrollbar { offset: 80, ..top });
+    assert!(v.next_deadline().is_some());
+    v.selection_viewport(1, top);
+    assert_eq!(v.next_deadline(), None);
+    assert!(v.selecting());
+}
+
+#[test]
 fn tracked_drag_keeps_its_pane_button_and_modifiers() {
     use MouseAction::{Motion, Press, Release};
     for button in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
@@ -976,6 +1085,8 @@ fn tracked_drag_keeps_its_pane_button_and_modifiers() {
                 (ev.action, Some(button), ev.mods)
             );
             assert!(report.x_px >= 0. && report.x_px < f32::from(v.panes[&1].cells.0) * 8.);
+            assert!(!v.selecting());
+            assert_eq!(v.scroll_selection(ScrollTo::PageUp), None);
         }
         assert_eq!(v.drag_pane(), None);
         assert!(matches!(
@@ -1038,6 +1149,7 @@ fn copy_on_select_fires_once_per_completed_gesture() {
         let expected = copy.then_some(cmd(1, PaneCmd::CopySelection));
         for n in 1..=3 {
             let msg = v.pane_mouse(1, press, t, copy).unwrap();
+            assert_eq!(v.selecting(), n == 1);
             match n {
                 1 => assert_eq!(msg, cmd(1, PaneCmd::SetSelection(None))),
                 2 => assert!(matches!(
